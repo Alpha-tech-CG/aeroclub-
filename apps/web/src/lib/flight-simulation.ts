@@ -101,7 +101,7 @@ export function generateSyntheticFlight(seed = Date.now()) {
   let heading = 250; // piste 25 de N'Djili, approx.
   let roll = 0;
   let pitch = 0;
-  let checklistOmise = rand() < 0.3;
+  const checklistOmise = rand() < 0.3;
 
   for (let t = 0; t <= durationS; t += stepS) {
     const phase = t / durationS;

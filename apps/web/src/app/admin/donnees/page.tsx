@@ -9,6 +9,7 @@ import UsageStats from "@/components/UsageStats";
 const MESSAGES: Record<string, string> = {
   parametres_enregistres: "Durées de conservation enregistrées ✔",
   purge_effectuee: "Purge effectuée selon les durées de conservation (détail dans le journal technique).",
+  archive_requise: "Téléchargez d'abord l'archive des données à purger (moins de 24 h).",
 };
 
 const INVENTORY: Array<[string, string, string]> = [
@@ -20,8 +21,8 @@ const INVENTORY: Array<[string, string, string]> = [
   ["Suivi pédagogique", "Notes internes, signalements, objectifs, validations d'étapes", "Jusqu'à suppression / anonymisation"],
 ];
 
-export default async function DonneesPage({ searchParams }: { searchParams: Promise<{ ok?: string }> }) {
-  const { ok } = await searchParams;
+export default async function DonneesPage({ searchParams }: { searchParams: Promise<{ ok?: string; erreur?: string }> }) {
+  const { ok, erreur } = await searchParams;
   const [users, samples, logs] = await Promise.all([
     prisma.user.findMany({
       orderBy: { createdAt: "desc" },
@@ -35,7 +36,7 @@ export default async function DonneesPage({ searchParams }: { searchParams: Prom
   return (
     <div className="space-y-10">
       <PageHeader title="Données et conformité" subtitle="Accès limité aux données personnelles, export et suppression sur demande (CONTEXTE_ARCHITECTURE.md §8)." />
-      <FlashMessage ok={ok} messages={MESSAGES} />
+      <FlashMessage ok={ok} erreur={erreur} messages={MESSAGES} />
 
       <Section title="Données personnelles stockées">
         <div className="overflow-x-auto">
@@ -100,6 +101,15 @@ export default async function DonneesPage({ searchParams }: { searchParams: Prom
         <Section title="Archivage et purge">
           <Card className="space-y-3 text-sm">
             <p>Supprime les logs de connexion, la télémétrie et les débriefings plus anciens que les durées configurées. Action journalisée.</p>
+            <p>
+              1.{" "}
+              <a href="/admin/donnees/archive" className={btnSmall}>
+                ⬇ Archiver les données à purger (JSON)
+              </a>
+            </p>
+            <p className="text-xs text-black/60 dark:text-white/60">
+              2. Conservez l&apos;archive hors de la plateforme, puis lancez la purge (possible pendant 24 h après l&apos;archivage).
+            </p>
             <form action={purgeDataAction}>
               <SubmitButton className={btnDanger} confirm="Purger définitivement les données au-delà des durées de conservation ?">
                 Lancer la purge

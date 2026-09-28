@@ -252,6 +252,10 @@ model Slot {
   instructorId String?
   instructor   User?   @relation("InstructeurSlots", fields: [instructorId], references: [id], onDelete: SetNull)
 
+  // Conditions du vol (transmises au simulateur : METAR FlightGear) ; null = conditions par défaut
+  weather String?
+  runway  String?
+
   bookings  Booking[]
   createdAt DateTime  @default(now())
 }
@@ -274,6 +278,8 @@ model Booking {
   priceCents  Int           @default(1500000) // 15 000 FCFA par défaut (repère budgétaire)
   currency    String        @default("XAF")
   cancelledAt DateTime?
+  reminder24hAt DateTime? // rappel J-1 envoyé
+  reminder1hAt  DateTime? // rappel H-1 envoyé
   createdAt   DateTime      @default(now())
 
   payments Payment[]
@@ -296,7 +302,8 @@ model Payment {
   status       PaymentStatus @default(EN_ATTENTE)
   amountCents  Int
   currency     String        @default("XAF")
-  reference    String?
+  reference    String? // référence interne (et X-Reference-Id chez MTN MoMo)
+  providerStatus String? // dernier statut renvoyé par l'opérateur
   refundedAt   DateTime?
   refundReason String?
   createdAt    DateTime      @default(now())
@@ -364,6 +371,12 @@ model Flight {
   weather      String       @default("CAVOK, vent 250/08 kt")
   runway       String       @default("FCBB piste 23")
   containerId  String? // id du conteneur simulateur (rempli par l'orchestrateur)
+  streamUrl    String? // URL du client WebRTC Selkies-GStreamer de la session
+  controlUrl   String? // WebSocket du pont de commandes (inclinaison téléphone, commandes à l'écran)
+  bridgeTokenHash String? // SHA-256 du jeton du pont télémétrie (authentifie le conteneur auprès de la plateforme)
+  simReadyAt   DateTime? // le pont a signalé que FlightGear est prêt
+  simPort      Int? // port public du pont de la session sur la machine GPU
+  lastTelemetryAt DateTime? // dernière télémétrie reçue (détection des sessions abandonnées)
   gpuInstanceId String?
   gpuInstance  GpuInstance? @relation(fields: [gpuInstanceId], references: [id], onDelete: SetNull)
 
@@ -466,10 +479,26 @@ model GpuInstance {
   region      String   @default("GRA")
   status      String   @default("ETEINTE") // ETEINTE | DEMARRAGE | ACTIVE | ERREUR
   maxSessions Int      @default(3)
+  providerId  String? // identifiant de l'instance chez OVH Public Cloud
+  host        String? // adresse IP / nom DNS de la machine (API Docker + flux)
+  metrics     String? // JSON : dernières métriques réelles remontées par les ponts de session (GPU, CPU, i/s)
+  metricsAt   DateTime?
   lastStartAt DateTime?
   createdAt   DateTime @default(now())
 
   flights Flight[]
+}
+
+// Signalisation WebRTC (audio instructeur ↔ élève) : offres, réponses, candidats ICE
+model RtcSignal {
+  id        String   @id @default(cuid())
+  flightId  String
+  fromRole  String // ELEVE | INSTRUCTEUR
+  kind      String // offer | answer | candidate | bye
+  payload   String
+  createdAt DateTime @default(now())
+
+  @@index([flightId, createdAt])
 }
 
 // ---------------------------------------------------------------------------

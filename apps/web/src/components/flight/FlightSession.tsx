@@ -17,6 +17,8 @@ import {
   type ControlMode,
 } from "@/components/flight/input";
 import { beep, speak, unlockAudio } from "@/components/flight/audio";
+import StreamCockpit from "@/components/flight/StreamCockpit";
+import AudioLink from "@/components/flight/AudioLink";
 
 type Props = {
   flightId: string;
@@ -30,6 +32,10 @@ type Props = {
   lastSample: TelemetryPoint | null;
   savedControlMode: string | null;
   assisted: boolean;
+  demoMode: boolean;
+  stream: { streamUrl: string; controlUrl: string | null } | null;
+  iceServers: RTCIceServer[];
+  instructorName: string | null;
 };
 
 type Prefs = { mode: ControlMode; calibration: Calibration; assisted: boolean; sound: boolean; voice: boolean };
@@ -58,6 +64,11 @@ function savePrefs(p: Prefs) {
 export default function FlightSession(props: Props) {
   const [stage, setStage] = useState<"PREPARATION" | "CONFIG" | "VOL">(props.initialStatus === "EN_COURS" ? "VOL" : "PREPARATION");
   const [prefs, setPrefs] = useState<Prefs | null>(null);
+  const [stream, setStream] = useState(props.stream);
+  const onReady = useCallback((urls: { streamUrl: string | null; controlUrl: string | null }) => {
+    if (urls.streamUrl) setStream({ streamUrl: urls.streamUrl, controlUrl: urls.controlUrl });
+    setStage("CONFIG");
+  }, []);
 
   useEffect(() => {
     // Préférences lues après le montage (localStorage n'existe pas côté serveur)
@@ -66,11 +77,12 @@ export default function FlightSession(props: Props) {
   }, [props.savedControlMode, props.assisted]);
 
   if (!prefs) return null;
-  if (stage === "PREPARATION") return <Preparation flightId={props.flightId} onReady={() => setStage("CONFIG")} />;
+  if (stage === "PREPARATION") return <Preparation flightId={props.flightId} demoMode={props.demoMode} onReady={onReady} />;
   if (stage === "CONFIG")
     return (
       <ControlsSetup
         props={props}
+        streaming={Boolean(stream)}
         prefs={prefs}
         onChange={(p) => {
           setPrefs(p);
@@ -79,6 +91,23 @@ export default function FlightSession(props: Props) {
         onStart={() => setStage("VOL")}
       />
     );
+  if (stream) {
+    return (
+      <StreamCockpit
+        flightId={props.flightId}
+        streamUrl={stream.streamUrl}
+        controlUrl={stream.controlUrl}
+        exercise={props.exercise}
+        exerciseLabel={props.exerciseLabel}
+        conditions={props.conditions}
+        slotEndsAt={props.slotEndsAt}
+        autoEnd={props.autoEnd}
+        prefs={prefs}
+        iceServers={props.iceServers}
+        instructorName={props.instructorName}
+      />
+    );
+  }
   return <Cockpit props={props} prefs={prefs} />;
 }
 
@@ -87,13 +116,22 @@ export default function FlightSession(props: Props) {
 // ---------------------------------------------------------------------------
 
 const STEPS = [
+  { key: "FILE_ATTENTE", label: "Attribution d'une place sur un serveur GPU" },
   { key: "ALLUMAGE", label: "Allumage de l'instance GPU" },
   { key: "CONTENEUR", label: "Lancement du conteneur simulateur (FlightGear + streaming)" },
   { key: "PRETE", label: "Session prête" },
 ];
 
-function Preparation({ flightId, onReady }: { flightId: string; onReady: () => void }) {
-  const [stageKey, setStageKey] = useState("ALLUMAGE");
+function Preparation({
+  flightId,
+  demoMode,
+  onReady,
+}: {
+  flightId: string;
+  demoMode: boolean;
+  onReady: (urls: { streamUrl: string | null; controlUrl: string | null }) => void;
+}) {
+  const [stageKey, setStageKey] = useState("FILE_ATTENTE");
   const [error, setError] = useState(false);
 
   useEffect(() => {
@@ -105,13 +143,13 @@ function Preparation({ flightId, onReady }: { flightId: string; onReady: () => v
         if (res.stage === "ERREUR") return setError(true);
         setStageKey(res.stage);
         if (res.stage === "PRETE") {
-          setTimeout(onReady, 600);
+          setTimeout(() => onReady({ streamUrl: res.streamUrl, controlUrl: res.controlUrl }), 600);
           return;
         }
       } catch {
         // réseau instable : on réessaie
       }
-      if (!stop) setTimeout(tick, 1200);
+      if (!stop) setTimeout(tick, 1500);
     };
     void tick();
     return () => {
@@ -131,9 +169,15 @@ function Preparation({ flightId, onReady }: { flightId: string; onReady: () => v
           </li>
         ))}
       </ol>
-      <p className="text-xs text-black/50 dark:text-white/50">
-        Démo MVP : l&apos;orchestrateur applique les règles d&apos;allocation GPU mais n&apos;allume pas de vraie machine.
-      </p>
+      {stageKey === "FILE_ATTENTE" && (
+        <p className="text-sm">Tous les simulateurs sont occupés : votre session démarre dès qu&apos;une place se libère.</p>
+      )}
+      {stageKey === "ALLUMAGE" && !demoMode && <p className="text-sm">L&apos;allumage d&apos;un serveur GPU prend quelques minutes.</p>}
+      {demoMode && (
+        <p className="text-xs text-black/50 dark:text-white/50">
+          Mode démo : l&apos;orchestrateur applique les règles d&apos;allocation GPU mais n&apos;allume pas de vraie machine.
+        </p>
+      )}
       {error && <p className="text-sm text-red-600">Impossible de préparer la session. Rechargez la page.</p>}
     </div>
   );
@@ -149,7 +193,19 @@ const MODES: Array<{ key: ControlMode; label: string; help: string }> = [
   { key: "INCLINAISON", label: "Inclinaison du téléphone", help: "Tenez le téléphone à plat devant vous, touchez « Calibrer », puis inclinez-le pour piloter. Gaz, volets et freins à l'écran." },
 ];
 
-function ControlsSetup({ props, prefs, onChange, onStart }: { props: Props; prefs: Prefs; onChange: (p: Prefs) => void; onStart: () => void }) {
+function ControlsSetup({
+  props,
+  streaming,
+  prefs,
+  onChange,
+  onStart,
+}: {
+  props: Props;
+  streaming: boolean;
+  prefs: Prefs;
+  onChange: (p: Prefs) => void;
+  onStart: () => void;
+}) {
   const inputRef = useRef<InputManager | null>(null);
   const [live, setLive] = useState<Controls>(initialControls());
   const [pad, setPad] = useState<string | null>(null);
@@ -199,6 +255,12 @@ function ControlsSetup({ props, prefs, onChange, onStart }: { props: Props; pref
     <div className="grid gap-6 lg:grid-cols-2">
       <div className="space-y-4">
         <h2 className="text-lg font-semibold">Configurer vos commandes</h2>
+        {streaming && (
+          <p className="rounded-md bg-blue-500/10 p-2 text-xs">
+            Simulateur connecté : le clavier, la souris et le joystick agissent directement sur FlightGear (cliquez dans l&apos;image du
+            simulateur). L&apos;inclinaison du téléphone et les commandes à l&apos;écran passent par la plateforme.
+          </p>
+        )}
         <div className="space-y-2">
           {MODES.map((m) => (
             <label key={m.key} className={`block rounded-md border p-3 text-sm ${prefs.mode === m.key ? "border-blue-600 bg-blue-500/5" : "border-black/10 dark:border-white/10"}`}>
@@ -543,6 +605,9 @@ function Cockpit({ props, prefs }: { props: Props; prefs: Prefs }) {
                 ))}
               </ul>
             </div>
+          )}
+          {server?.instructorName && (
+            <AudioLink flightId={props.flightId} role="ELEVE" iceServers={props.iceServers} otherName={server.instructorName} />
           )}
           <p className="text-[11px] text-black/50 dark:text-white/50">
             Démo MVP : modèle de vol simplifié exécuté dans votre navigateur, à la place du flux vidéo WebRTC du simulateur FlightGear (non connecté).

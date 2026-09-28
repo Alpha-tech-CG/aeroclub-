@@ -15,18 +15,34 @@ import type { TelemetryPoint } from "@/lib/flight-simulation";
 import { alertLabel } from "@/lib/referentiel";
 import { formatClock } from "@/lib/format";
 import { beep } from "@/components/flight/audio";
+import AudioLink from "@/components/flight/AudioLink";
+import InstructorControls from "@/components/flight/InstructorControls";
 
 type LiveState = NonNullable<Awaited<ReturnType<typeof getLiveStateAction>>>;
 
 /**
  * Double commande — vue instructeur.
  *
- * MVP : l'instructeur voit les mêmes instruments et alertes que l'élève
- * (télémétrie relayée par la plateforme, ~2 s de retard). En production il
- * sera connecté au même flux WebRTC que l'élève, avec l'audio bidirectionnel
- * et ses propres commandes injectées dans le conteneur.
+ * Mode streaming : l'instructeur voit le même flux vidéo que l'élève (jeton
+ * instructeur) et, quand il a pris les commandes, pilote avec son clavier ou son
+ * joystick (commandes injectées dans FlightGear par le pont de session).
+ * Mode démo : instruments et alertes relayés par la plateforme (~2 s de retard),
+ * la prise de commandes stabilise l'avion dans le navigateur de l'élève.
+ * Dans les deux cas : audio instructeur ↔ élève en WebRTC.
  */
-export default function LiveFlight({ flightId, studentName }: { flightId: string; studentName: string }) {
+export default function LiveFlight({
+  flightId,
+  studentName,
+  streamUrl,
+  controlUrl,
+  iceServers,
+}: {
+  flightId: string;
+  studentName: string;
+  streamUrl: string | null;
+  controlUrl: string | null;
+  iceServers: RTCIceServer[];
+}) {
   const [state, setState] = useState<LiveState | null>(null);
   const [marker, setMarker] = useState("");
   const [busy, setBusy] = useState(false);
@@ -90,6 +106,11 @@ export default function LiveFlight({ flightId, studentName }: { flightId: string
             Vous avez les commandes — {studentName} voit l&apos;indication « l&apos;instructeur a pris les commandes ».
           </div>
         )}
+        {streamUrl && state.status === "EN_COURS" && (
+          <div className="relative aspect-video w-full overflow-hidden rounded-lg bg-black">
+            <iframe src={streamUrl} title="Simulateur de l'élève" className="absolute inset-0 h-full w-full" allow="autoplay; fullscreen" allowFullScreen />
+          </div>
+        )}
         {state.status === "PREPARATION" || !sample ? (
           <p className="rounded-lg border border-black/10 p-6 text-center text-sm dark:border-white/10">
             L&apos;élève prépare sa session (configuration des commandes)…
@@ -100,10 +121,12 @@ export default function LiveFlight({ flightId, studentName }: { flightId: string
             <Instruments p={sample} />
           </>
         )}
-        <p className="text-xs text-black/50 dark:text-white/50">
-          Démo MVP : instruments relayés par la plateforme (quelques secondes de retard). Le flux vidéo et l&apos;audio instructeur ↔ élève
-          (WebRTC) seront disponibles avec l&apos;instance GPU.
-        </p>
+        {!streamUrl && (
+          <p className="text-xs text-black/50 dark:text-white/50">
+            Mode démo : instruments relayés par la plateforme (quelques secondes de retard) ; le flux vidéo s&apos;affiche ici quand le simulateur
+            tourne sur un serveur GPU.
+          </p>
+        )}
       </div>
 
       <aside className="space-y-4 text-sm">
@@ -131,9 +154,13 @@ export default function LiveFlight({ flightId, studentName }: { flightId: string
             {state.instructorControl ? "Rendre les commandes à l'élève" : "Prendre les commandes"}
           </button>
           <p className="text-xs text-black/50 dark:text-white/50">
-            En double commande, « Prendre les commandes » neutralise les commandes de l&apos;élève et stabilise l&apos;avion (ailes à plat, palier).
+            En double commande, « Prendre les commandes » neutralise les commandes de l&apos;élève
+            {controlUrl ? " : vous pilotez avec votre clavier ou joystick (sinon l'avion est stabilisé)." : " et stabilise l'avion (ailes à plat, palier)."}
           </p>
         </div>
+
+        {controlUrl && <InstructorControls controlUrl={controlUrl} active={state.instructorControl} />}
+        <AudioLink flightId={flightId} role="INSTRUCTEUR" iceServers={iceServers} otherName={studentName} />
 
         <form
           className="space-y-2 rounded-lg border border-black/10 p-3 dark:border-white/10"

@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
+import { getSetting } from "@/lib/settings";
 import { closeSlotAction, createSlotsAction, reviewAvailabilityAction, saveSlotTypeAction, setSlotTypeArchivedAction } from "@/actions/admin-actions";
 import { fmtDateTime, fmtLongDateTime, formatMoney } from "@/lib/format";
 import { SLOT_STATUS } from "@/lib/labels";
-import { EXERCISES, EXERCISE_KEYS, exerciseLabel, parseExercises } from "@/lib/referentiel";
+import { DEFAULT_RUNWAY, DEFAULT_WEATHER, EXERCISES, EXERCISE_KEYS, exerciseLabel, parseExercises, WEATHER_PRESETS, weatherLabel } from "@/lib/referentiel";
 import { Badge, btnPrimary, btnSecondary, btnSmall, Card, Empty, FlashMessage, inputClass, labelClass, PageHeader, Row, Section } from "@/components/ui";
 import { SubmitButton } from "@/components/client-ui";
 import SettingsForm from "@/components/SettingsForm";
@@ -18,9 +19,10 @@ const MESSAGES: Record<string, string> = {
   champs_manquants: "Champs obligatoires manquants.",
   type_inconnu: "Type de créneau inconnu.",
   instructeur_requis: "Ce type de créneau nécessite un instructeur.",
+  devise_non_acceptee: "Devise non acceptée : ajoutez-la dans Paiements → devises acceptées.",
 };
 
-function SlotTypeForm({ type }: { type?: SlotType }) {
+function SlotTypeForm({ type, devises }: { type?: SlotType; devises: string[] }) {
   const selected = type ? parseExercises(type.exercises) : ["DECOLLAGE", "CIRCUIT", "ATTERRISSAGE"];
   return (
     <form action={saveSlotTypeAction} className="grid gap-2 text-sm sm:grid-cols-6">
@@ -34,9 +36,13 @@ function SlotTypeForm({ type }: { type?: SlotType }) {
       </label>
       <label className="flex items-center gap-1">
         <input name="price" type="number" min={0} step="1" defaultValue={(type?.priceCents ?? 1_500_000) / 100} className="w-24 rounded border border-black/10 bg-transparent px-1 py-1 dark:border-white/10" />
-        <select name="currency" defaultValue={type?.currency ?? "XAF"} className="rounded border border-black/10 bg-transparent px-1 py-1 dark:border-white/10">
-          <option value="XAF">FCFA</option>
-          <option value="EUR">EUR</option>
+        <select name="currency" defaultValue={type?.currency ?? devises[0]} className="rounded border border-black/10 bg-transparent px-1 py-1 dark:border-white/10">
+          {[...new Set([...devises, ...(type ? [type.currency] : [])])].map((d) => (
+            <option key={d} value={d}>
+              {d === "XAF" ? "FCFA" : d}
+              {!devises.includes(d) && " (non acceptée)"}
+            </option>
+          ))}
         </select>
       </label>
       <label className="flex items-center gap-1">
@@ -57,7 +63,7 @@ function SlotTypeForm({ type }: { type?: SlotType }) {
 
 export default async function AdminCreneauxPage({ searchParams }: { searchParams: Promise<{ ok?: string; erreur?: string; statut?: string }> }) {
   const { ok, erreur, statut } = await searchParams;
-  const [types, instructors, slots, availabilities] = await Promise.all([
+  const [types, instructors, slots, availabilities, { devises }] = await Promise.all([
     prisma.slotType.findMany({ orderBy: [{ archived: "asc" }, { name: "asc" }], include: { _count: { select: { slots: true } } } }),
     prisma.user.findMany({ where: { role: "INSTRUCTEUR", status: "ACTIF" }, orderBy: { name: "asc" } }),
     prisma.slot.findMany({
@@ -67,6 +73,7 @@ export default async function AdminCreneauxPage({ searchParams }: { searchParams
       take: 80,
     }),
     prisma.availability.findMany({ where: { status: "PROPOSEE" }, orderBy: { startsAt: "asc" }, include: { instructor: true } }),
+    getSetting("paiement"),
   ]);
   const activeTypes = types.filter((t) => !t.archived);
 
@@ -95,6 +102,25 @@ export default async function AdminCreneauxPage({ searchParams }: { searchParams
                 <span className={labelClass}>Date et heure de début (heure de Brazzaville)</span>
                 <input name="startsAt" type="datetime-local" required className={inputClass} />
               </label>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="space-y-1">
+                  <span className={labelClass}>Conditions météo (simulateur)</span>
+                  <select name="weather" defaultValue={DEFAULT_WEATHER} className={inputClass}>
+                    {Object.entries(WEATHER_PRESETS).map(([k, w]) => (
+                      <option key={k} value={k}>
+                        {w.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="space-y-1">
+                  <span className={labelClass}>Piste FCBB</span>
+                  <select name="runway" defaultValue={DEFAULT_RUNWAY} className={inputClass}>
+                    <option value="23">23</option>
+                    <option value="05">05</option>
+                  </select>
+                </label>
+              </div>
               <div className="grid grid-cols-2 gap-2">
                 <label className="space-y-1">
                   <span className={labelClass}>Instructeur</span>
@@ -128,6 +154,7 @@ export default async function AdminCreneauxPage({ searchParams }: { searchParams
               { key: "remboursementTardifPct", label: "Remboursement si annulation hors délais", type: "number", suffix: "%" },
               { key: "modeRemboursement", label: "Forme du remboursement", type: "select", options: [["AVOIR", "Avoir sur le compte"], ["REMBOURSEMENT", "Remboursement sur le moyen de paiement"]] },
               { key: "deplacementActive", label: "Autoriser les élèves à déplacer un créneau (dans les délais d'annulation)", type: "boolean" },
+              { key: "qcmRequisAvantVol", label: "Exiger la réussite des QCM prérequis avant de réserver / pratiquer un exercice", type: "boolean", help: "Parcours cours → QCM → vol (cahier des charges §7). Prérequis par exercice : src/lib/referentiel.ts." },
               { key: "volHorsCreneau", label: "Mode démo : autoriser « Voler » en dehors de la fenêtre du créneau", type: "boolean", help: "À désactiver en production : le bouton n'est alors actif que de 10 min avant le créneau jusqu'à sa fin." },
             ]}
           />
@@ -199,7 +226,7 @@ export default async function AdminCreneauxPage({ searchParams }: { searchParams
                 <span>
                   <span className="capitalize">{fmtLongDateTime.format(s.startsAt)}</span>
                   <span className="block text-xs text-black/50 dark:text-white/50">
-                    {s.slotType?.name ?? "Sans type"} · {s.instructor?.name ?? "sans instructeur"}
+                    {s.slotType?.name ?? "Sans type"} · {s.instructor?.name ?? "sans instructeur"} · {weatherLabel(s.weather)}
                     {s.bookings.length > 0 && ` · ${s.bookings.map((b) => `${b.user.name} (${b.status === "PAYE" ? "payé" : b.status.toLowerCase()})`).join(", ")}`}
                   </span>
                 </span>
@@ -235,12 +262,12 @@ export default async function AdminCreneauxPage({ searchParams }: { searchParams
                   <SubmitButton className={btnSmall}>{t.archived ? "Restaurer" : "Archiver"}</SubmitButton>
                 </form>
               </div>
-              <SlotTypeForm type={t} />
+              <SlotTypeForm type={t} devises={devises} />
             </Card>
           ))}
           <Card className="space-y-2">
             <p className="text-sm font-medium">Nouveau type de créneau</p>
-            <SlotTypeForm />
+            <SlotTypeForm devises={devises} />
           </Card>
         </div>
         <Link href="/admin/gpu" className={btnSecondary}>

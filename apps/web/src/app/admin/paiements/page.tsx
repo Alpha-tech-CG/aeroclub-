@@ -17,7 +17,7 @@ const MESSAGES: Record<string, string> = {
 
 export default async function AdminPaiementsPage({ searchParams }: { searchParams: Promise<PaymentFilters & { ok?: string; erreur?: string }> }) {
   const sp = await searchParams;
-  const filters: PaymentFilters = { q: sp.q, du: sp.du, au: sp.au, statut: sp.statut, methode: sp.methode, min: sp.min, max: sp.max };
+  const filters: PaymentFilters = { q: sp.q, du: sp.du, au: sp.au, statut: sp.statut, methode: sp.methode, min: sp.min, max: sp.max, grain: sp.grain };
   const [payments, report, students] = await Promise.all([
     prisma.payment.findMany({
       where: paymentWhere(filters),
@@ -77,15 +77,28 @@ export default async function AdminPaiementsPage({ searchParams }: { searchParam
             <input name="max" type="number" defaultValue={sp.max} className={`${inputClass} w-24`} />
           </span>
         </label>
+        <label className="space-y-1">
+          <span className="block text-xs">Rapport par</span>
+          <select name="grain" defaultValue={sp.grain ?? "mois"} className={inputClass}>
+            <option value="jour">Jour</option>
+            <option value="semaine">Semaine</option>
+            <option value="mois">Mois</option>
+          </select>
+        </label>
         <button className={btnSecondary}>Filtrer</button>
       </form>
 
       <Section
         title="Rapport financier (sélection courante)"
         actions={
-          <a href={`/admin/paiements/export?${exportQs}`} className={btnSmall}>
-            ⬇ Exporter les transactions (CSV)
-          </a>
+          <span className="flex flex-wrap gap-1">
+            <a href={`/admin/paiements/rapport?${exportQs}`} className={btnSmall}>
+              ⬇ Rapport financier (CSV)
+            </a>
+            <a href={`/admin/paiements/export?${exportQs}`} className={btnSmall}>
+              ⬇ Transactions (CSV)
+            </a>
+          </span>
         }
       >
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -112,8 +125,16 @@ export default async function AdminPaiementsPage({ searchParams }: { searchParam
             )}
           </Card>
           <Card className="text-sm">
-            <p className="mb-1 font-medium">Chiffre d&apos;affaires par mois</p>
-            {report.byMonth.length === 0 ? <Empty>—</Empty> : report.byMonth.map(([m, v]) => <p key={m}>{m} : {formatMoney(v)}</p>)}
+            <p className="mb-1 font-medium">Chiffre d&apos;affaires par {report.grain}</p>
+            {report.byPeriod.length === 0 ? (
+              <Empty>—</Empty>
+            ) : (
+              report.byPeriod.map(([m, v]) => (
+                <p key={m}>
+                  {m} : {formatMoney(v.revenue)} · {v.hours.toFixed(1)} h{v.refunded > 0 && ` · remb. ${formatMoney(v.refunded)}`}
+                </p>
+              ))
+            )}
           </Card>
         </div>
       </Section>

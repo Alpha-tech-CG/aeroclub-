@@ -69,8 +69,8 @@ export default async function ParcoursPage({ searchParams }: { searchParams: Pro
               { key: "minQcm", label: "Nombre minimum de QCM réussis", type: "number" },
               { key: "minHeuresVol", label: "Heures de vol minimum au simulateur", type: "number", suffix: "h" },
               {
-                key: "minVolsParExercice",
-                label: "Nombre minimum de vols par type d'exercice",
+                key: "minHeuresParExercice",
+                label: "Heures de vol minimum par type d'exercice (décimales acceptées, ex. 0.5)",
                 type: "map-number",
                 itemLabels: Object.fromEntries(EXERCISE_KEYS.map((k) => [k, EXERCISES[k].label])),
               },

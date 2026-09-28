@@ -2,7 +2,7 @@ import Link from "next/link";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { prisma } from "@/lib/prisma";
-import { activeSessionsByInstance, simulatedMetrics } from "@/lib/orchestrator";
+import { activeSessionsByInstance, instanceMetrics, simMode } from "@/lib/orchestrator";
 import { fmtDateTime } from "@/lib/format";
 import { GPU_STATUS } from "@/lib/labels";
 import { Badge, btnSmall, Card, Empty, Notice, PageHeader, Section, Stat } from "@/components/ui";
@@ -47,8 +47,12 @@ export default async function TechniquePage({ searchParams }: { searchParams: Pr
     prisma.activityLog.findMany({ where: { category: "SECURITE", level: { in: ["WARN", "ERROR"] }, createdAt: { gte: new Date(now - 7 * 86_400_000) } }, orderBy: { createdAt: "desc" }, take: 10 }),
   ]);
 
-  const metrics = instances.map((i) => simulatedMetrics(i, load.get(i.id) ?? 0)).filter((m): m is NonNullable<typeof m> => m !== null);
-  const avg = (k: keyof (typeof metrics)[number]) => (metrics.length ? Math.round((metrics.reduce((s, m) => s + m[k], 0) / metrics.length) * 10) / 10 : null);
+  const metrics = instances.map((i) => instanceMetrics(i, load.get(i.id) ?? 0)).filter((m): m is NonNullable<typeof m> => m !== null);
+  const avg = (k: "latencyMs" | "fps" | "packetLossPct" | "cpuPct" | "gpuPct" | "memPct") => {
+    const values = metrics.map((m) => m[k]).filter((v): v is number => typeof v === "number");
+    return values.length ? Math.round((values.reduce((s, v) => s + v, 0) / values.length) * 10) / 10 : "—";
+  };
+  const simulated = metrics.some((m) => m.simulated);
   const v = versions();
   const alerts = [
     ...instances.filter((i) => i.status === "ERREUR").map((i) => ({ level: "red" as const, text: `Instance GPU ${i.name} en erreur / hors ligne.` })),
@@ -83,7 +87,7 @@ export default async function TechniquePage({ searchParams }: { searchParams: Pr
         )}
       </Section>
 
-      <Section title="Métriques de performance (moyenne des instances actives — simulées)">
+      <Section title={`Métriques de performance (moyenne des instances actives${simulated ? " — simulées" : ""})`}>
         {metrics.length === 0 ? (
           <Empty>Aucune instance active : pas de métriques.</Empty>
         ) : (
@@ -97,7 +101,9 @@ export default async function TechniquePage({ searchParams }: { searchParams: Pr
           </div>
         )}
         <p className="text-xs text-black/50 dark:text-white/50">
-          En production : statistiques WebRTC (getStats) remontées par le lecteur de l&apos;élève et exporteur DCGM/Prometheus sur l&apos;instance.
+          {simMode() === "demo"
+            ? "Mode démo : valeurs simulées."
+            : "GPU, VRAM et images/s mesurés dans les conteneurs (nvidia-smi, FlightGear). La latence élève–GPU et les pertes de paquets se lisent dans les statistiques WebRTC de Selkies."}
         </p>
       </Section>
 
@@ -150,10 +156,26 @@ export default async function TechniquePage({ searchParams }: { searchParams: Pr
             <p>Plateforme (frontend + backend Next.js) : {v?.plateforme ?? "?"}</p>
             <p>Next.js {v?.next} · React {v?.react} · Prisma {v?.prisma}</p>
             <p>Base de données : SQLite (développement) — PostgreSQL prévu en production</p>
-            <p>Conteneur simulateur : FlightGear 2024.1 + JSBSim (c172p) + Selkies-GStreamer — non déployé (Phase 1)</p>
+            <p>
+              Conteneur simulateur : {process.env.SIM_IMAGE ?? "ghcr.io/academie-pilotage/simulateur:latest"} (FlightGear + JSBSim c172p + Selkies-GStreamer) — mode{" "}
+              {simMode()}
+            </p>
             <p>Instances GPU : {[...new Set(instances.map((i) => i.flavor))].join(", ") || "—"}</p>
             <p>Modèle LLM de l&apos;assistant théorie : {process.env.ANTHROPIC_API_KEY ? "claude-opus-5 (configuré)" : "non configuré (mode extractif)"}</p>
           </Card>
+        </Section>
+        <Section title="Notifications et rappels">
+          <SettingsForm
+            section="notifications"
+            fields={[
+              { key: "rappel24h", label: "Rappel la veille du vol (élève + instructeur, notification et email)", type: "boolean" },
+              { key: "rappel1h", label: "Rappel une heure avant le vol", type: "boolean" },
+            ]}
+          />
+          <p className="text-xs text-black/50 dark:text-white/50">
+            Emails : {process.env.SMTP_URL ? "SMTP configuré" : "SMTP_URL non configuré (emails tracés dans le journal uniquement)"}. Tâches planifiées : /api/cron
+            chaque minute ({process.env.CRON_SECRET ? "clé configurée" : "CRON_SECRET manquant"}).
+          </p>
         </Section>
         <Section title="Paramètres de sécurité">
           <SettingsForm

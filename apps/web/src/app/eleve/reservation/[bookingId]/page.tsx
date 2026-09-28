@@ -11,13 +11,19 @@ import { BOOKING_STATUS, PAYMENT_STATUS } from "@/lib/labels";
 import { exerciseLabel, PAYMENT_METHODS } from "@/lib/referentiel";
 import { Badge, btnPrimary, btnSecondary, Card, FlashMessage, inputClass, Notice, PageHeader, Row, Section } from "@/components/ui";
 import { SubmitButton } from "@/components/client-ui";
+import PaymentPending from "@/components/PaymentPending";
+import { paymentMode } from "@/lib/payments/providers";
 
 const MESSAGES: Record<string, string> = {
-  paiement_confirme: "Paiement confirmé ✔ — votre réservation est validée. Une confirmation vous a été envoyée (notifications).",
+  paiement_confirme: "Paiement confirmé ✔ — votre réservation est validée. Une confirmation vous a été envoyée (notifications et email).",
+  paiement_en_attente: "Demande de paiement envoyée à votre opérateur.",
+  paiement_deja_en_cours: "Un paiement est déjà en attente de validation sur votre téléphone.",
+  operateur_indisponible: "L'opérateur de paiement ne répond pas : réessayez dans quelques minutes.",
   paiement_refuse: "Paiement refusé par l'opérateur. Vérifiez votre solde ou essayez un autre moyen de paiement.",
   telephone_invalide: "Numéro de téléphone mobile money invalide.",
   methode_indisponible: "Ce moyen de paiement n'est pas disponible.",
   avoir_insuffisant: "Votre avoir ne couvre pas le montant de la réservation.",
+  devise_non_acceptee: "La devise de ce créneau n'est plus acceptée par l'académie : contactez l'administration.",
   reservation_deplacee: "Réservation déplacée ✔",
   deplacement_impossible: "Le déplacement n'est plus possible (délai dépassé ou fonction désactivée).",
 };
@@ -45,8 +51,13 @@ export default async function BookingDetailPage({
   const terms = await cancellationTerms(booking.slot.startsAt, paid);
   const slotWindow = await flightWindow(booking.slot);
   const status = BOOKING_STATUS[booking.status];
-  const methods = Object.entries(paiement.methodes).filter(([, enabled]) => enabled).map(([k]) => k);
+  // En mode réel, la carte n'a pas encore de prestataire intégré : seuls MTN MoMo et Airtel Money sont proposés
+  const methods = Object.entries(paiement.methodes)
+    .filter(([k, enabled]) => enabled && (paymentMode() === "demo" || k !== "CARTE"))
+    .map(([k]) => k);
   const active = booking.status === "EN_ATTENTE_PAIEMENT" || booking.status === "PAYE";
+  const pending = booking.payments.find((p) => p.status === "EN_ATTENTE");
+  const demoPayments = paymentMode() === "demo";
 
   return (
     <div className="max-w-2xl space-y-6">
@@ -68,7 +79,9 @@ export default async function BookingDetailPage({
         </p>
       </Card>
 
-      {booking.status === "EN_ATTENTE_PAIEMENT" && (
+      {pending && <PaymentPending bookingId={booking.id} method={pending.provider} />}
+
+      {booking.status === "EN_ATTENTE_PAIEMENT" && !pending && (
         <Section title="Paiement">
           <form action={payBookingAction} className="space-y-4 rounded-lg border border-amber-500/30 bg-amber-500/5 p-5">
             <input type="hidden" name="bookingId" value={booking.id} />
@@ -93,8 +106,9 @@ export default async function BookingDetailPage({
               </label>
               <input id="phone" name="phone" type="tel" inputMode="tel" autoComplete="tel" placeholder="06 123 45 67" className={inputClass} />
               <p className="text-xs text-black/60 dark:text-white/60">
-                Démo MVP : paiement simulé, aucun débit réel. Un numéro finissant par 0000 simule un refus de l&apos;opérateur. Pour la
-                carte bancaire, vous seriez redirigé vers la page sécurisée du prestataire : aucune donnée de carte n&apos;est saisie ici.
+                {demoPayments
+                  ? "Mode démo : paiement simulé, aucun débit réel. Un numéro finissant par 0000 simule un refus de l'opérateur."
+                  : "Vous recevrez une demande de paiement sur ce numéro : validez-la avec votre code secret. Votre code n'est jamais demandé ici."}
               </p>
             </div>
             <div className="flex flex-wrap gap-3">

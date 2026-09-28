@@ -29,3 +29,24 @@ pas de vidéo WebRTC réelle).
   commande : suffisant pour la démo, sans infrastructure supplémentaire.
 - **Journal d'activité unique** (`ActivityLog`) pour connexions, actions sensibles, GPU,
   sécurité et emails simulés ; il alimente la supervision technique.
+
+## 2026-09-28 — Streaming réel, paiement réel, déploiement
+
+- **Selkies-GStreamer (image nvidia-egl-desktop) + FlightGear**, un conteneur par élève,
+  piloté par l'API Docker en TLS mutuel. Choix de l'image EGL : pas de serveur X sur l'hôte.
+- **Pont de session en Python (aiohttp)** dans le conteneur : lit le property tree via le
+  protocole générique UDP (5 Hz), écrit les commandes via telnet, et sert de proxy
+  authentifié devant Selkies (jeton dans le chemin `/t/<jeton>/` : les cookies tiers sont
+  bloqués dans une iframe). Le moteur de règles reste sur la plateforme.
+- **OVH : shelve/unshelve** plutôt que stop/start (une instance arrêtée reste facturée).
+- **Priorités GPU par places réservées** (pas de préemption d'une session en cours) +
+  plafond d'instances allumées + file d'attente.
+- **Audio instructeur ↔ élève en WebRTC pair-à-pair** avec signalisation par la base et
+  TURN coturn (identifiants éphémères HMAC), sans serveur de signalisation dédié.
+- **Paiement** : MTN MoMo et Airtel Money, validation seulement après vérification du
+  statut auprès de l'opérateur (le contenu des webhooks n'est jamais cru sur parole) ;
+  finalisation idempotente (mise à jour conditionnelle).
+- **PostgreSQL en production** via un schéma généré (`prisma/postgres`) à partir du
+  schéma SQLite de développement, pour garder un seul schéma source.
+- **Tâches planifiées par un simple appel HTTP** (`/api/cron`, conteneur curl) plutôt qu'un
+  ordonnanceur intégré : sans état, idempotent, facile à surveiller.

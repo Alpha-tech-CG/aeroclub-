@@ -5,10 +5,13 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { requireRole } from "@/lib/auth";
 import { getSetting } from "@/lib/settings";
+import { exerciseEligibility } from "@/lib/course-rules";
 import { cancellationTerms, creditBalance, DEFAULT_PRICE_CENTS, paidAmount } from "@/lib/booking-rules";
 import { logActivity, notify } from "@/lib/activity";
-import { exerciseLabel, parseExercises, PAYMENT_METHODS } from "@/lib/referentiel";
+import { exerciseLabel, parseExercises } from "@/lib/referentiel";
 import { fmtLongDateTime, formatMoney, maskPhone } from "@/lib/format";
+import { airtelCollect, mtnRequestToPay, newPaymentReference, paymentMode, type ProviderResult } from "@/lib/payments/providers";
+import { refreshPendingPayment, settlePayment } from "@/lib/payments/settle";
 
 export async function bookSlotAction(formData: FormData) {
   const user = await requireRole("ELEVE");
@@ -23,6 +26,9 @@ export async function bookSlotAction(formData: FormData) {
   }
   const allowed = parseExercises(slot.slotType?.exercises ?? "DECOLLAGE,CIRCUIT,ATTERRISSAGE,VIRAGES,VOL_LENT,LIBRE");
   if (!allowed.includes(exercise as (typeof allowed)[number])) redirect(`/eleve/reservation/nouveau?slotId=${slotId}&erreur=exercice_invalide`);
+
+  const eligibility = await exerciseEligibility(user.id, exercise);
+  if (!eligibility.ok) redirect(`/eleve/reservation/nouveau?slotId=${slotId}&erreur=qcm_requis`);
 
   const active = await prisma.booking.count({
     where: { userId: user.id, status: { in: ["EN_ATTENTE_PAIEMENT", "PAYE"] } },
@@ -55,14 +61,13 @@ export async function bookSlotAction(formData: FormData) {
 }
 
 /**
- * Paiement — MVP.
+ * Paiement d'une réservation.
  *
- * Fournisseur SIMULÉ : aucun appel réel à MTN MoMo / Airtel Money / un
- * acquéreur carte. Pour démontrer le cas d'échec, un numéro se terminant
- * par 0000 est refusé. En production : `initiatePayment` enverra la demande
- * au fournisseur choisi (CONTEXTE_ARCHITECTURE.md §12), le paiement restera
- * EN_ATTENTE et passera REUSSI à réception du webhook de confirmation.
- * Aucune donnée de carte n'est jamais saisie ni stockée sur la plateforme.
+ * PAIEMENT_MODE=reel : demande de paiement envoyée à MTN MoMo ou Airtel Money ;
+ * l'élève valide sur son téléphone, le paiement reste EN_ATTENTE jusqu'au
+ * webhook de l'opérateur ou au suivi (page de réservation, tâche planifiée).
+ * Mode démo : réponse immédiate simulée (un numéro finissant par 0000 = refus).
+ * L'avoir est débité immédiatement. Aucune donnée de carte n'est saisie ici.
  */
 export async function payBookingAction(formData: FormData) {
   const user = await requireRole("ELEVE");
@@ -71,16 +76,17 @@ export async function payBookingAction(formData: FormData) {
   const phone = String(formData.get("phone") ?? "").replace(/\s/g, "");
   const back = `/eleve/reservation/${bookingId}`;
 
-  const booking = await prisma.booking.findUnique({
-    where: { id: bookingId },
-    include: { slot: { include: { instructor: true } } },
-  });
+  const booking = await prisma.booking.findUnique({ where: { id: bookingId }, include: { payments: true } });
   if (!booking || booking.userId !== user.id) redirect("/eleve/reservation");
   if (booking.status !== "EN_ATTENTE_PAIEMENT") redirect(back);
+  if (booking.payments.some((p) => p.status === "EN_ATTENTE")) redirect(`${back}?erreur=paiement_deja_en_cours`);
 
   const paiement = await getSetting("paiement");
+  const mode = paymentMode();
+  if (!paiement.devises.includes(booking.currency)) redirect(`${back}?erreur=devise_non_acceptee`);
   if (method !== "AVOIR" && !paiement.methodes[method]) redirect(`${back}?erreur=methode_indisponible`);
-
+  // En mode réel, la carte bancaire n'a pas encore de prestataire intégré
+  if (mode === "reel" && method === "CARTE") redirect(`${back}?erreur=methode_indisponible`);
   if ((method === "MTN_MOMO" || method === "AIRTEL_MONEY") && !/^\+?\d{9,15}$/.test(phone)) {
     redirect(`${back}?erreur=telephone_invalide`);
   }
@@ -88,57 +94,53 @@ export async function payBookingAction(formData: FormData) {
     redirect(`${back}?erreur=avoir_insuffisant`);
   }
 
-  const succeeded = method === "AVOIR" || method === "CARTE" || !phone.endsWith("0000");
-  const reference = `${method}-${Date.now().toString(36).toUpperCase()}`;
-
-  await prisma.$transaction([
-    prisma.payment.create({
-      data: {
-        bookingId,
-        provider: method,
-        payerPhone: phone ? maskPhone(phone) : null,
-        status: succeeded ? "REUSSI" : "ECHOUE",
-        amountCents: booking.priceCents,
-        currency: booking.currency,
-        reference,
-      },
-    }),
-    ...(succeeded
-      ? [
-          prisma.booking.update({ where: { id: bookingId }, data: { status: "PAYE" } }),
-          ...(method === "AVOIR"
-            ? [prisma.creditEntry.create({ data: { userId: user.id, amountCents: -booking.priceCents, reason: `Paiement réservation ${reference}` } })]
-            : []),
-        ]
-      : []),
-  ]);
-
-  await logActivity({
-    category: "PAIEMENT",
-    action: succeeded ? "paiement_reussi" : "paiement_echoue",
-    userId: user.id,
-    level: succeeded ? "INFO" : "WARN",
-    detail: `${formatMoney(booking.priceCents, booking.currency)} via ${PAYMENT_METHODS[method] ?? method} (${reference})`,
-  });
-
-  if (!succeeded) redirect(`${back}?erreur=paiement_refuse`);
-
-  const when = fmtLongDateTime.format(booking.slot.startsAt);
-  await notify(user.id, {
-    title: "Réservation confirmée",
-    body: `Vol « ${exerciseLabel(booking.exercise)} » le ${when} — paiement de ${formatMoney(booking.priceCents, booking.currency)} reçu (réf. ${reference}).`,
-    link: back,
-    email: true,
-  });
-  if (booking.slot.instructorId) {
-    await notify(booking.slot.instructorId, {
-      title: "Nouveau vol réservé",
-      body: `${user.name} a réservé le ${when} (${exerciseLabel(booking.exercise)}).`,
-      link: "/instructeur/planning",
-      email: true,
-    });
+  const reference = newPaymentReference();
+  let result: ProviderResult;
+  if (method === "AVOIR") result = { status: "REUSSI", providerStatus: "AVOIR" };
+  else if (mode === "demo") result = method !== "CARTE" && phone.endsWith("0000") ? { status: "ECHOUE", providerStatus: "DEMO_REFUS" } : { status: "REUSSI", providerStatus: "DEMO" };
+  else {
+    try {
+      const note = `Vol ${exerciseLabel(booking.exercise)}`;
+      result =
+        method === "MTN_MOMO"
+          ? await mtnRequestToPay({ reference, amountCents: booking.priceCents, currency: booking.currency, phone, note })
+          : await airtelCollect({ reference, amountCents: booking.priceCents, phone });
+    } catch (e) {
+      await logActivity({ category: "PAIEMENT", action: "paiement_erreur_operateur", userId: user.id, level: "ERROR", detail: (e as Error).message });
+      redirect(`${back}?erreur=operateur_indisponible`);
+    }
   }
+
+  const payment = await prisma.payment.create({
+    data: {
+      bookingId,
+      provider: method,
+      payerPhone: phone ? maskPhone(phone) : null,
+      status: "EN_ATTENTE",
+      amountCents: booking.priceCents,
+      currency: booking.currency,
+      reference,
+      providerStatus: result.providerStatus,
+    },
+  });
+  if (method === "AVOIR") {
+    await prisma.creditEntry.create({ data: { userId: user.id, amountCents: -booking.priceCents, currency: booking.currency, reason: `Paiement réservation ${reference.slice(0, 8)}` } });
+  }
+  await settlePayment(payment.id, result);
+
+  if (result.status === "ECHOUE") redirect(`${back}?erreur=paiement_refuse`);
+  if (result.status === "EN_ATTENTE") redirect(`${back}?ok=paiement_en_attente`);
   redirect(`${back}?ok=paiement_confirme`);
+}
+
+/** Suivi d'un paiement en attente depuis la page de réservation (toutes les ~4 s). */
+export async function checkPaymentAction(bookingId: string) {
+  const user = await requireRole("ELEVE");
+  const booking = await prisma.booking.findUnique({ where: { id: bookingId }, include: { payments: { where: { status: "EN_ATTENTE" } } } });
+  if (!booking || booking.userId !== user.id) return { status: "INCONNU" };
+  for (const p of booking.payments) await refreshPendingPayment(p.id);
+  const fresh = await prisma.booking.findUnique({ where: { id: bookingId }, include: { payments: { orderBy: { createdAt: "desc" }, take: 1 } } });
+  return { status: fresh?.payments[0]?.status ?? "INCONNU", bookingStatus: fresh?.status };
 }
 
 export async function cancelBookingAction(formData: FormData) {

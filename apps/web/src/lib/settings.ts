@@ -20,6 +20,8 @@ export const DEFAULT_SETTINGS = {
     deplacementActive: true,
     // Démo MVP : autorise « Voler » en dehors de la fenêtre du créneau (sinon : 10 min avant → fin du créneau)
     volHorsCreneau: true,
+    // Parcours pédagogique (CONTEXTE_ARCHITECTURE.md §7) : QCM réussis avant la pratique de l'exercice
+    qcmRequisAvantVol: true,
   },
   qcm: {
     delaiEntreTentativesMin: 0,
@@ -30,7 +32,8 @@ export const DEFAULT_SETTINGS = {
     minModules: 5,
     minQcm: 5,
     minHeuresVol: 3,
-    minVolsParExercice: { DECOLLAGE: 1, CIRCUIT: 2, ATTERRISSAGE: 1 } as Record<string, number>,
+    // Heures minimum au simulateur par type d'exercice
+    minHeuresParExercice: { DECOLLAGE: 0.5, CIRCUIT: 1, ATTERRISSAGE: 0.5 } as Record<string, number>,
   },
   paiement: {
     methodes: { MTN_MOMO: true, AIRTEL_MONEY: true, CARTE: false } as Record<string, boolean>,
@@ -39,14 +42,19 @@ export const DEFAULT_SETTINGS = {
   },
   gpu: {
     maxSessionsParInstance: 3,
+    maxInstances: 2, // plafond budgétaire : instances L4 allumées simultanément
+    placesReserveesPrioritaires: 1, // places gardées libres pour les créneaux de priorité la plus haute
     allumageAnticipeMin: 10,
     extinctionApresInactiviteMin: 15,
-    prioriteAvecInstructeur: true,
   },
   securite: {
     longueurMinMotDePasse: 8,
     dureeSessionH: 168,
     ipAutoriseesAdmin: "", // liste séparée par des virgules ; vide = pas de restriction
+  },
+  notifications: {
+    rappel24h: true,
+    rappel1h: true,
   },
   conservation: {
     logsConnexionJours: 365,

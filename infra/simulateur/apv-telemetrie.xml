@@ -1,0 +1,36 @@
+<?xml version="1.0"?>
+<!--
+  Protocole générique FlightGear « apv-telemetrie » : une ligne CSV par échantillon,
+  émise en UDP vers le pont de session (option fgfs « generic=socket,out,5,127.0.0.1,5500,udp,apv-telemetrie »).
+  L'ordre des champs doit correspondre à FIELDS dans pont/pont.py.
+-->
+<PropertyList>
+  <generic>
+    <output>
+      <line_separator>newline</line_separator>
+      <var_separator>,</var_separator>
+
+      <chunk><name>elapsed</name><type>float</type><format>%.2f</format><node>/sim/time/elapsed-sec</node></chunk>
+      <chunk><name>lat</name><type>float</type><format>%.6f</format><node>/position/latitude-deg</node></chunk>
+      <chunk><name>lon</name><type>float</type><format>%.6f</format><node>/position/longitude-deg</node></chunk>
+      <chunk><name>agl</name><type>float</type><format>%.1f</format><node>/position/altitude-agl-ft</node></chunk>
+      <chunk><name>ias</name><type>float</type><format>%.1f</format><node>/velocities/airspeed-kt</node></chunk>
+      <chunk><name>heading</name><type>float</type><format>%.1f</format><node>/orientation/heading-magnetic-deg</node></chunk>
+      <chunk><name>pitch</name><type>float</type><format>%.2f</format><node>/orientation/pitch-deg</node></chunk>
+      <chunk><name>roll</name><type>float</type><format>%.2f</format><node>/orientation/roll-deg</node></chunk>
+      <chunk><name>alpha</name><type>float</type><format>%.2f</format><node>/orientation/alpha-deg</node></chunk>
+      <chunk><name>vs_fps</name><type>float</type><format>%.2f</format><node>/velocities/vertical-speed-fps</node></chunk>
+      <chunk><name>rpm</name><type>float</type><format>%.0f</format><node>/engines/engine/rpm</node></chunk>
+      <chunk><name>throttle</name><type>float</type><format>%.3f</format><node>/controls/engines/engine/throttle</node></chunk>
+      <chunk><name>flaps</name><type>float</type><format>%.3f</format><node>/controls/flight/flaps</node></chunk>
+      <chunk><name>mixture</name><type>float</type><format>%.3f</format><node>/controls/engines/engine/mixture</node></chunk>
+      <chunk><name>elevator</name><type>float</type><format>%.3f</format><node>/controls/flight/elevator</node></chunk>
+      <chunk><name>aileron</name><type>float</type><format>%.3f</format><node>/controls/flight/aileron</node></chunk>
+      <chunk><name>rudder</name><type>float</type><format>%.3f</format><node>/controls/flight/rudder</node></chunk>
+      <chunk><name>brake</name><type>float</type><format>%.3f</format><node>/controls/gear/brake-left</node></chunk>
+      <chunk><name>scenery</name><type>bool</type><node>/sim/sceneryloaded</node></chunk>
+      <chunk><name>wow</name><type>bool</type><node>/gear/gear[1]/wow</node></chunk>
+      <chunk><name>fps</name><type>float</type><format>%.1f</format><node>/sim/frame-rate</node></chunk>
+    </output>
+  </generic>
+</PropertyList>

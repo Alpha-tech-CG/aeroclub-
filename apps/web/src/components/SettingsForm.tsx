@@ -44,7 +44,7 @@ export default async function SettingsForm({ section, fields, back }: { section:
                     ) : (
                       <label key={k} className="flex items-center gap-1">
                         {label}
-                        <input type="number" min={0} name={`${f.key}.${k}`} defaultValue={Number(item ?? 0)} className="w-16 rounded border border-black/10 bg-transparent px-1 py-0.5 dark:border-white/10" />
+                        <input type="number" min={0} step="any" name={`${f.key}.${k}`} defaultValue={Number(item ?? 0)} className="w-16 rounded border border-black/10 bg-transparent px-1 py-0.5 dark:border-white/10" />
                       </label>
                     );
                   })}

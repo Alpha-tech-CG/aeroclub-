@@ -1,6 +1,7 @@
 import "server-only";
 import { headers } from "next/headers";
 import { prisma } from "@/lib/prisma";
+import { emailConfigured, sendEmail } from "@/lib/email";
 import type { Role } from "@prisma/client";
 
 export type LogCategory = "AUTH" | "PAIEMENT" | "VOL" | "ADMIN" | "COMPTE" | "SYSTEME" | "GPU" | "SECURITE" | "EMAIL";
@@ -37,11 +38,9 @@ export async function logActivity(entry: {
 }
 
 /**
- * Notification interne (cloche dans la barre de navigation).
- *
- * MVP : pas de fournisseur d'email configuré. Chaque notification marquée
- * `email: true` est tracée dans le journal (catégorie EMAIL) pour être
- * branchée plus tard sur un vrai service d'envoi (SMTP, Brevo, etc.).
+ * Notification interne (cloche dans la barre de navigation) et, si `email: true`,
+ * email à l'utilisateur (SMTP_URL). Sans SMTP configuré, l'email est tracé dans
+ * le journal (catégorie EMAIL). Un échec d'envoi n'interrompt jamais l'action.
  */
 export async function notify(
   userId: string,
@@ -50,16 +49,24 @@ export async function notify(
   await prisma.notification.create({
     data: { userId, title: n.title, body: n.body, link: n.link },
   });
-  if (n.email) {
-    await prisma.activityLog.create({
-      data: {
-        category: "EMAIL",
-        action: "email_simule",
-        userId,
-        detail: `${n.title} — ${n.body}`,
-      },
-    });
+  if (!n.email) return;
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { email: true, anonymizedAt: true } });
+  if (!user || user.anonymizedAt) return;
+  let action = "email_simule";
+  let level: "INFO" | "WARN" = "INFO";
+  if (emailConfigured()) {
+    try {
+      await sendEmail(user.email, n.title, n.body, n.link);
+      action = "email_envoye";
+    } catch (e) {
+      action = "email_echec";
+      level = "WARN";
+      console.error("Envoi d'email impossible", e);
+    }
   }
+  await prisma.activityLog.create({
+    data: { category: "EMAIL", action, level, userId, detail: `${n.title} — ${n.body}`.slice(0, 500) },
+  });
 }
 
 export async function notifyRole(role: Role, n: { title: string; body: string; link?: string }) {

@@ -1,23 +1,23 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser, requireRole } from "@/lib/auth";
-import { AlertTracker, evaluateRules, type RuleAlert, type TelemetryPoint } from "@/lib/flight-simulation";
-import { allocateSession, sessionReadiness } from "@/lib/orchestrator";
+import type { TelemetryPoint } from "@/lib/flight-simulation";
+import { ingestTelemetry, liveFlightState } from "@/lib/telemetry-ingest";
+import { allocateSession, sessionReadiness, viewerControlUrl, viewerStreamUrl } from "@/lib/orchestrator";
 import { finalizeFlight } from "@/lib/flight-finalize";
 import { flightWindow } from "@/lib/booking-rules";
+import { exerciseEligibility } from "@/lib/course-rules";
 import { logActivity, notify } from "@/lib/activity";
-import { exerciseLabel } from "@/lib/referentiel";
+import { DEFAULT_RUNWAY, exerciseLabel, weatherLabel } from "@/lib/referentiel";
 
 /**
  * « Voler » : demande une session simulateur.
  *
- * En production : l'orchestrateur allume l'instance GPU si besoin, lance un
- * conteneur FlightGear + Selkies-GStreamer dédié et renvoie l'adresse
- * WebRTC (CONTEXTE_ARCHITECTURE.md §5.2). Ici l'orchestrateur est un bouchon
- * qui applique les règles d'allocation sans allumer de machine.
+ * L'orchestrateur attribue une instance GPU (en l'allumant si besoin), puis la
+ * page de vol suit la préparation : allumage, lancement du conteneur FlightGear +
+ * Selkies-GStreamer, signal « prêt » du pont (CONTEXTE_ARCHITECTURE.md §5.2).
  */
 export async function startFlightAction(formData: FormData) {
   const user = await requireRole("ELEVE");
@@ -34,6 +34,7 @@ export async function startFlightAction(formData: FormData) {
 
   const slotWindow = await flightWindow(booking.slot);
   if (!slotWindow.open) redirect("/eleve/vols?erreur=hors_creneau");
+  if (!(await exerciseEligibility(user.id, booking.exercise)).ok) redirect("/eleve/vols?erreur=qcm_requis");
 
   const flight = await prisma.flight.create({
     data: {
@@ -41,6 +42,8 @@ export async function startFlightAction(formData: FormData) {
       userId: user.id,
       exercise: booking.exercise,
       instructorId: booking.slot.instructorId,
+      weather: weatherLabel(booking.slot.weather),
+      runway: `FCBB piste ${booking.slot.runway ?? DEFAULT_RUNWAY}`,
       status: "PREPARATION",
       preparingAt: new Date(),
     },
@@ -66,17 +69,20 @@ async function ownFlight(flightId: string) {
   return flight;
 }
 
+/** État de préparation ; une fois prête, fournit les URL du flux et des commandes (modes docker/ovh). */
 export async function getPreparationStatusAction(flightId: string) {
   const flight = await ownFlight(flightId);
-  if (!flight) return { stage: "ERREUR" as const };
-  if (flight.status !== "PREPARATION") return { stage: "PRETE" as const };
-  return { stage: await sessionReadiness(flight) };
+  if (!flight) return { stage: "ERREUR" as const, streamUrl: null, controlUrl: null };
+  const stage = flight.status === "PREPARATION" ? await sessionReadiness(flight.id) : ("PRETE" as const);
+  if (stage !== "PRETE") return { stage, streamUrl: null, controlUrl: null };
+  const fresh = await prisma.flight.findUniqueOrThrow({ where: { id: flightId } });
+  return { stage, streamUrl: viewerStreamUrl(fresh, "ELEVE"), controlUrl: viewerControlUrl(fresh) };
 }
 
 export async function beginFlightAction(flightId: string, controlMode: string, assisted: boolean) {
   const flight = await ownFlight(flightId);
   if (!flight || flight.status !== "PREPARATION") return { ok: false };
-  if ((await sessionReadiness(flight)) !== "PRETE") return { ok: false };
+  if ((await sessionReadiness(flight.id)) !== "PRETE") return { ok: false };
   const mode = ["JOYSTICK", "CLAVIER", "INCLINAISON"].includes(controlMode) ? controlMode : "CLAVIER";
   await prisma.flight.update({
     where: { id: flightId },
@@ -86,87 +92,19 @@ export async function beginFlightAction(flightId: string, controlMode: string, a
   return { ok: true };
 }
 
-const sampleSchema = z.object({
-  t: z.number().min(0).max(4 * 3600),
-  lat: z.number(),
-  lon: z.number(),
-  altitudeFt: z.number(),
-  iasKt: z.number(),
-  headingDeg: z.number(),
-  pitchDeg: z.number(),
-  rollDeg: z.number(),
-  aoaDeg: z.number(),
-  vsFpm: z.number(),
-  rpm: z.number(),
-  throttle: z.number(),
-  flaps: z.number(),
-  mixture: z.number(),
-  elevator: z.number(),
-  aileron: z.number(),
-  rudder: z.number(),
-  brakes: z.number(),
-  phase: z.string().max(20),
-});
-
 /**
- * Réception d'un lot de télémétrie (toutes les ~2 s) + état du vol en retour.
- *
- * Le moteur de règles tourne ici aussi, côté serveur : ce sont ces alertes
- * (horodatées, avec position et paramètres) qui sont enregistrées pour le
- * débriefing, comme le ferait le service IA instructeur en production.
+ * Mode démo : lot de télémétrie produit par le modèle de vol du navigateur
+ * (toutes les ~2 s), puis état du vol en retour. En mode docker/ovh, la
+ * télémétrie arrive directement du pont FlightGear (route /api/sim/…) et la
+ * page appelle cette action avec un lot vide pour suivre l'état du vol.
  */
 export async function pushTelemetryAction(flightId: string, batch: TelemetryPoint[]) {
   const flight = await ownFlight(flightId);
-  if (!flight) {
-    return { status: "INCONNU", instructorControl: false, instructorMode: "OBSERVATION", instructorName: null, comments: [] as Array<{ id: string; content: string; t: number | null }> };
+  if (!flight) return null;
+  if (flight.status === "EN_COURS" && Array.isArray(batch) && batch.length > 0 && !flight.streamUrl) {
+    await ingestTelemetry(flightId, batch);
   }
-
-  if (flight.status === "EN_COURS" && Array.isArray(batch) && batch.length > 0) {
-    const parsed = z.array(sampleSchema).max(300).safeParse(batch);
-    if (parsed.success) {
-      const samples = parsed.data;
-      const [lastSample, recentAlerts] = await Promise.all([
-        prisma.telemetrySample.findFirst({ where: { flightId }, orderBy: { t: "desc" } }),
-        prisma.alertEvent.findMany({ where: { flightId, t: { gte: samples[0].t - 30 } }, orderBy: { t: "asc" } }),
-      ]);
-      const tracker = new AlertTracker();
-      for (const a of recentAlerts) tracker.seed(a.type, a.t, a.severity);
-
-      const fresh = samples.filter((s) => !lastSample || s.t > lastSample.t);
-      const alerts: RuleAlert[] = [];
-      let prev: TelemetryPoint | undefined = lastSample ?? undefined;
-      for (const s of fresh) {
-        alerts.push(...tracker.filter(evaluateRules(s, prev)));
-        prev = s;
-      }
-      if (fresh.length > 0) {
-        await prisma.$transaction([
-          prisma.telemetrySample.createMany({ data: fresh.map((s) => ({ flightId, ...s })) }),
-          prisma.alertEvent.createMany({ data: alerts.map((a) => ({ flightId, ...a })) }),
-        ]);
-      }
-    }
-  }
-
-  const [current, comments] = await Promise.all([
-    prisma.flight.findUnique({
-      where: { id: flightId },
-      select: { status: true, instructorControl: true, instructorMode: true, instructorJoinedAt: true, instructor: { select: { name: true } } },
-    }),
-    prisma.debriefNote.findMany({
-      where: { flightId, authorType: "INSTRUCTEUR", category: "MARQUEUR" },
-      orderBy: { createdAt: "desc" },
-      take: 5,
-      select: { id: true, content: true, t: true },
-    }),
-  ]);
-  return {
-    status: (current?.status ?? "INCONNU") as string,
-    instructorControl: current?.instructorControl ?? false,
-    instructorMode: current?.instructorMode ?? "OBSERVATION",
-    instructorName: current?.instructorJoinedAt ? (current.instructor?.name ?? null) : null,
-    comments,
-  };
+  return liveFlightState(flightId);
 }
 
 export async function endFlightAction(formData: FormData) {

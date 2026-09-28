@@ -82,14 +82,18 @@ const TYPE_SPECS = [
   { name: "Vol découverte — 1 h", withInstructor: true, durationMin: 60, priceCents: 2_500_000, exercises: "DECOLLAGE,CIRCUIT,ATTERRISSAGE,VIRAGES,VOL_LENT,LIBRE", priority: 1 },
 ];
 
-export async function seedDemo(prisma: PrismaClient, instructeur: User, passwordHash: string) {
-  // Types de créneaux
+/** Types de créneaux de référence (production et démo). */
+export async function seedSlotTypes(prisma: PrismaClient) {
   const types = [];
   for (const spec of TYPE_SPECS) {
     const existing = await prisma.slotType.findFirst({ where: { name: spec.name } });
     types.push(existing ?? (await prisma.slotType.create({ data: spec })));
   }
-  const [typeInstr, typeSolo] = types;
+  return types;
+}
+
+export async function seedDemo(prisma: PrismaClient, instructeur: User, passwordHash: string) {
+  const [typeInstr, typeSolo] = await seedSlotTypes(prisma);
   await prisma.slot.updateMany({ where: { slotTypeId: null }, data: { slotTypeId: typeInstr.id } });
 
   // Créneaux : les 7 prochains jours, 9h / 13h / 16h avec instructeur + 11h en solo (Brazzaville = UTC+1)

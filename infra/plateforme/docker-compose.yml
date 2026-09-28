@@ -1,0 +1,79 @@
+# VPS OVH « plateforme » (CONTEXTE_ARCHITECTURE.md §4) — pas de GPU.
+#   Caddy (HTTPS automatique) → plateforme Next.js → PostgreSQL
+#   coturn : relais TURN pour WebRTC (audio instructeur ↔ élève et flux Selkies derrière NAT mobile)
+#   cron : appelle /api/cron chaque minute (rappels, allumage anticipé GPU, paiements, sessions abandonnées)
+#
+# Mise en route : voir docs/deploiement.md
+#   cp .env.example .env   (renseigner les secrets)
+#   docker compose up -d --build
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: academie
+      POSTGRES_USER: academie
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?à définir dans .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U academie"]
+      interval: 5s
+      retries: 10
+
+  plateforme:
+    build: ../../apps/web
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://academie:${POSTGRES_PASSWORD}@postgres:5432/academie
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      # Certificats clients Docker (TLS) pour piloter les machines GPU
+      - ./certs-docker:/certs-docker:ro
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAINE: ${DOMAINE:?à définir dans .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on:
+      - plateforme
+
+  coturn:
+    image: coturn/coturn:4.6
+    restart: unless-stopped
+    network_mode: host
+    command:
+      - -n
+      - --listening-port=3478
+      - --realm=${DOMAINE}
+      - --use-auth-secret
+      - --static-auth-secret=${TURN_SHARED_SECRET:?à définir dans .env}
+      - --min-port=49160
+      - --max-port=49400
+      - --no-cli
+      - --no-tlsv1
+      - --no-tlsv1_1
+      - --fingerprint
+
+  cron:
+    image: curlimages/curl:8.10.1
+    restart: unless-stopped
+    environment:
+      CRON_SECRET: ${CRON_SECRET:?à définir dans .env}
+    entrypoint: ["/bin/sh", "-c", "while true; do curl -fsS -X POST -H \"Authorization: Bearer $$CRON_SECRET\" http://plateforme:3000/api/cron || true; sleep 60; done"]
+    depends_on:
+      - plateforme
+
+volumes:
+  pgdata:
+  caddy_data:

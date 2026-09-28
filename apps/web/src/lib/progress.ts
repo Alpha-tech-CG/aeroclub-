@@ -46,7 +46,12 @@ export async function studentProgress(userId: string) {
     0
   );
   const flightsByExercise: Record<string, number> = {};
-  for (const f of flights) flightsByExercise[f.exercise] = (flightsByExercise[f.exercise] ?? 0) + 1;
+  const secondsByExercise: Record<string, number> = {};
+  for (const f of flights) {
+    flightsByExercise[f.exercise] = (flightsByExercise[f.exercise] ?? 0) + 1;
+    const s = f.startedAt && f.endedAt ? Math.max(0, (f.endedAt.getTime() - f.startedAt.getTime()) / 1000) : 0;
+    secondsByExercise[f.exercise] = (secondsByExercise[f.exercise] ?? 0) + s;
+  }
 
   // Dernière décision de l'instructeur pour chaque étape clé
   const latestSkill = new Map<string, (typeof validations)[number]>();
@@ -61,9 +66,12 @@ export async function studentProgress(userId: string) {
     { label: `${rules.minModules} modules de théorie complétés`, ok: modulesDone >= rules.minModules, value: `${modulesDone}/${rules.minModules}` },
     { label: `${rules.minQcm} QCM réussis`, ok: quizPassed >= rules.minQcm, value: `${quizPassed}/${rules.minQcm}` },
     { label: `${rules.minHeuresVol} h de vol au simulateur`, ok: flightSeconds / 3600 >= rules.minHeuresVol, value: `${(flightSeconds / 3600).toFixed(1)}/${rules.minHeuresVol} h` },
-    ...Object.entries(rules.minVolsParExercice)
-      .filter(([, n]) => n > 0)
-      .map(([ex, n]) => ({ label: `${n} vol(s) « ${exerciseLabel(ex)} »`, ok: (flightsByExercise[ex] ?? 0) >= n, value: `${flightsByExercise[ex] ?? 0}/${n}` })),
+    ...Object.entries(rules.minHeuresParExercice ?? {})
+      .filter(([, h]) => h > 0)
+      .map(([ex, h]) => {
+        const done = (secondsByExercise[ex] ?? 0) / 3600;
+        return { label: `${h} h en « ${exerciseLabel(ex)} »`, ok: done >= h, value: `${done.toFixed(1)}/${h} h` };
+      }),
   ];
 
   return {
@@ -79,6 +87,7 @@ export async function studentProgress(userId: string) {
     flightCount: flights.length,
     flightSeconds,
     flightsByExercise,
+    secondsByExercise,
     skills,
     skillsTotal: SKILL_KEYS.length,
     skillsValidated: skills.filter((s) => s.latest?.validated).length,

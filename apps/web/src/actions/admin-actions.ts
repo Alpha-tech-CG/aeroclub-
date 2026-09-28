@@ -9,8 +9,9 @@ import { hashPassword, requireRole } from "@/lib/auth";
 import { logActivity, notify } from "@/lib/activity";
 import { DEFAULT_SETTINGS, getSetting, saveSetting, type SettingsSection } from "@/lib/settings";
 import { fmtLongDateTime, formatMoney, parseBrazzavilleLocal } from "@/lib/format";
-import { EXERCISE_KEYS } from "@/lib/referentiel";
+import { EXERCISE_KEYS, WEATHER_PRESETS } from "@/lib/referentiel";
 import { paidAmount } from "@/lib/booking-rules";
+import { setInstanceState, simMode } from "@/lib/orchestrator";
 import type { Role, UserStatus } from "@prisma/client";
 
 function slugify(input: string) {
@@ -326,6 +327,7 @@ const SETTINGS_REDIRECT: Record<SettingsSection, string> = {
   paiement: "/admin/paiements",
   gpu: "/admin/gpu",
   securite: "/admin/technique",
+  notifications: "/admin/technique",
   conservation: "/admin/donnees",
 };
 
@@ -354,7 +356,7 @@ export async function saveSettingsAction(formData: FormData) {
       for (const k of keys) {
         const sample = (def as Record<string, unknown>)[k] ?? Object.values(def)[0];
         if (typeof sample === "boolean") obj[k] = formData.get(`${key}.${k}`) === "on";
-        else obj[k] = Math.max(0, Number(formData.get(`${key}.${k}`) ?? 0) || 0);
+        else obj[k] = Math.max(0, Number(String(formData.get(`${key}.${k}`) ?? 0).replace(",", ".")) || 0);
       }
       next[key] = obj;
     }
@@ -387,6 +389,8 @@ export async function saveSlotTypeAction(formData: FormData) {
     priority: Number(formData.get("priority")) || 0,
   };
   if (!data.name) redirect("/admin/creneaux?erreur=champs_manquants");
+  const { devises } = await getSetting("paiement");
+  if (!devises.includes(data.currency)) redirect("/admin/creneaux?erreur=devise_non_acceptee#types");
   if (id) await prisma.slotType.update({ where: { id }, data });
   else await prisma.slotType.create({ data });
   redirect("/admin/creneaux?ok=type_enregistre#types");
@@ -405,6 +409,8 @@ export async function createSlotsAction(formData: FormData) {
   const slotTypeId = str(formData, "slotTypeId");
   const instructorId = str(formData, "instructorId") || null;
   const repeatDays = Math.min(60, Math.max(1, Number(formData.get("repeatDays")) || 1));
+  const weather = str(formData, "weather") in WEATHER_PRESETS ? str(formData, "weather") : null;
+  const runway = str(formData, "runway") === "05" ? "05" : "23";
   if (!startsAtRaw || !slotTypeId) redirect("/admin/creneaux?erreur=champs_manquants");
   const type = await prisma.slotType.findUnique({ where: { id: slotTypeId } });
   if (!type) redirect("/admin/creneaux?erreur=type_inconnu");
@@ -418,6 +424,8 @@ export async function createSlotsAction(formData: FormData) {
       endsAt: new Date(startsAt.getTime() + type.durationMin * 60_000),
       slotTypeId,
       instructorId: type.withInstructor ? instructorId : null,
+      weather,
+      runway,
     };
   });
   await prisma.slot.createMany({ data });
@@ -504,24 +512,47 @@ export async function addGpuInstanceAction(formData: FormData) {
   const name = str(formData, "name") || `gpu-l4-${Date.now().toString(36)}`;
   if (await prisma.gpuInstance.findUnique({ where: { name } })) redirect("/admin/gpu?erreur=nom_existant");
   await prisma.gpuInstance.create({
-    data: { name, region: str(formData, "region") || "GRA", flavor: str(formData, "flavor") || "L4-90", maxSessions: Number(formData.get("maxSessions")) || 3 },
+    data: {
+      name,
+      region: str(formData, "region") || "GRA",
+      flavor: str(formData, "flavor") || "L4-90",
+      maxSessions: Number(formData.get("maxSessions")) || 3,
+      providerId: str(formData, "providerId") || null,
+      host: str(formData, "host") || null,
+      // Mode docker : machine fixe, considérée allumée ; modes ovh / démo : éteinte jusqu'à la première demande
+      status: simMode() === "docker" ? "ACTIVE" : "ETEINTE",
+    },
   });
   await logActivity({ category: "GPU", action: "instance_ajoutee", actorId: admin.id, detail: name });
   redirect("/admin/gpu?ok=instance_ajoutee");
+}
+
+export async function updateGpuInstanceAction(formData: FormData) {
+  await requireRole("ADMIN");
+  await prisma.gpuInstance.update({
+    where: { id: str(formData, "id") },
+    data: {
+      providerId: str(formData, "providerId") || null,
+      host: str(formData, "host") || null,
+      maxSessions: Math.max(1, Number(formData.get("maxSessions")) || 3),
+    },
+  });
+  redirect("/admin/gpu?ok=instance_modifiee");
 }
 
 export async function setGpuStatusAction(formData: FormData) {
   const admin = await requireRole("ADMIN");
   const id = str(formData, "id");
   const status = str(formData, "status");
-  if (!["ETEINTE", "DEMARRAGE", "ACTIVE", "ERREUR"].includes(status)) redirect("/admin/gpu");
+  if (!["ETEINTE", "ACTIVE", "ERREUR"].includes(status)) redirect("/admin/gpu");
   const active = await prisma.flight.count({ where: { gpuInstanceId: id, status: { in: ["PREPARATION", "EN_COURS"] } } });
   if (status === "ETEINTE" && active > 0) redirect("/admin/gpu?erreur=sessions_en_cours");
-  const instance = await prisma.gpuInstance.update({
-    where: { id },
-    data: { status, ...(status === "DEMARRAGE" ? { lastStartAt: new Date() } : {}) },
-  });
-  await logActivity({ category: "GPU", action: `instance_${status.toLowerCase()}`, actorId: admin.id, detail: `${instance.name} (manuel, simulé)`, level: status === "ERREUR" ? "ERROR" : "INFO" });
+  try {
+    await setInstanceState(id, status as "ACTIVE" | "ETEINTE" | "ERREUR");
+  } catch (e) {
+    await logActivity({ category: "GPU", action: "instance_erreur", actorId: admin.id, level: "ERROR", detail: (e as Error).message });
+    redirect("/admin/gpu?erreur=action_impossible");
+  }
   redirect("/admin/gpu");
 }
 
@@ -579,6 +610,11 @@ export async function addCreditAction(formData: FormData) {
 /** Purge selon les durées de conservation configurées. */
 export async function purgeDataAction() {
   const admin = await requireRole("ADMIN");
+  // Archivage obligatoire : une archive téléchargée depuis moins de 24 h
+  const archive = await prisma.activityLog.findFirst({
+    where: { action: "archive_donnees", createdAt: { gte: new Date(Date.now() - 86_400_000) } },
+  });
+  if (!archive) redirect("/admin/donnees?erreur=archive_requise");
   const rules = await getSetting("conservation");
   const days = (n: number) => new Date(Date.now() - n * 86_400_000);
 

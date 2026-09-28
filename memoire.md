@@ -4,7 +4,7 @@
 > simulé, et quoi faire ensuite. À lire avant de reprendre le travail
 > (humain ou IA). Mis à jour à chaque étape significative.
 
-**Dernière mise à jour :** 28 septembre 2026
+**Dernière mise à jour :** 28 septembre 2026 (streaming, paiement réel, déploiement)
 **Cahier des charges de référence :** [CONTEXTE_ARCHITECTURE.md](CONTEXTE_ARCHITECTURE.md) (architecture, feuille de route)
 **Spécification fonctionnelle :** [FONCTIONNALITES_PAR_PROFIL.md](FONCTIONNALITES_PAR_PROFIL.md) (fonctionnalités élève / instructeur / IA / admin) — couverture détaillée au §5 ci-dessous
 
@@ -19,6 +19,12 @@ aeroclub/
 ├── memoire.md                  ← ce fichier
 ├── .claude/launch.json         ← preview : npm run dev sur apps/web (port 3000, autoPort si occupé)
 ├── docs/decisions.md           ← journal des choix techniques et pourquoi
+├── docs/deploiement.md         ← mise en production (VPS, machines GPU, paiement) + points à valider en Phase 1
+├── infra/
+│   ├── plateforme/             ← docker-compose du VPS : plateforme, PostgreSQL, Caddy, coturn (TURN), cron ; .env.example
+│   ├── simulateur/             ← image de session : Selkies-GStreamer + FlightGear (c172p) + pont Python
+│   │   └── pont/pont.py        ← télémétrie FlightGear → plateforme, commandes → FlightGear, proxy du flux par jeton
+│   └── gpu-host/               ← installer.sh (Docker, NVIDIA, API Docker TLS, Caddy des ports de session), relief
 └── apps/web/                   ← LE PROJET : plateforme Next.js 16 (frontend + backend + base)
     ├── prisma/
     │   ├── schema.prisma       ← modèle de données (voir §3)
@@ -37,7 +43,12 @@ aeroclub/
             ├── debrief.ts           ← débriefing IA structuré (points forts, axes, compétences, recommandations)
             ├── theory-assistant.ts  ← questions de théorie : recherche dans les cours + Claude optionnel
             ├── ai-support.ts        ← élèves à surveiller, stats agrégées, objectifs suggérés
-            ├── orchestrator.ts      ← allocation GPU (règles réelles, machines BOUCHONNÉES)
+            ├── orchestrator.ts      ← allocation GPU + cycle de vie des sessions (modes demo / docker / ovh)
+            ├── sim/                 ← docker.ts (API Docker TLS), ovh.ts (API OVH signée), bridge-auth.ts
+            ├── telemetry-ingest.ts  ← ingestion FDR + moteur de règles serveur (navigateur ou pont FlightGear)
+            ├── payments/            ← providers.ts (MTN MoMo, Airtel Money), settle.ts (validation idempotente)
+            ├── cron.ts              ← rappels, allumage anticipé, veille GPU, paiements en attente, sessions abandonnées
+            ├── webrtc.ts, email.ts
             ├── settings.ts          ← paramètres admin (table Setting, valeurs par défaut)
             ├── booking-rules.ts, course-rules.ts, progress.ts, finance.ts, usage-stats.ts
             ├── activity.ts          ← journal d'activité + notifications internes
@@ -68,6 +79,11 @@ Comptes de démonstration (mot de passe : `motdepasse123`) :
 `npm run db:reset` efface tout (Prisma demande une confirmation explicite
 quand c'est lancé par une IA : ne le faire qu'avec l'accord de l'utilisateur).
 
+**Tâches planifiées en dev :** `npm run cron` (appelle `/api/cron` chaque minute avec
+`CRON_SECRET` du `.env`). **Modes :** `SIMULATEUR_MODE` (demo | docker | ovh) et
+`PAIEMENT_MODE` (demo | reel) — démo par défaut ; toutes les variables de production sont
+documentées dans `infra/plateforme/.env.example`.
+
 **Assistant théorie avec LLM :** ajouter `ANTHROPIC_API_KEY=…` dans
 `apps/web/.env` (modèle `claude-opus-5`, SDK `@anthropic-ai/sdk`). Sans clé,
 l'assistant renvoie les passages de cours pertinents (mode extractif).
@@ -85,7 +101,8 @@ l'assistant renvoie les passages de cours pertinents (mode extractif).
 - **SlotType** (avec/sans instructeur, durée, prix, exercices, priorité GPU) · **Slot** · **Booking** (exercice, plusieurs par créneau dans le temps) · **Payment** (plusieurs par réservation, méthode, remboursement) · **CreditEntry** (avoirs)
 - **Availability** (disponibilités / demandes de fermeture des instructeurs, validées par l'admin)
 - **Flight** (exercice, mode de commande, double commande, conditions, instance GPU, rapport IA JSON, revue instructeur) · **TelemetrySample** (+ vitesse verticale, mélange, positions des commandes, phase) · **AlertEvent** (+ phase, position, paramètres) · **DebriefNote** (+ catégorie, marqueur temporel)
-- **GpuInstance** · **Notification** · **ActivityLog** · **Setting**
+- **GpuInstance** (+ identifiant OVH, adresse, métriques réelles) · **RtcSignal** (signalisation audio WebRTC) · **Notification** · **ActivityLog** · **Setting**
+- Vol en streaming : `Flight.streamUrl / controlUrl / simPort / bridgeTokenHash / simReadyAt / lastTelemetryAt` ; créneau : `Slot.weather / runway` ; rappels : `Booking.reminder24hAt / reminder1hAt`
 
 SQLite en dev ; **PostgreSQL en production** (changer `provider` et `DATABASE_URL`).
 
@@ -95,100 +112,64 @@ SQLite en dev ; **PostgreSQL en production** (changer `provider` et `DATABASE_UR
 
 | Fonctionnalité | État | Détail |
 | --- | --- | --- |
-| Comptes, rôles, statuts, sessions, journal de connexion (IP) | **Réel** | JWT (jose), bcrypt ; durée de session, longueur de mot de passe, IP admin configurables |
-| Cours, fiches, QCM multi-réponses, correction détaillée, règles de tentatives, ordre du parcours | **Réel** | Éditeur admin complet (modules, fiches, questions) |
-| Réservation (calendrier jour/semaine, filtres, règles de délai, max réservations, déplacement, annulation + remboursement/avoir) | **Réel** | |
-| Paiement mobile money / carte | **Simulé** | `payBookingAction` : pas d'appel fournisseur ; numéro finissant par 0000 = refus. Aucune donnée de carte saisie |
-| Emails | **Simulé** | Notifications internes réelles ; les « emails » sont tracés dans le journal (catégorie EMAIL) |
-| Orchestrateur GPU (allumage, conteneurs, extinction, capacité) | **Bouchon** | Règles d'allocation réelles, état en base, aucune machine OVH pilotée |
-| Métriques GPU / latence / FPS | **Simulées** | `simulatedMetrics()` — clairement étiquetées « simulé » dans l'admin |
-| Vol : flux vidéo WebRTC | **Absent** | Remplacé par un modèle de vol C172 simplifié dans le navigateur (`flight-model.ts`), pilotable au clavier, joystick (Gamepad API, réel) ou inclinaison du téléphone (DeviceOrientation, réel) |
-| Télémétrie FDR (2 Hz, envoyée toutes les 2 s, tolérante aux coupures) | **Réel** (source démo) | Si un vol n'a presque pas de télémétrie, un tour de piste synthétique est enregistré et signalé |
-| Moteur de règles IA (décrochage, vitesse, inclinaison, assiette, pente d'approche, checklists, configuration, atterrissage dur) | **Réel** | Exécuté côté navigateur (alerte immédiate, bips, voix) ET côté serveur (alertes enregistrées, anti-répétition) |
-| Débriefing IA structuré, fiche de progression auto, recommandations, comparaison aux vols précédents | **Réel, déterministe** | `lib/debrief.ts`, ancré sur les modules de l'académie |
-| Questions de théorie à l'IA | **Réel** | Recherche dans les cours + Claude si `ANTHROPIC_API_KEY` |
-| Double commande | **Partiel** | Instruments/alertes relayés (~2 s), modes observation/double commande, prise de commandes (stabilisation automatique chez l'élève), marqueurs, fin de vol par l'instructeur. **Pas d'audio ni de vidéo partagée** (attend WebRTC) |
-| Rejeu | **Partiel** | Rejeu instruments + alertes + marqueurs synchronisés ; pas de vidéo |
-| Export PDF (carnet, fiches) | **Via le navigateur** | Pages imprimables (« Imprimer / exporter en PDF ») + fiche .txt |
+| Comptes, rôles, sessions, journal, sécurité | **Réel** | |
+| Cours, fiches, QCM, parcours (QCM prérequis avant chaque exercice), conditions en heures par exercice | **Réel** | Prérequis : `EXERCISE_PREREQUIS` (lib/referentiel.ts), désactivable par l'admin |
+| Réservation, règles, déplacement, annulation/remboursement, météo par créneau | **Réel** | Météo transmise à FlightGear (METAR) |
+| Paiement MTN MoMo / Airtel Money | **Réel, non testé en conditions réelles** | `PAIEMENT_MODE=reel` : requestToPay / collections, webhook + suivi, validation idempotente. Démo par défaut. Carte bancaire : aucun prestataire intégré |
+| Emails | **Réel si SMTP_URL** | Sinon tracés dans le journal |
+| Rappels de vol J-1 / H-1, allumage anticipé, veille GPU, sessions abandonnées | **Réel** | `/api/cron` chaque minute |
+| Orchestrateur GPU | **Réel, non testé sur machine GPU** | Modes docker (API Docker TLS) et ovh (unshelve/shelve) ; priorités, plafond d'instances, file d'attente. Mode démo par défaut |
+| Conteneur simulateur (FlightGear + Selkies) | **Écrit, non construit ni testé sur GPU** | `infra/simulateur` ; points à valider listés dans docs/deploiement.md §4 |
+| Pont de session (télémétrie, commandes, proxy par jeton) | **Réel, testé** | Testé contre la plateforme avec un FlightGear et un Selkies simulés : 185 échantillons ingérés, alertes, signal « prêt », commandes telnet, prise de commandes instructeur, jetons refusés |
+| Cockpit en streaming | **Réel, non testé avec un vrai flux** | iframe Selkies + alertes plateforme + inclinaison/commandes à l'écran par WebSocket |
+| Vol en mode démo | **Remplaçant** | Modèle de vol C172 simplifié dans le navigateur |
+| Moteur de règles IA, débriefing structuré, Q&R théorie | **Réel** | |
+| Double commande | **Réel (streaming), stabilisation (démo)** | L'instructeur pilote au clavier/joystick via le pont ; conflit possible avec le joystick de l'élève à valider |
+| Audio instructeur ↔ élève | **Réel, non testé à deux navigateurs** | WebRTC pair-à-pair + TURN coturn (identifiants éphémères) |
+| Métriques GPU | **Réelles en docker/ovh** (nvidia-smi, i/s FlightGear) | Simulées en démo ; latence/pertes : statistiques Selkies |
+| Rejeu | **Partiel** | Instruments + alertes + marqueurs ; pas de vidéo |
 
 ---
 
-## 5. Couverture de FONCTIONNALITES_PAR_PROFIL.md
+## 5. Couverture de FONCTIONNALITES_PAR_PROFIL.md et du cahier des charges
 
-**Élève** — tout le §1 est couvert : cours (texte, images, vidéos, schémas), fiches
-imprimables/téléchargeables, marquer lu/en cours, QCM + score + correction détaillée +
-règles de reprise, progression par parcours ; calendrier jour/semaine filtrable, statuts,
-réservation avec exercice, paiement (méthode + numéro), confirmation (écran + notification),
-historiques réservations/paiements, annulation selon règles, déplacement ; « Mes vols »,
-bouton Voler (fenêtre de créneau), préparation, configuration/calibration des commandes,
-cockpit avec instruments, alertes visuelles/sonores/vocales, mode assisté, fin manuelle ou
-automatique ; débriefing complet (résumé, conditions, points forts, erreurs, courbes,
-rejeu, recommandations, fiche auto, historique, validations, carnet imprimable).
+Les 7 écarts relevés le 28/09 sont comblés : QCM requis avant la pratique (§7 du cahier),
+rappels de vol, heures minimum par exercice, priorités et allumage anticipé GPU, devises
+vérifiées, archivage obligatoire avant purge + rapport financier par jour/semaine/mois
+exportable, conditions météo par créneau.
 
-**Instructeur** — §2 couvert : élèves assignés + recherche, profil, progression, QCM, heures,
-étapes clés, historique des vols, notes internes ; vols en cours, rejoindre, observation /
-double commande, prise de commandes signalée à l'élève, marqueurs, quitter / terminer le vol ;
-vols à valider (priorisés par l'IA), débriefing pré-rempli annotable par catégorie,
-validation/invalidation d'étapes, objectifs court/moyen terme, signalement + notification
-admin, historique ; disponibilités, planning, demandes d'ouverture/fermeture, notifications.
-*Manque : audio instructeur ↔ élève et commentaires vocaux (WebRTC).*
-
-**IA instructeur** — §3 couvert (voir tableau §4) : paramètres surveillés, niveaux
-INFO/ATTENTION/DANGER, événements horodatés avec position et paramètres, débriefing
-structuré, chronologie, points forts / erreurs / récurrences, explications ancrées dans
-les modules, Q&R théorie, recommandations, fiches, pré-remplissage instructeur, élèves à
-surveiller, statistiques agrégées, objectifs suggérés (à valider).
-*Le train et la pompe n'existent pas sur un C172 à train fixe : les checklists surveillées
-sont mélange et volets.*
-
-**Administrateur** — §4 couvert : comptes (recherche/filtres, création, modification,
-statut, suppression confirmée et journalisée, réinitialisation de mot de passe, journal) ;
-contenus (modules, fiches, QCM, archivage, parcours, conditions de réussite) ; créneaux
-(types, prix, règles, disponibilités, ouverture/fermeture, supervision et règles GPU) ;
-paiements (méthodes, devises, historique filtrable, détail, remboursement/avoir motivé,
-rapports + export CSV) ; supervision technique (tableau de bord, métriques simulées,
-journaux, alertes, versions, sécurité) ; données (inventaire, export JSON, effacement,
-vols anonymisés CSV, conservation + purge, statistiques d'usage).
-*« Permissions spécifiques » par compte : non implémenté (3 rôles suffisent au MVP).*
+Restent volontairement hors code : permissions spécifiques par compte (3 rôles au MVP),
+paiement par carte (prestataire à choisir), API de décaissement pour rembourser
+automatiquement sur mobile money, rejeu 3D / vidéo, ATC vocal (hors MVP).
 
 ---
 
 ## 6. Vérifications effectuées (28/09/2026)
 
-- `tsc`, `eslint`, `next build` : propres (48 routes).
-- Test HTTP de toutes les pages pour chaque rôle : 200 ; accès interdits → redirection.
-- Parcours navigateur : réservation → refus de paiement → paiement → Voler → préparation →
-  configuration → vol au clavier → alertes temps réel (inclinaison, incidence) →
-  télémétrie et alertes enregistrées côté serveur → instructeur rejoint, double commande,
-  prise de commandes, marqueur → bannière et message vus par l'élève → fin du vol →
-  débriefing IA (courbes, rejeu, marqueur). Assistant théorie (mode extractif) vérifié.
-- Corrigés pendant le test : simulation ralentie à faible fréquence d'image (sous-pas),
-  durée de vol faussée par une session abandonnée, écart d'hydratation des instruments SVG,
-  recherche de l'assistant sans radicalisation.
+- `tsc`, `eslint`, `next build` propres ; test HTTP de toutes les pages par rôle.
+- Navigateur (mode démo) : réservation, QCM bloquant, file d'attente → préparation →
+  commandes → cockpit → débriefing ; double commande ; assistant théorie.
+- Pont Python réel contre la plateforme (FlightGear et Selkies simulés) : voir tableau §4.
+- `/api/cron` : clé obligatoire, rappel H-1 envoyé une seule fois.
+- **Non vérifiable ici** : construction de l'image simulateur, FlightGear sous Selkies, API
+  OVH/Docker réelles, opérateurs mobile money, audio à deux navigateurs — voir docs/deploiement.md §4.
 
 ---
 
-## 7. Prochaines étapes recommandées
+## 7. Prochaines étapes
 
-1. **Preuve technique GPU (Phase 1)** : instance OVH L4-90, FlightGear + JSBSim +
-   Selkies-GStreamer en conteneur, latence mesurée depuis Brazzaville. Remplacer ensuite
-   le bouchon `lib/orchestrator.ts` (API OVH + Docker) et le modèle de vol navigateur par le
-   flux WebRTC ; la télémétrie viendra du property tree FlightGear vers `pushTelemetryAction`
-   (le moteur de règles et le débriefing restent inchangés).
-2. **Audio / vidéo instructeur** (WebRTC) pour la double commande complète.
-3. **Paiement mobile money réel** (MTN MoMo ou Airtel Money) avec confirmation par webhook.
-4. **Emails réels** (brancher `notify(..., { email: true })` sur un service d'envoi).
-5. **Débriefing rédigé par LLM** (optionnel) à partir de `AiReport`, en gardant le moteur de règles déterministe.
-6. **PostgreSQL + déploiement VPS**, vraie valeur de `AUTH_SECRET`, désactiver
-   « Voler hors créneau » (paramètre admin, activé pour la démo).
-7. Tâche planifiée (cron) pour `sweepIdleInstances()` et la purge des données (aujourd'hui
-   déclenchées à l'ouverture des pages admin / manuellement).
+1. **Phase 1 (preuve technique)** : instance OVH L4-90, `infra/gpu-host/installer.sh`,
+   construire l'image `infra/simulateur`, passer `SIMULATEUR_MODE=docker`, dérouler la liste
+   de validation de docs/deploiement.md §4 (latence depuis Brazzaville, sessions par GPU…).
+2. **Mise en ligne du VPS** : `infra/plateforme` (docker-compose), comptes marchands MTN MoMo
+   et Airtel Money (sandbox puis production), SMTP.
+3. Pilote avec 10 à 20 élèves (Phase 5).
 
 ## Suivi et petites dettes techniques
 
-- `npm audit` : vulnérabilités « high » dans des dépendances transitives de l'outillage.
-- Prisma : avertissement `package.json#prisma` (seed) — migrer vers `prisma.config.ts` avec Prisma 7.
-- Instructeurs : accès à tous les élèves en lecture (filtre « mes élèves » par défaut) — à restreindre si besoin.
+- Recherches textuelles sensibles à la casse sous PostgreSQL (`contains`) : ajouter `mode: "insensitive"` au passage en production.
+- `npm audit` : vulnérabilités dans des dépendances transitives de l'outillage.
+- Prisma : migrer la config seed vers `prisma.config.ts` avec Prisma 7.
 
 ---
 

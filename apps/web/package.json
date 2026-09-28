@@ -8,7 +8,10 @@
     "start": "next start",
     "lint": "eslint",
     "db:seed": "tsx prisma/seed.ts",
-    "db:reset": "prisma migrate reset --force"
+    "db:reset": "prisma migrate reset --force",
+    "cron": "node scripts/cron-local.mjs",
+    "db:postgres:sync": "node scripts/postgres-schema.mjs",
+    "admin:creer": "tsx scripts/creer-admin.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
@@ -19,6 +22,7 @@
     "bcryptjs": "^3.0.3",
     "jose": "^6.2.12",
     "next": "16.3.6",
+    "nodemailer": "^10.0.11",
     "prisma": "^6.19.3",
     "react": "19.2.8",
     "react-dom": "19.2.8",
@@ -28,6 +32,7 @@
     "@tailwindcss/postcss": "^4",
     "@types/bcryptjs": "^2.4.6",
     "@types/node": "^20",
+    "@types/nodemailer": "^8.0.2",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",

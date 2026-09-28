@@ -4,6 +4,8 @@ import { prisma } from "@/lib/prisma";
 import { exerciseLabel } from "@/lib/referentiel";
 import { PageHeader } from "@/components/ui";
 import LiveFlight from "@/components/LiveFlight";
+import { viewerControlUrl, viewerStreamUrl } from "@/lib/orchestrator";
+import { iceServersFor } from "@/lib/webrtc";
 
 export default async function LiveFlightPage({ params }: { params: Promise<{ flightId: string }> }) {
   const me = (await getCurrentUser())!;
@@ -20,7 +22,13 @@ export default async function LiveFlightPage({ params }: { params: Promise<{ fli
         subtitle={`${exerciseLabel(flight.exercise)} · ${flight.aircraft} · ${flight.weather}`}
         back={{ href: "/instructeur", label: "Tableau de bord" }}
       />
-      <LiveFlight flightId={flightId} studentName={flight.user.name} />
+      <LiveFlight
+        flightId={flightId}
+        studentName={flight.user.name}
+        streamUrl={viewerStreamUrl(flight, "INSTRUCTEUR")}
+        controlUrl={viewerControlUrl(flight, "INSTRUCTEUR")}
+        iceServers={iceServersFor(me.id)}
+      />
     </div>
   );
 }

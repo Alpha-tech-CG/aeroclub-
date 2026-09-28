@@ -1,0 +1,8 @@
+# Scripts exécutés sous Linux (machines GPU, conteneurs) : toujours en LF
+*.sh text eol=lf
+*.py text eol=lf
+*.conf text eol=lf
+Dockerfile text eol=lf
+Caddyfile text eol=lf
+*.xml text eol=lf
+*.yml text eol=lf

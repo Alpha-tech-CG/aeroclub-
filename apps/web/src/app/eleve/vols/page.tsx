@@ -13,6 +13,7 @@ import { SubmitButton } from "@/components/client-ui";
 const MESSAGES: Record<string, string> = {
   hors_creneau: "Le bouton « Voler » n'est actif qu'à partir de 10 minutes avant le début du créneau.",
   reservation_non_payee: "Cette réservation doit être payée avant de voler.",
+  qcm_requis: "Réussissez d'abord les QCM de théorie requis pour cet exercice (voir la page Cours).",
 };
 
 export default async function MesVolsPage({ searchParams }: { searchParams: Promise<{ erreur?: string }> }) {

@@ -27,6 +27,42 @@ export function parseExercises(csv: string): ExerciseKey[] {
     .filter((s): s is ExerciseKey => s in EXERCISES);
 }
 
+/**
+ * Modules de théorie dont le QCM doit être réussi avant de pratiquer un exercice
+ * (parcours cours → QCM → vol, CONTEXTE_ARCHITECTURE.md §7). Réglable : paramètre
+ * admin « QCM requis avant le vol ».
+ */
+export const EXERCISE_PREREQUIS: Record<ExerciseKey, string[]> = {
+  DECOLLAGE: ["principes-du-vol", "instruments-de-base", "effets-primaires-des-commandes"],
+  CIRCUIT: ["principes-du-vol", "instruments-de-base", "effets-primaires-des-commandes", "circuit-aerodrome"],
+  ATTERRISSAGE: ["principes-du-vol", "instruments-de-base", "effets-primaires-des-commandes", "decollage-atterrissage"],
+  VIRAGES: ["principes-du-vol", "effets-primaires-des-commandes"],
+  VOL_LENT: ["principes-du-vol", "effets-primaires-des-commandes"],
+  LIBRE: ["principes-du-vol"],
+};
+
+/** Conditions météo proposées pour un créneau (texte affiché + METAR transmis à FlightGear). */
+export const WEATHER_PRESETS = {
+  CAVOK: { label: "CAVOK, vent 250/08 kt", metar: "FCBB 000000Z 25008KT CAVOK 28/20 Q1012" },
+  VENT_TRAVERS: { label: "Vent de travers 320/15 kt", metar: "FCBB 000000Z 32015KT 9999 FEW030 29/21 Q1011" },
+  RAFALES: { label: "Vent 230/12 kt rafales 22 kt", metar: "FCBB 000000Z 23012G22KT 9999 SCT025 27/22 Q1010" },
+  NUAGEUX: { label: "Couvert à 1500 ft, visibilité 6 km", metar: "FCBB 000000Z 24006KT 6000 BKN015 OVC030 25/22 Q1013" },
+  ORAGEUX: { label: "Averses orageuses (vol déconseillé)", metar: "FCBB 000000Z 20010G25KT 4000 TSRA BKN012CB 24/23 Q1009" },
+} as const;
+
+export type WeatherKey = keyof typeof WEATHER_PRESETS;
+export const DEFAULT_WEATHER: WeatherKey = "CAVOK";
+export const DEFAULT_RUNWAY = "23";
+
+export function weatherLabel(key: string | null | undefined) {
+  if (!key) return WEATHER_PRESETS[DEFAULT_WEATHER].label;
+  return WEATHER_PRESETS[key as WeatherKey]?.label ?? key;
+}
+
+export function weatherMetar(key: string | null | undefined) {
+  return WEATHER_PRESETS[(key as WeatherKey) ?? DEFAULT_WEATHER]?.metar ?? WEATHER_PRESETS[DEFAULT_WEATHER].metar;
+}
+
 /** Étapes clés : seule une validation par un instructeur humain les rend officielles au sein de l'académie. */
 export const SKILLS = {
   PREMIER_DECOLLAGE: "Premier décollage",

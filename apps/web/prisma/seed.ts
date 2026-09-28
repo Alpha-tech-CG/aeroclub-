@@ -1,6 +1,6 @@
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
-import { MODULE_EXTRAS, seedDemo } from "./seed-demo";
+import { MODULE_EXTRAS, seedDemo, seedSlotTypes } from "./seed-demo";
 
 const prisma = new PrismaClient();
 
@@ -230,43 +230,10 @@ Un atterrissage manqué (remise de gaz) doit toujours être envisagé si l'appro
   },
 ];
 
+/** SEED_DEMO=0 (production) : contenus et types de créneaux seulement, aucun compte de démonstration. */
+const DEMO = process.env.SEED_DEMO !== "0";
+
 async function main() {
-  const passwordHash = await bcrypt.hash("motdepasse123", 10);
-
-  const admin = await prisma.user.upsert({
-    where: { email: "admin@academie-pilotage.cg" },
-    update: {},
-    create: {
-      email: "admin@academie-pilotage.cg",
-      name: "Administrateur",
-      role: "ADMIN",
-      passwordHash,
-    },
-  });
-
-  const instructeur = await prisma.user.upsert({
-    where: { email: "instructeur@academie-pilotage.cg" },
-    update: {},
-    create: {
-      email: "instructeur@academie-pilotage.cg",
-      name: "Instructeur Moya",
-      role: "INSTRUCTEUR",
-      passwordHash,
-    },
-  });
-
-  const eleve = await prisma.user.upsert({
-    where: { email: "eleve@academie-pilotage.cg" },
-    update: { assignedInstructorId: instructeur.id },
-    create: {
-      email: "eleve@academie-pilotage.cg",
-      name: "Élève Démo",
-      role: "ELEVE",
-      passwordHash,
-      assignedInstructorId: instructeur.id,
-    },
-  });
-
   for (const mod of MODULES) {
     const created = await prisma.module.upsert({
       where: { slug: mod.slug },
@@ -305,6 +272,50 @@ async function main() {
       });
     }
   }
+
+  if (!DEMO) {
+    await seedSlotTypes(prisma);
+    console.log("Seed de production terminé (modules, QCM, types de créneaux). Créez l'administrateur : npm run admin:creer");
+    return;
+  }
+
+  // Comptes de démonstration (mot de passe connu : jamais en production)
+  const passwordHash = await bcrypt.hash("motdepasse123", 10);
+
+  const admin = await prisma.user.upsert({
+    where: { email: "admin@academie-pilotage.cg" },
+    update: {},
+    create: {
+      email: "admin@academie-pilotage.cg",
+      name: "Administrateur",
+      role: "ADMIN",
+      passwordHash,
+    },
+  });
+
+  const instructeur = await prisma.user.upsert({
+    where: { email: "instructeur@academie-pilotage.cg" },
+    update: {},
+    create: {
+      email: "instructeur@academie-pilotage.cg",
+      name: "Instructeur Moya",
+      role: "INSTRUCTEUR",
+      passwordHash,
+    },
+  });
+
+  const eleve = await prisma.user.upsert({
+    where: { email: "eleve@academie-pilotage.cg" },
+    update: { assignedInstructorId: instructeur.id },
+    create: {
+      email: "eleve@academie-pilotage.cg",
+      name: "Élève Démo",
+      role: "ELEVE",
+      passwordHash,
+      assignedInstructorId: instructeur.id,
+    },
+  });
+
 
   // Types de créneaux, créneaux des 7 prochains jours, instance GPU, élève avec historique de vols
   const eleve2 = await seedDemo(prisma, instructeur, passwordHash);

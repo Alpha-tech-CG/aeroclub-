@@ -76,6 +76,7 @@ export async function finalizeFlight(flightId: string, endedBy: "ELEVE" | "INSTR
   ]);
 
   await releaseSession(flight);
+  await prisma.rtcSignal.deleteMany({ where: { flightId } });
   await logActivity({ category: "VOL", action: "vol_termine", userId: flight.userId, detail: `${flightId} (${endedBy})` });
 
   await notify(flight.userId, {

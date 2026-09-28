@@ -2,115 +2,188 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { getSetting } from "@/lib/settings";
 import { cancelBookingAction, payBookingAction } from "@/actions/booking-actions";
 import { startFlightAction } from "@/actions/flight-actions";
+import { cancellationTerms, creditBalance, flightWindow, paidAmount } from "@/lib/booking-rules";
+import { fmtDateTime, fmtLongDateTime, formatMoney } from "@/lib/format";
+import { BOOKING_STATUS, PAYMENT_STATUS } from "@/lib/labels";
+import { exerciseLabel, PAYMENT_METHODS } from "@/lib/referentiel";
+import { Badge, btnPrimary, btnSecondary, Card, FlashMessage, inputClass, Notice, PageHeader, Row, Section } from "@/components/ui";
+import { SubmitButton } from "@/components/client-ui";
 
-const dateFormatter = new Intl.DateTimeFormat("fr-FR", {
-  weekday: "long",
-  day: "2-digit",
-  month: "long",
-  hour: "2-digit",
-  minute: "2-digit",
-  timeZone: "Africa/Brazzaville",
-});
+const MESSAGES: Record<string, string> = {
+  paiement_confirme: "Paiement confirmé ✔ — votre réservation est validée. Une confirmation vous a été envoyée (notifications).",
+  paiement_refuse: "Paiement refusé par l'opérateur. Vérifiez votre solde ou essayez un autre moyen de paiement.",
+  telephone_invalide: "Numéro de téléphone mobile money invalide.",
+  methode_indisponible: "Ce moyen de paiement n'est pas disponible.",
+  avoir_insuffisant: "Votre avoir ne couvre pas le montant de la réservation.",
+  reservation_deplacee: "Réservation déplacée ✔",
+  deplacement_impossible: "Le déplacement n'est plus possible (délai dépassé ou fonction désactivée).",
+};
 
-function formatFcfa(cents: number) {
-  return new Intl.NumberFormat("fr-FR").format(Math.round(cents / 100)) + " FCFA";
-}
-
-export default async function BookingDetailPage({ params }: { params: Promise<{ bookingId: string }> }) {
-  const user = await getCurrentUser();
+export default async function BookingDetailPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ bookingId: string }>;
+  searchParams: Promise<{ ok?: string; erreur?: string }>;
+}) {
+  const user = (await getCurrentUser())!;
   const { bookingId } = await params;
+  const { ok, erreur } = await searchParams;
 
   const booking = await prisma.booking.findUnique({
     where: { id: bookingId },
-    include: { slot: { include: { instructor: true } }, payment: true, flight: true },
+    include: { slot: { include: { instructor: true, slotType: true } }, payments: { orderBy: { createdAt: "desc" } }, flight: true },
   });
   if (!booking) notFound();
-  if (booking!.userId !== user!.id) redirect("/eleve/reservation");
+  if (booking.userId !== user.id) redirect("/eleve/reservation");
+
+  const [paiement, credit] = await Promise.all([getSetting("paiement"), creditBalance(user.id)]);
+  const paid = paidAmount(booking.payments);
+  const terms = await cancellationTerms(booking.slot.startsAt, paid);
+  const slotWindow = await flightWindow(booking.slot);
+  const status = BOOKING_STATUS[booking.status];
+  const methods = Object.entries(paiement.methodes).filter(([, enabled]) => enabled).map(([k]) => k);
+  const active = booking.status === "EN_ATTENTE_PAIEMENT" || booking.status === "PAYE";
 
   return (
-    <div className="max-w-xl space-y-6">
-      <Link href="/eleve/reservation" className="text-sm text-blue-600 hover:underline">
-        ← Mes réservations
-      </Link>
+    <div className="max-w-2xl space-y-6">
+      <PageHeader title="Ma réservation" back={{ href: "/eleve/reservation", label: "Mes réservations" }} />
+      <FlashMessage ok={ok} erreur={erreur} messages={MESSAGES} />
 
-      <div className="rounded-lg border border-black/10 p-5 dark:border-white/10">
-        <h1 className="text-xl font-bold">{dateFormatter.format(booking!.slot.startsAt)}</h1>
-        {booking!.slot.instructor && (
-          <p className="text-sm text-black/60 dark:text-white/60">
-            Instructeur assigné : {booking!.slot.instructor.name}
-          </p>
-        )}
-        <p className="mt-2 text-sm">
-          Tarif : <strong>{formatFcfa(booking!.priceCents)}</strong>
+      <Card className="space-y-1 text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-lg font-semibold capitalize">{fmtLongDateTime.format(booking.slot.startsAt)}</p>
+          <Badge tone={status.tone}>{status.label}</Badge>
+        </div>
+        <p>
+          {booking.slot.slotType?.name ?? "Créneau"} · exercice : <strong>{exerciseLabel(booking.exercise)}</strong>
         </p>
-      </div>
+        {booking.slot.instructor && <p>Instructeur : {booking.slot.instructor.name}</p>}
+        <p>
+          Tarif : <strong>{formatMoney(booking.priceCents, booking.currency)}</strong>
+          {paid > 0 && <> · payé : {formatMoney(paid, booking.currency)}</>}
+        </p>
+      </Card>
 
-      {booking!.status === "EN_ATTENTE_PAIEMENT" && (
-        <div className="space-y-3 rounded-lg border border-amber-500/30 bg-amber-500/5 p-5">
-          <h2 className="font-semibold">Paiement mobile money</h2>
-          <p className="text-sm text-black/70 dark:text-white/70">
-            Démo MVP : le paiement est simulé et confirmé immédiatement. En production, une notification mobile
-            money (MTN MoMo / Airtel Money) sera envoyée et le créneau ne sera confirmé qu&apos;après réception du
-            paiement.
-          </p>
-          <div className="flex gap-3">
-            <form action={payBookingAction}>
-              <input type="hidden" name="bookingId" value={booking!.id} />
-              <button
-                type="submit"
-                className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
-              >
-                Payer {formatFcfa(booking!.priceCents)}
-              </button>
-            </form>
-            <form action={cancelBookingAction}>
-              <input type="hidden" name="bookingId" value={booking!.id} />
-              <button
-                type="submit"
-                className="rounded-md border border-black/10 px-4 py-2 text-sm hover:bg-black/5 dark:border-white/10 dark:hover:bg-white/10"
-              >
-                Annuler
-              </button>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {booking!.status === "PAYE" && !booking!.flight && (
-        <div className="space-y-3 rounded-lg border border-green-500/30 bg-green-500/5 p-5">
-          <h2 className="font-semibold">Paiement confirmé</h2>
-          <p className="text-sm text-black/70 dark:text-white/70">
-            Vous pouvez démarrer votre session dès que vous êtes prêt. En production, cette étape allume
-            l&apos;instance GPU et lance votre conteneur simulateur (délai attendu : moins de 30 s).
-          </p>
-          <form action={startFlightAction}>
-            <input type="hidden" name="bookingId" value={booking!.id} />
-            <button
-              type="submit"
-              className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
-            >
-              Démarrer le vol
-            </button>
+      {booking.status === "EN_ATTENTE_PAIEMENT" && (
+        <Section title="Paiement">
+          <form action={payBookingAction} className="space-y-4 rounded-lg border border-amber-500/30 bg-amber-500/5 p-5">
+            <input type="hidden" name="bookingId" value={booking.id} />
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-medium">Moyen de paiement</legend>
+              {methods.map((m, i) => (
+                <label key={m} className="flex items-center gap-2 text-sm">
+                  <input type="radio" name="method" value={m} defaultChecked={i === 0} required className="accent-blue-600" />
+                  {PAYMENT_METHODS[m] ?? m}
+                </label>
+              ))}
+              {credit >= booking.priceCents && (
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="radio" name="method" value="AVOIR" className="accent-blue-600" />
+                  Utiliser mon avoir ({formatMoney(credit)} disponible)
+                </label>
+              )}
+            </fieldset>
+            <div className="space-y-1">
+              <label htmlFor="phone" className="text-sm font-medium">
+                Numéro mobile money (MTN / Airtel)
+              </label>
+              <input id="phone" name="phone" type="tel" inputMode="tel" autoComplete="tel" placeholder="06 123 45 67" className={inputClass} />
+              <p className="text-xs text-black/60 dark:text-white/60">
+                Démo MVP : paiement simulé, aucun débit réel. Un numéro finissant par 0000 simule un refus de l&apos;opérateur. Pour la
+                carte bancaire, vous seriez redirigé vers la page sécurisée du prestataire : aucune donnée de carte n&apos;est saisie ici.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-3">
+              <SubmitButton className={btnPrimary}>Payer {formatMoney(booking.priceCents, booking.currency)}</SubmitButton>
+            </div>
           </form>
-        </div>
+        </Section>
       )}
 
-      {booking!.flight && (
-        <div className="rounded-lg border border-black/10 p-5 dark:border-white/10">
+      {booking.status === "PAYE" && !booking.flight && (
+        <Notice tone="green">
+          <p className="font-semibold">Paiement confirmé — prêt à voler</p>
+          <p className="mt-1">
+            {slotWindow.open
+              ? slotWindow.bypass
+                ? "Mode démo : le bouton « Voler » est actif en dehors de la fenêtre du créneau."
+                : "Votre créneau est ouvert : vous pouvez démarrer la session."
+              : `Le bouton « Voler » s'activera le ${fmtDateTime.format(slotWindow.opensAt)} (10 min avant le créneau).`}
+          </p>
+          {slotWindow.open ? (
+            <form action={startFlightAction} className="mt-3">
+              <input type="hidden" name="bookingId" value={booking.id} />
+              <SubmitButton className={btnPrimary} pendingLabel="Préparation de la session…">
+                ✈️ Voler
+              </SubmitButton>
+            </form>
+          ) : (
+            <button disabled className={`${btnPrimary} mt-3`}>
+              ✈️ Voler
+            </button>
+          )}
+        </Notice>
+      )}
+
+      {booking.flight && (
+        <Card className="text-sm">
           <h2 className="font-semibold">Session de vol</h2>
           <Link
-            href={
-              booking!.flight.status === "TERMINE"
-                ? `/eleve/vol/${booking!.flight.id}/debriefing`
-                : `/eleve/vol/${booking!.flight.id}`
-            }
-            className="mt-2 inline-block text-sm text-blue-600 hover:underline"
+            href={booking.flight.status === "TERMINE" ? `/eleve/vol/${booking.flight.id}/debriefing` : `/eleve/vol/${booking.flight.id}`}
+            className="mt-2 inline-block text-blue-600 hover:underline"
           >
-            {booking!.flight.status === "TERMINE" ? "Voir le débriefing" : "Rejoindre le cockpit"}
+            {booking.flight.status === "TERMINE" ? "Voir le débriefing" : "Rejoindre le cockpit"}
           </Link>
-        </div>
+        </Card>
+      )}
+
+      {active && !booking.flight && (
+        <Section title="Annuler ou déplacer">
+          <Card className="space-y-3 text-sm">
+            <p>
+              {paid === 0
+                ? "Réservation non payée : l'annulation est gratuite."
+                : terms.inTime
+                  ? `Annulation possible jusqu'à ${terms.deadlineH} h avant le créneau : ${terms.pct} % remboursé (${formatMoney(terms.refundCents, booking.currency)}) ${terms.mode === "AVOIR" ? "sous forme d'avoir" : "sur votre moyen de paiement"}.`
+                  : `Délai d'annulation dépassé (${terms.deadlineH} h) : ${terms.pct} % remboursé (${formatMoney(terms.refundCents, booking.currency)}).`}
+            </p>
+            <div className="flex flex-wrap gap-3">
+              {terms.canMove && (
+                <Link href={`/eleve/reservation/${booking.id}/deplacer`} className={btnSecondary}>
+                  Déplacer le créneau
+                </Link>
+              )}
+              <form action={cancelBookingAction}>
+                <input type="hidden" name="bookingId" value={booking.id} />
+                <SubmitButton className={btnSecondary} confirm="Confirmer l'annulation de cette réservation ?">
+                  Annuler la réservation
+                </SubmitButton>
+              </form>
+            </div>
+          </Card>
+        </Section>
+      )}
+
+      {booking.payments.length > 0 && (
+        <Section title="Paiements liés">
+          <div className="space-y-2">
+            {booking.payments.map((p) => (
+              <Row key={p.id}>
+                <span>
+                  {fmtDateTime.format(p.createdAt)} · {PAYMENT_METHODS[p.provider] ?? p.provider}
+                  {p.payerPhone && ` (${p.payerPhone})`} · réf. {p.reference}
+                </span>
+                <span className="flex items-center gap-2">
+                  {formatMoney(p.amountCents, p.currency)} <Badge tone={PAYMENT_STATUS[p.status].tone}>{PAYMENT_STATUS[p.status].label}</Badge>
+                </span>
+              </Row>
+            ))}
+          </div>
+        </Section>
       )}
     </div>
   );

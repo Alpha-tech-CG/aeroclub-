@@ -1,87 +1,97 @@
+import Link from "next/link";
 import { getCurrentUser } from "@/lib/auth";
-import { prisma } from "@/lib/prisma";
-
-const STATUS_LABEL: Record<string, string> = {
-  NON_COMMENCE: "Non commencé",
-  EN_COURS: "En cours",
-  FAIT: "QCM réussi",
-  VALIDE_INSTRUCTEUR: "Validé par un instructeur",
-};
-
-const STATUS_COLOR: Record<string, string> = {
-  NON_COMMENCE: "bg-black/10 text-black/60 dark:bg-white/10 dark:text-white/60",
-  EN_COURS: "bg-amber-500/15 text-amber-600",
-  FAIT: "bg-blue-500/15 text-blue-600",
-  VALIDE_INSTRUCTEUR: "bg-green-500/15 text-green-600",
-};
+import { studentProgress } from "@/lib/progress";
+import { formatDuration } from "@/lib/format";
+import { PROGRESSION_STATUS } from "@/lib/labels";
+import { exerciseLabel, skillLabel } from "@/lib/referentiel";
+import { Badge, Notice, Row, Section, Stat } from "@/components/ui";
 
 export default async function ProgressionPage() {
-  const user = await getCurrentUser();
-
-  const [modules, steps, flights] = await Promise.all([
-    prisma.module.findMany({ orderBy: { order: "asc" } }),
-    prisma.progressionStep.findMany({ where: { userId: user!.id } }),
-    prisma.flight.findMany({
-      where: { userId: user!.id, status: "TERMINE" },
-      orderBy: { endedAt: "desc" },
-      include: { alerts: true },
-    }),
-  ]);
-
-  const stepByKey = new Map(steps.map((s) => [s.stepKey, s]));
+  const user = (await getCurrentUser())!;
+  const p = await studentProgress(user.id);
 
   return (
     <div className="space-y-10">
       <div>
         <h1 className="text-2xl font-bold">Fiche de progression</h1>
         <p className="text-sm text-black/60 dark:text-white/60">
-          Seul un instructeur humain qualifié peut valider une étape officiellement.
+          Seul un instructeur humain qualifié peut valider une étape officiellement. Les heures de simulateur ne comptent pas pour une licence.
         </p>
       </div>
 
-      <section className="space-y-3">
-        <h2 className="font-semibold">Modules de théorie</h2>
-        <div className="space-y-2">
-          {modules.map((mod) => {
-            const status = stepByKey.get(mod.slug)?.status ?? "NON_COMMENCE";
-            return (
-              <div
-                key={mod.id}
-                className="flex items-center justify-between rounded-md border border-black/10 px-4 py-3 text-sm dark:border-white/10"
-              >
-                <span>{mod.title}</span>
-                <span className={`rounded-full px-3 py-1 text-xs font-medium ${STATUS_COLOR[status]}`}>
-                  {STATUS_LABEL[status]}
-                </span>
-              </div>
-            );
-          })}
-        </div>
-      </section>
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Stat label="Parcours PPL/LAPL" value={`${p.parcoursPct} %`} hint={`${p.modulesDone}/${p.modulesTotal} modules`} />
+        <Stat label="QCM réussis" value={`${p.quizPassed}/${p.quizTotal}`} hint={`${p.quizFailedAttempts} tentative(s) échouée(s)`} />
+        <Stat label="Heures de vol" value={formatDuration(p.flightSeconds)} hint={`${p.flightCount} vol(s)`} />
+        <Stat label="Étapes clés" value={`${p.skillsValidated}/${p.skillsTotal}`} hint="validées par un instructeur" />
+      </div>
+      {p.hasLibre && <p className="text-sm">Modules libres : {p.librePct} % complétés.</p>}
 
-      <section className="space-y-3">
-        <h2 className="font-semibold">Historique des vols</h2>
-        {flights.length === 0 ? (
+      <Section title="Conditions de réussite du parcours">
+        <Notice tone={p.allConditionsMet ? "green" : "gray"}>
+          {p.allConditionsMet
+            ? "🎉 Toutes les conditions définies par l'académie sont remplies : parlez-en à votre instructeur pour la suite (ATO/DTO partenaire)."
+            : "Conditions fixées par l'académie pour terminer le parcours de préparation :"}
+          <ul className="mt-2 space-y-1">
+            {p.conditions.map((c) => (
+              <li key={c.label}>
+                {c.ok ? "✅" : "⬜"} {c.label} <span className="text-xs opacity-70">({c.value})</span>
+              </li>
+            ))}
+          </ul>
+        </Notice>
+      </Section>
+
+      <Section title="Modules de théorie et QCM">
+        <div className="space-y-2">
+          {p.modules.map((m) => (
+            <Row key={m.id} href={`/eleve/cours/${m.slug}`}>
+              <span>
+                {m.title}
+                {m.attempts > 0 && (
+                  <span className="text-xs text-black/50 dark:text-white/50">
+                    {" "}
+                    · meilleur score {m.bestScore} % · {m.attempts} tentative(s)
+                  </span>
+                )}
+              </span>
+              <Badge tone={PROGRESSION_STATUS[m.status].tone}>{PROGRESSION_STATUS[m.status].label}</Badge>
+            </Row>
+          ))}
+        </div>
+      </Section>
+
+      <Section title="Étapes clés (validées par un instructeur)">
+        <div className="grid gap-2 sm:grid-cols-2">
+          {p.skills.map((s) => (
+            <Row key={s.key}>
+              <span>{skillLabel(s.key)}</span>
+              {s.latest ? (
+                <Badge tone={s.latest.validated ? "green" : "amber"}>{s.latest.validated ? "Validée" : "À retravailler"}</Badge>
+              ) : (
+                <Badge>Non évaluée</Badge>
+              )}
+            </Row>
+          ))}
+        </div>
+      </Section>
+
+      <Section title="Vols par exercice">
+        {p.flightCount === 0 ? (
           <p className="text-sm text-black/60 dark:text-white/60">Aucun vol terminé pour le moment.</p>
         ) : (
-          <div className="space-y-2">
-            {flights.map((f) => (
-              <div
-                key={f.id}
-                className="flex items-center justify-between rounded-md border border-black/10 px-4 py-3 text-sm dark:border-white/10"
-              >
-                <span>
-                  {f.endedAt &&
-                    new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeZone: "Africa/Brazzaville" }).format(
-                      f.endedAt
-                    )}
-                </span>
-                <span className="text-black/60 dark:text-white/60">{f.alerts.length} alerte(s)</span>
-              </div>
+          <ul className="text-sm">
+            {Object.entries(p.flightsByExercise).map(([ex, n]) => (
+              <li key={ex}>
+                {exerciseLabel(ex)} : {n} vol(s)
+              </li>
             ))}
-          </div>
+          </ul>
         )}
-      </section>
+        <Link href="/eleve/vols" className="text-sm text-blue-600 hover:underline">
+          Historique des débriefings →
+        </Link>
+      </Section>
     </div>
   );
 }

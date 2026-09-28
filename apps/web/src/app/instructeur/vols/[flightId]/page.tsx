@@ -1,19 +1,19 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
-import { addInstructorNoteAction, validateProgressionStepAction } from "@/actions/progression-actions";
-
-const SEVERITY_COLOR: Record<string, string> = {
-  DANGER: "border-red-500/30 bg-red-500/5 text-red-600",
-  ATTENTION: "border-amber-500/30 bg-amber-500/5 text-amber-600",
-  INFO: "border-blue-500/30 bg-blue-500/5 text-blue-600",
-};
-
-const STATUS_LABEL: Record<string, string> = {
-  NON_COMMENCE: "Non commencé",
-  EN_COURS: "En cours",
-  FAIT: "QCM réussi — en attente de validation",
-  VALIDE_INSTRUCTEUR: "Validé",
-};
+import { studentProgress } from "@/lib/progress";
+import { EVALUATION_LABEL, parseAiReport } from "@/lib/debrief";
+import { downsample, toTelemetryPoint } from "@/lib/telemetry";
+import { addDebriefCommentAction, markFlightReviewedAction } from "@/actions/instructor-actions";
+import { fmtDateTime, formatClock, formatDuration } from "@/lib/format";
+import { EVALUATION_TONE, NOTE_CATEGORY } from "@/lib/labels";
+import { exerciseLabel } from "@/lib/referentiel";
+import { Badge, btnPrimary, Card, inputClass, Notice, PageHeader, Section, Stat } from "@/components/ui";
+import { SubmitButton } from "@/components/client-ui";
+import TelemetryCharts from "@/components/TelemetryCharts";
+import FlightReplay from "@/components/FlightReplay";
+import DebriefReport from "@/components/DebriefReport";
+import SkillPanel from "@/components/SkillPanel";
 
 export default async function InstructorFlightPage({ params }: { params: Promise<{ flightId: string }> }) {
   const { flightId } = await params;
@@ -22,6 +22,7 @@ export default async function InstructorFlightPage({ params }: { params: Promise
     where: { id: flightId },
     include: {
       user: true,
+      instructor: true,
       alerts: { orderBy: { t: "asc" } },
       debriefNotes: { orderBy: { createdAt: "asc" }, include: { author: true } },
       telemetry: { orderBy: { t: "asc" } },
@@ -29,107 +30,105 @@ export default async function InstructorFlightPage({ params }: { params: Promise
   });
   if (!flight) notFound();
 
-  const progressionSteps = await prisma.progressionStep.findMany({
-    where: { userId: flight!.userId },
-    orderBy: { createdAt: "asc" },
-  });
-
-  const aiNote = flight!.debriefNotes.find((n) => n.authorType === "IA");
-  const instructorNotes = flight!.debriefNotes.filter((n) => n.authorType === "INSTRUCTEUR");
-  const durationS = flight!.telemetry.at(-1)?.t ?? 0;
+  const [progress, modules] = await Promise.all([
+    studentProgress(flight.userId),
+    prisma.module.findMany({ select: { slug: true, title: true } }),
+  ]);
+  const report = parseAiReport(flight.aiReport);
+  const aiNote = flight.debriefNotes.find((n) => n.authorType === "IA");
+  const instructorNotes = flight.debriefNotes.filter((n) => n.authorType === "INSTRUCTEUR");
+  const points = flight.telemetry.map(toTelemetryPoint);
+  const durationS = flight.startedAt && flight.endedAt ? (flight.endedAt.getTime() - flight.startedAt.getTime()) / 1000 : 0;
+  const back = `/instructeur/vols/${flightId}`;
+  const prefill = aiNote?.content.replace(/^\(Vol de démonstration[^\n]*\n\n/, "") ?? "";
 
   return (
-    <div className="max-w-3xl space-y-8">
-      <div>
-        <h1 className="text-2xl font-bold">Vol de {flight!.user.name}</h1>
-        <p className="text-sm text-black/60 dark:text-white/60">
-          {flight!.aircraft} · {Math.round(durationS / 60)} min · {flight!.alerts.length} alerte(s)
-        </p>
+    <div className="max-w-5xl space-y-10">
+      <PageHeader
+        title={`Vol de ${flight.user.name}`}
+        back={{ href: "/instructeur/vols", label: "Vols à valider" }}
+        subtitle={
+          <>
+            {exerciseLabel(flight.exercise)} · {flight.startedAt && fmtDateTime.format(flight.startedAt)} · {formatDuration(durationS)} · {flight.weather} ·{" "}
+            <Link href={`/instructeur/eleves/${flight.userId}`} className="text-blue-600 hover:underline">
+              fiche élève
+            </Link>
+          </>
+        }
+        actions={report && <Badge tone={EVALUATION_TONE[report.evaluationGlobale]}>IA : {EVALUATION_LABEL[report.evaluationGlobale]}</Badge>}
+      />
+
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <Stat label="Alertes" value={flight.alerts.length} />
+        <Stat label="Dont DANGER" value={flight.alerts.filter((a) => a.severity === "DANGER").length} />
+        <Stat label="Altitude max" value={`${report?.resume.altitudeMaxFt ?? 0} ft`} />
+        <Stat label="Terminé par" value={flight.endedBy === "INSTRUCTEUR" ? "Instructeur" : flight.endedBy === "FIN_CRENEAU" ? "Fin créneau" : "Élève"} />
       </div>
 
-      {aiNote && (
-        <section className="space-y-2">
-          <h2 className="font-semibold">Débriefing IA</h2>
-          <div className="whitespace-pre-line rounded-lg border border-blue-500/30 bg-blue-500/5 p-4 text-sm">
-            {aiNote.content}
-          </div>
-        </section>
-      )}
-
-      {flight!.alerts.length > 0 && (
-        <section className="space-y-2">
-          <h2 className="font-semibold">Alertes</h2>
-          <div className="space-y-2">
-            {flight!.alerts.map((a) => (
-              <div key={a.id} className={`rounded-md border px-3 py-2 text-sm ${SEVERITY_COLOR[a.severity]}`}>
-                <span className="font-mono text-xs opacity-70">
-                  t+{Math.round(a.t)}s · {a.type}
-                </span>
-                <p>{a.message}</p>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      <section className="space-y-3">
-        <h2 className="font-semibold">Vos notes</h2>
-        {instructorNotes.map((n) => (
-          <div key={n.id} className="rounded-md border border-black/10 p-3 text-sm dark:border-white/10">
-            {n.content}
-          </div>
-        ))}
-        <form action={addInstructorNoteAction} className="space-y-2">
-          <input type="hidden" name="flightId" value={flight!.id} />
-          <textarea
-            name="content"
-            required
-            rows={4}
-            placeholder="Ajouter une note de débriefing pour l'élève…"
-            className="w-full rounded-md border border-black/10 bg-transparent p-3 text-sm outline-none focus:border-blue-600 dark:border-white/10"
-          />
-          <button
-            type="submit"
-            className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
-          >
-            Ajouter la note
-          </button>
+      {flight.reviewedAt ? (
+        <Notice tone="green">Débriefing revu par {flight.instructor?.name} le {fmtDateTime.format(flight.reviewedAt)}.</Notice>
+      ) : (
+        <form action={markFlightReviewedAction}>
+          <input type="hidden" name="flightId" value={flight.id} />
+          <Notice tone="amber">
+            <span className="mr-3">Ce débriefing n&apos;a pas encore été revu par un instructeur.</span>
+            <SubmitButton className={btnPrimary}>Marquer comme revu et validé</SubmitButton>
+          </Notice>
         </form>
-      </section>
+      )}
 
-      <section className="space-y-3">
-        <h2 className="font-semibold">Validation de progression</h2>
-        <div className="space-y-2">
-          {progressionSteps.map((step) => (
-            <div
-              key={step.id}
-              className="flex items-center justify-between rounded-md border border-black/10 px-4 py-3 text-sm dark:border-white/10"
-            >
-              <span>{step.stepKey}</span>
-              <div className="flex items-center gap-3">
-                <span className="text-black/60 dark:text-white/60">{STATUS_LABEL[step.status]}</span>
-                {step.status === "FAIT" && (
-                  <form action={validateProgressionStepAction}>
-                    <input type="hidden" name="stepId" value={step.id} />
-                    <input type="hidden" name="flightId" value={flight!.id} />
-                    <button
-                      type="submit"
-                      className="rounded-md bg-green-600 px-3 py-1 text-xs font-medium text-white hover:bg-green-700"
-                    >
-                      Valider
-                    </button>
-                  </form>
-                )}
-              </div>
-            </div>
-          ))}
-          {progressionSteps.length === 0 && (
-            <p className="text-sm text-black/60 dark:text-white/60">
-              Cet élève n&apos;a pas encore réussi de QCM.
+      <Section title="Vos commentaires pour l'élève">
+        {instructorNotes.map((n) => (
+          <Card key={n.id} className="text-sm">
+            <p className="mb-1 flex flex-wrap items-center gap-2 text-xs text-black/50 dark:text-white/50">
+              <Badge tone={NOTE_CATEGORY[n.category]?.tone}>{NOTE_CATEGORY[n.category]?.label ?? n.category}</Badge>
+              {n.t !== null && <span className="font-mono">à {formatClock(n.t)}</span>}
+              {n.author?.name} · {fmtDateTime.format(n.createdAt)}
             </p>
-          )}
-        </div>
-      </section>
+            <p className="whitespace-pre-line">{n.content}</p>
+          </Card>
+        ))}
+        <form action={addDebriefCommentAction} className="space-y-2">
+          <input type="hidden" name="flightId" value={flight.id} />
+          <textarea name="content" required rows={8} defaultValue={instructorNotes.length === 0 ? prefill : ""} className={inputClass} />
+          <p className="text-xs text-black/50 dark:text-white/50">
+            {instructorNotes.length === 0 ? "Pré-rempli avec le débriefing de l'IA : annotez-le et modifiez-le avant d'envoyer." : ""}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <select name="category" className="rounded-md border border-black/10 bg-transparent px-2 py-2 text-sm dark:border-white/10">
+              <option value="GENERAL">Commentaire général</option>
+              <option value="POINT_FORT">Point fort</option>
+              <option value="A_AMELIORER">Point à améliorer</option>
+              <option value="RECOMMANDATION">Recommandation</option>
+            </select>
+            <SubmitButton className={btnPrimary}>Publier pour l&apos;élève</SubmitButton>
+          </div>
+        </form>
+      </Section>
+
+      <Section title="Étapes clés de l'élève">
+        <SkillPanel studentId={flight.userId} skills={progress.skills} back={back} flightId={flight.id} />
+      </Section>
+
+      <Section title="Débriefing automatique de l'IA">
+        {report ? (
+          <DebriefReport report={report} moduleTitles={Object.fromEntries(modules.map((m) => [m.slug, m.title]))} linkModules={false} />
+        ) : (
+          <div className="whitespace-pre-line rounded-lg border border-blue-500/30 bg-blue-500/5 p-4 text-sm">{aiNote?.content}</div>
+        )}
+      </Section>
+
+      <Section title="Télémétrie">
+        <TelemetryCharts samples={points} alerts={flight.alerts} notes={instructorNotes} />
+      </Section>
+
+      <Section title="Rejeu">
+        <FlightReplay
+          samples={downsample(points)}
+          alerts={flight.alerts.map((a) => ({ t: a.t, severity: a.severity, type: a.type, message: a.message }))}
+          markers={instructorNotes.filter((n) => n.t !== null).map((n) => ({ t: n.t as number, content: n.content }))}
+        />
+      </Section>
     </div>
   );
 }

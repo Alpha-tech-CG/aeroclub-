@@ -1,5 +1,6 @@
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
+import { MODULE_EXTRAS, seedDemo } from "./seed-demo";
 
 const prisma = new PrismaClient();
 
@@ -256,12 +257,13 @@ async function main() {
 
   const eleve = await prisma.user.upsert({
     where: { email: "eleve@academie-pilotage.cg" },
-    update: {},
+    update: { assignedInstructorId: instructeur.id },
     create: {
       email: "eleve@academie-pilotage.cg",
       name: "Élève Démo",
       role: "ELEVE",
       passwordHash,
+      assignedInstructorId: instructeur.id,
     },
   });
 
@@ -273,6 +275,7 @@ async function main() {
         summary: mod.summary,
         content: mod.content,
         order: mod.order,
+        ...MODULE_EXTRAS[mod.slug],
       },
       create: {
         slug: mod.slug,
@@ -280,6 +283,7 @@ async function main() {
         summary: mod.summary,
         content: mod.content,
         order: mod.order,
+        ...MODULE_EXTRAS[mod.slug],
       },
     });
 
@@ -302,32 +306,11 @@ async function main() {
     }
   }
 
-  // Créneaux : les 7 prochains jours, 3 créneaux par jour (9h, 13h, 16h, heure de Brazzaville = UTC+1)
-  const now = new Date();
-  now.setUTCHours(0, 0, 0, 0);
-  const hours = [9, 13, 16];
-  for (let day = 1; day <= 7; day++) {
-    for (const hour of hours) {
-      const startsAt = new Date(now);
-      startsAt.setUTCDate(startsAt.getUTCDate() + day);
-      startsAt.setUTCHours(hour - 1, 0, 0, 0); // UTC+1 -> UTC
-      const endsAt = new Date(startsAt.getTime() + 45 * 60 * 1000);
-
-      const exists = await prisma.slot.findFirst({ where: { startsAt } });
-      if (!exists) {
-        await prisma.slot.create({
-          data: {
-            startsAt,
-            endsAt,
-            instructorId: instructeur.id,
-          },
-        });
-      }
-    }
-  }
+  // Types de créneaux, créneaux des 7 prochains jours, instance GPU, élève avec historique de vols
+  const eleve2 = await seedDemo(prisma, instructeur, passwordHash);
 
   console.log("Seed terminé.");
-  console.log({ admin: admin.email, instructeur: instructeur.email, eleve: eleve.email });
+  console.log({ admin: admin.email, instructeur: instructeur.email, eleve: eleve.email, eleve2: eleve2.email });
   console.log("Mot de passe pour tous les comptes de démo : motdepasse123");
 }
 

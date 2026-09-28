@@ -1,70 +1,101 @@
 import Link from "next/link";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { studentProgress } from "@/lib/progress";
+import { fmtLongDateTime, formatDuration } from "@/lib/format";
+import { exerciseLabel } from "@/lib/referentiel";
+import { Badge, btnPrimary, btnSecondary, Card, Empty, Row, Section, Stat } from "@/components/ui";
 
 export default async function EleveDashboardPage() {
-  const user = await getCurrentUser();
+  const user = (await getCurrentUser())!;
 
-  const [modulesCount, stepsDone, upcomingBookings, lastFlight] = await Promise.all([
-    prisma.module.count(),
-    prisma.progressionStep.count({
-      where: { userId: user!.id, status: { in: ["FAIT", "VALIDE_INSTRUCTEUR"] } },
-    }),
+  const [progress, upcoming, lastFlight, objectives, unread] = await Promise.all([
+    studentProgress(user.id),
     prisma.booking.findMany({
-      where: { userId: user!.id, status: { in: ["EN_ATTENTE_PAIEMENT", "PAYE"] } },
-      include: { slot: true },
+      where: { userId: user.id, status: { in: ["EN_ATTENTE_PAIEMENT", "PAYE"] } },
+      include: { slot: { include: { instructor: true } }, flight: true },
       orderBy: { slot: { startsAt: "asc" } },
+      take: 3,
     }),
-    prisma.flight.findFirst({
-      where: { userId: user!.id, status: "TERMINE" },
-      orderBy: { endedAt: "desc" },
-    }),
+    prisma.flight.findFirst({ where: { userId: user.id, status: "TERMINE" }, orderBy: { endedAt: "desc" }, include: { alerts: true } }),
+    prisma.objective.findMany({ where: { studentId: user.id, status: "ACTIF" }, orderBy: { createdAt: "desc" }, take: 3 }),
+    prisma.notification.count({ where: { userId: user.id, readAt: null } }),
   ]);
+
+  const nextModule = progress.modules.find((m) => m.status !== "FAIT" && m.status !== "VALIDE_INSTRUCTEUR");
 
   return (
     <div className="space-y-8">
       <div>
-        <h1 className="text-2xl font-bold">Bonjour {user!.name.split(" ")[0]} 👋</h1>
+        <h1 className="text-2xl font-bold">Bonjour {user.name.split(" ")[0]} 👋</h1>
         <p className="text-black/60 dark:text-white/60">Voici où vous en êtes dans votre parcours.</p>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-3">
-        <div className="rounded-lg border border-black/10 p-4 dark:border-white/10">
-          <p className="text-xs uppercase text-black/50 dark:text-white/50">Théorie</p>
-          <p className="mt-1 text-2xl font-semibold">
-            {stepsDone}/{modulesCount}
-          </p>
-          <p className="text-sm text-black/60 dark:text-white/60">modules validés</p>
-        </div>
-        <div className="rounded-lg border border-black/10 p-4 dark:border-white/10">
-          <p className="text-xs uppercase text-black/50 dark:text-white/50">Réservations en cours</p>
-          <p className="mt-1 text-2xl font-semibold">{upcomingBookings.length}</p>
-          <Link href="/eleve/reservation" className="text-sm text-blue-600 hover:underline">
-            Voir mes créneaux
-          </Link>
-        </div>
-        <div className="rounded-lg border border-black/10 p-4 dark:border-white/10">
-          <p className="text-xs uppercase text-black/50 dark:text-white/50">Dernier vol</p>
-          {lastFlight ? (
-            <Link href={`/eleve/vol/${lastFlight.id}/debriefing`} className="text-sm text-blue-600 hover:underline">
-              Voir le débriefing
-            </Link>
-          ) : (
-            <p className="text-sm text-black/60 dark:text-white/60">Aucun vol encore effectué</p>
-          )}
-        </div>
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Stat label="Parcours PPL/LAPL" value={`${progress.parcoursPct} %`} hint={`${progress.modulesDone}/${progress.modulesTotal} modules · ${progress.quizPassed}/${progress.quizTotal} QCM`} />
+        <Stat label="Heures de vol" value={formatDuration(progress.flightSeconds)} hint={`${progress.flightCount} vol(s) effectué(s)`} />
+        <Stat label="Étapes clés validées" value={`${progress.skillsValidated}/${progress.skillsTotal}`} hint={<Link href="/eleve/carnet" className="text-blue-600 hover:underline">Voir le carnet</Link>} />
+        <Stat label="Notifications" value={unread} hint={<Link href="/notifications" className="text-blue-600 hover:underline">Ouvrir</Link>} />
       </div>
 
-      <div className="flex flex-wrap gap-3">
-        <Link href="/eleve/cours" className="rounded-md bg-blue-600 px-4 py-2 text-sm text-white hover:bg-blue-700">
-          Reprendre les cours
-        </Link>
-        <Link
-          href="/eleve/reservation"
-          className="rounded-md border border-black/10 px-4 py-2 text-sm hover:bg-black/5 dark:border-white/10 dark:hover:bg-white/10"
-        >
-          Réserver un créneau de vol
-        </Link>
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Section title="Prochains vols">
+          {upcoming.length === 0 ? (
+            <Empty>Aucun vol réservé.</Empty>
+          ) : (
+            <div className="space-y-2">
+              {upcoming.map((b) => (
+                <Row key={b.id} href={`/eleve/reservation/${b.id}`}>
+                  <span>
+                    {fmtLongDateTime.format(b.slot.startsAt)} · {exerciseLabel(b.exercise)}
+                  </span>
+                  <Badge tone={b.status === "PAYE" ? "green" : "amber"}>{b.status === "PAYE" ? "Payé" : "À payer"}</Badge>
+                </Row>
+              ))}
+            </div>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Link href="/eleve/reservation" className={btnPrimary}>Réserver un créneau</Link>
+            <Link href="/eleve/vols" className={btnSecondary}>Mes vols</Link>
+          </div>
+        </Section>
+
+        <Section title="À faire ensuite">
+          <Card className="space-y-3 text-sm">
+            {nextModule ? (
+              <p>
+                📘 Module suivant :{" "}
+                <Link href={`/eleve/cours/${nextModule.slug}`} className="font-medium text-blue-600 hover:underline">
+                  {nextModule.title}
+                </Link>
+              </p>
+            ) : (
+              <p>📘 Tous les QCM de théorie sont réussis. Bravo !</p>
+            )}
+            {lastFlight ? (
+              <p>
+                ✈️ Dernier vol : {exerciseLabel(lastFlight.exercise)} ({lastFlight.alerts.length} alerte(s)) —{" "}
+                <Link href={`/eleve/vol/${lastFlight.id}/debriefing`} className="text-blue-600 hover:underline">voir le débriefing</Link>
+              </p>
+            ) : (
+              <p>✈️ Aucun vol encore effectué.</p>
+            )}
+            {objectives.length > 0 && (
+              <div>
+                <p className="font-medium">🎯 Objectifs fixés par votre instructeur :</p>
+                <ul className="mt-1 list-disc pl-5">
+                  {objectives.map((o) => (
+                    <li key={o.id}>{o.text}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            <p>
+              🤖 Une question de théorie ?{" "}
+              <Link href="/eleve/assistant" className="text-blue-600 hover:underline">Demandez à l&apos;IA instructeur</Link>
+            </p>
+          </Card>
+        </Section>
       </div>
     </div>
   );

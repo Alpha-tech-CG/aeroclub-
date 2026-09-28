@@ -4,10 +4,10 @@ import { redirect } from "next/navigation";
 import { SignJWT, jwtVerify } from "jose";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
+import { getSetting } from "@/lib/settings";
 import type { Role, User } from "@prisma/client";
 
 const COOKIE_NAME = "apv_session";
-const SESSION_DURATION_SECONDS = 60 * 60 * 24 * 7; // 7 jours
 
 function getSecretKey() {
   const secret = process.env.AUTH_SECRET;
@@ -26,6 +26,8 @@ export async function verifyPassword(password: string, hash: string) {
 type SessionPayload = { sub: string; role: Role };
 
 export async function createSession(user: Pick<User, "id" | "role">) {
+  // Durée de session réglable par l'admin (Supervision technique → Sécurité)
+  const SESSION_DURATION_SECONDS = Math.round((await getSetting("securite")).dureeSessionH * 3600);
   const token = await new SignJWT({ role: user.role } satisfies Omit<SessionPayload, "sub">)
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(user.id)
@@ -63,7 +65,10 @@ export async function getSessionPayload(): Promise<SessionPayload | null> {
 export async function getCurrentUser() {
   const session = await getSessionPayload();
   if (!session) return null;
-  return prisma.user.findUnique({ where: { id: session.sub } });
+  const user = await prisma.user.findUnique({ where: { id: session.sub } });
+  // Un compte suspendu, désactivé ou anonymisé perd immédiatement l'accès
+  if (!user || user.status !== "ACTIF" || user.anonymizedAt) return null;
+  return user;
 }
 
 const ROLE_HOME: Record<Role, string> = {

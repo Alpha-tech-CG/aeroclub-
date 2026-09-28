@@ -1,5 +1,6 @@
 // Schéma de données — Académie de Pilotage Virtuelle (MVP)
-// SQLite en local ; passer à PostgreSQL en production (voir docs/architecture.md).
+// SQLite en local ; passer à PostgreSQL en production (voir memoire.md §3).
+// Couverture fonctionnelle : FONCTIONNALITES_PAR_PROFIL.md (racine du dossier).
 
 generator client {
   provider = "prisma-client-js"
@@ -16,13 +17,28 @@ enum Role {
   ADMIN
 }
 
+enum UserStatus {
+  ACTIF
+  INACTIF
+  SUSPENDU
+}
+
 model User {
-  id           String   @id @default(cuid())
-  email        String   @unique
+  id           String     @id @default(cuid())
+  email        String     @unique
   passwordHash String
   name         String
-  role         Role     @default(ELEVE)
-  createdAt    DateTime @default(now())
+  phone        String?
+  role         Role       @default(ELEVE)
+  status       UserStatus @default(ACTIF)
+  lastLoginAt  DateTime?
+  anonymizedAt DateTime? // renseigné quand les données personnelles ont été effacées (RGPD)
+  createdAt    DateTime   @default(now())
+
+  // Instructeur référent (élèves assignés)
+  assignedInstructorId String?
+  assignedInstructor   User?   @relation("InstructeurEleves", fields: [assignedInstructorId], references: [id], onDelete: SetNull)
+  assignedStudents     User[]  @relation("InstructeurEleves")
 
   quizAttempts     QuizAttempt[]
   bookings         Booking[]
@@ -31,18 +47,48 @@ model User {
   progressionSteps ProgressionStep[]
   slotsAsInstr     Slot[]            @relation("InstructeurSlots")
   debriefNotes     DebriefNote[]
+
+  skillValidations     SkillValidation[] @relation("SkillEleve")
+  skillValidationsDone SkillValidation[] @relation("SkillInstructeur")
+  studentNotes         StudentNote[]     @relation("NoteEleve")
+  studentNotesWritten  StudentNote[]     @relation("NoteAuteur")
+  objectives           Objective[]       @relation("ObjectifEleve")
+  objectivesWritten    Objective[]       @relation("ObjectifAuteur")
+  availabilities       Availability[]
+  notifications        Notification[]
+  activityLogs         ActivityLog[]     @relation("LogUtilisateur")
+  credits              CreditEntry[]
 }
 
-model Module {
-  id          String   @id @default(cuid())
-  slug        String   @unique
-  title       String
-  summary     String
-  content     String // markdown
-  order       Int      @default(0)
-  createdAt   DateTime @default(now())
+// ---------------------------------------------------------------------------
+// Théorie : modules, fiches, QCM
+// ---------------------------------------------------------------------------
 
-  quiz Quiz?
+model Module {
+  id        String   @id @default(cuid())
+  slug      String   @unique
+  title     String
+  summary   String
+  objective String?
+  content   String // markdown simplifié (##, -, **gras**, ![image](url), [vidéo](url))
+  fiche     String? // fiche pédagogique (markdown), imprimable / téléchargeable
+  parcours  String   @default("PPL_LAPL") // PPL_LAPL | LIBRE
+  order     Int      @default(0)
+  archived  Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  quiz  Quiz?
+  views ModuleView[]
+}
+
+// Consultations de modules (statistiques « modules les plus consultés »)
+model ModuleView {
+  id        String   @id @default(cuid())
+  moduleId  String
+  module    Module   @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  userId    String?
+  createdAt DateTime @default(now())
 }
 
 model Quiz {
@@ -50,28 +96,32 @@ model Quiz {
   moduleId String @unique
   module   Module @relation(fields: [moduleId], references: [id], onDelete: Cascade)
 
-  passingScore Int        @default(80) // pourcentage
+  title        String?
+  passingScore Int           @default(80) // pourcentage
+  archived     Boolean       @default(false)
   questions    Question[]
   attempts     QuizAttempt[]
 }
 
 model Question {
-  id          String   @id @default(cuid())
+  id          String  @id @default(cuid())
   quizId      String
-  quiz        Quiz     @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  quiz        Quiz    @relation(fields: [quizId], references: [id], onDelete: Cascade)
   text        String
+  imageUrl    String?
   explanation String?
-  order       Int      @default(0)
+  order       Int     @default(0)
 
   options Option[]
 }
 
 model Option {
-  id         String   @id @default(cuid())
-  questionId String
-  question   Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
-  text       String
-  isCorrect  Boolean  @default(false)
+  id          String   @id @default(cuid())
+  questionId  String
+  question    Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  text        String
+  isCorrect   Boolean  @default(false)
+  explanation String?
 }
 
 model QuizAttempt {
@@ -81,9 +131,106 @@ model QuizAttempt {
   userId    String
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   scorePct  Int
+  correct   Int      @default(0)
+  total     Int      @default(0)
   passed    Boolean
-  answers   String // JSON: { [questionId]: optionId }
+  answers   String // JSON: { [questionId]: optionId[] }
   createdAt DateTime @default(now())
+}
+
+enum ProgressionStatus {
+  NON_COMMENCE
+  EN_COURS
+  LU
+  FAIT
+  VALIDE_INSTRUCTEUR
+}
+
+// Progression théorique par module (clé = slug du module)
+model ProgressionStep {
+  id          String            @id @default(cuid())
+  userId      String
+  user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  stepKey     String
+  status      ProgressionStatus @default(NON_COMMENCE)
+  validatedAt DateTime?
+  createdAt   DateTime          @default(now())
+
+  @@unique([userId, stepKey])
+}
+
+// Étapes clés pratiques (premier décollage, circuit…) validées par un instructeur humain.
+// Chaque validation/invalidation est une ligne : l'historique est conservé.
+model SkillValidation {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation("SkillEleve", fields: [userId], references: [id], onDelete: Cascade)
+  skillKey     String // voir lib/skills.ts
+  validated    Boolean
+  comment      String?
+  flightId     String?
+  instructorId String?
+  instructor   User?    @relation("SkillInstructeur", fields: [instructorId], references: [id], onDelete: SetNull)
+  createdAt    DateTime @default(now())
+}
+
+// ---------------------------------------------------------------------------
+// Suivi instructeur : notes internes, signalements, objectifs
+// ---------------------------------------------------------------------------
+
+enum StudentNoteKind {
+  NOTE
+  SIGNALEMENT
+}
+
+model StudentNote {
+  id        String          @id @default(cuid())
+  studentId String
+  student   User            @relation("NoteEleve", fields: [studentId], references: [id], onDelete: Cascade)
+  authorId  String?
+  author    User?           @relation("NoteAuteur", fields: [authorId], references: [id], onDelete: SetNull)
+  kind      StudentNoteKind @default(NOTE)
+  severity  String? // pour un signalement : COMPORTEMENT | SECURITE
+  content   String
+  createdAt DateTime        @default(now())
+}
+
+enum ObjectiveStatus {
+  SUGGERE // proposé par l'IA, à valider par un instructeur
+  ACTIF
+  ATTEINT
+  ABANDONNE
+}
+
+model Objective {
+  id        String          @id @default(cuid())
+  studentId String
+  student   User            @relation("ObjectifEleve", fields: [studentId], references: [id], onDelete: Cascade)
+  authorId  String?
+  author    User?           @relation("ObjectifAuteur", fields: [authorId], references: [id], onDelete: SetNull)
+  text      String
+  horizon   String // COURT | MOYEN
+  status    ObjectiveStatus @default(ACTIF)
+  createdAt DateTime        @default(now())
+}
+
+// ---------------------------------------------------------------------------
+// Créneaux, réservations, paiements
+// ---------------------------------------------------------------------------
+
+model SlotType {
+  id             String   @id @default(cuid())
+  name           String
+  withInstructor Boolean  @default(true)
+  durationMin    Int      @default(45)
+  priceCents     Int      @default(1500000) // en centimes de la devise
+  currency       String   @default("XAF")
+  exercises      String   @default("CIRCUIT") // liste séparée par des virgules (voir lib/exercises.ts)
+  priority       Int      @default(0) // priorité d'allocation GPU (plus haut = prioritaire)
+  archived       Boolean  @default(false)
+  createdAt      DateTime @default(now())
+
+  slots Slot[]
 }
 
 enum SlotStatus {
@@ -94,16 +241,19 @@ enum SlotStatus {
 }
 
 model Slot {
-  id        String     @id @default(cuid())
-  startsAt  DateTime
-  endsAt    DateTime
-  status    SlotStatus @default(OUVERT)
+  id       String     @id @default(cuid())
+  startsAt DateTime
+  endsAt   DateTime
+  status   SlotStatus @default(OUVERT)
+
+  slotTypeId String?
+  slotType   SlotType? @relation(fields: [slotTypeId], references: [id], onDelete: SetNull)
 
   instructorId String?
-  instructor   User?   @relation("InstructeurSlots", fields: [instructorId], references: [id])
+  instructor   User?   @relation("InstructeurSlots", fields: [instructorId], references: [id], onDelete: SetNull)
 
-  booking Booking?
-  createdAt DateTime @default(now())
+  bookings  Booking[]
+  createdAt DateTime  @default(now())
 }
 
 enum BookingStatus {
@@ -114,18 +264,20 @@ enum BookingStatus {
 }
 
 model Booking {
-  id         String        @id @default(cuid())
-  userId     String
-  user       User          @relation(fields: [userId], references: [id], onDelete: Cascade)
-  slotId     String        @unique
-  slot       Slot          @relation(fields: [slotId], references: [id], onDelete: Cascade)
-  status     BookingStatus @default(EN_ATTENTE_PAIEMENT)
-  priceCents Int           @default(1500000) // 15 000 FCFA par défaut (repère budgétaire)
-  currency   String        @default("XAF")
-  createdAt  DateTime      @default(now())
+  id          String        @id @default(cuid())
+  userId      String
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  slotId      String
+  slot        Slot          @relation(fields: [slotId], references: [id], onDelete: Cascade)
+  exercise    String        @default("CIRCUIT")
+  status      BookingStatus @default(EN_ATTENTE_PAIEMENT)
+  priceCents  Int           @default(1500000) // 15 000 FCFA par défaut (repère budgétaire)
+  currency    String        @default("XAF")
+  cancelledAt DateTime?
+  createdAt   DateTime      @default(now())
 
-  payment Payment?
-  flight  Flight?
+  payments Payment[]
+  flight   Flight?
 }
 
 enum PaymentStatus {
@@ -136,38 +288,96 @@ enum PaymentStatus {
 }
 
 model Payment {
-  id          String        @id @default(cuid())
-  bookingId   String        @unique
-  booking     Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
-  provider    String        @default("mobile_money") // ex: mtn_momo, airtel_money
-  status      PaymentStatus @default(EN_ATTENTE)
-  amountCents Int
-  reference   String?
-  createdAt   DateTime      @default(now())
+  id           String        @id @default(cuid())
+  bookingId    String
+  booking      Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  provider     String        @default("mobile_money") // MTN_MOMO | AIRTEL_MONEY | CARTE | AVOIR
+  payerPhone   String? // masqué (ex. 06•••••12)
+  status       PaymentStatus @default(EN_ATTENTE)
+  amountCents  Int
+  currency     String        @default("XAF")
+  reference    String?
+  refundedAt   DateTime?
+  refundReason String?
+  createdAt    DateTime      @default(now())
 }
+
+// Avoirs : +montant (crédit accordé) / -montant (crédit consommé)
+model CreditEntry {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  amountCents Int
+  currency    String   @default("XAF")
+  reason      String
+  createdAt   DateTime @default(now())
+}
+
+// Disponibilités soumises par les instructeurs, validées par l'admin
+enum AvailabilityStatus {
+  PROPOSEE
+  VALIDEE
+  REFUSEE
+}
+
+model Availability {
+  id           String             @id @default(cuid())
+  instructorId String
+  instructor   User               @relation(fields: [instructorId], references: [id], onDelete: Cascade)
+  kind         String             @default("OUVERTURE") // OUVERTURE | FERMETURE
+  startsAt     DateTime
+  endsAt       DateTime
+  exercises    String             @default("CIRCUIT")
+  slotId       String? // pour une demande de fermeture d'un créneau précis
+  comment      String?
+  status       AvailabilityStatus @default(PROPOSEE)
+  createdAt    DateTime           @default(now())
+}
+
+// ---------------------------------------------------------------------------
+// Vols, télémétrie, IA instructeur
+// ---------------------------------------------------------------------------
 
 enum FlightStatus {
   PLANIFIE
+  PREPARATION
   EN_COURS
   TERMINE
   ANNULE
 }
 
 model Flight {
-  id        String       @id @default(cuid())
-  bookingId String       @unique
-  booking   Booking      @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  id        String  @id @default(cuid())
+  bookingId String  @unique
+  booking   Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
 
   userId       String
   user         User    @relation("EleveFlights", fields: [userId], references: [id], onDelete: Cascade)
   instructorId String?
-  instructor   User?   @relation("InstructeurFlights", fields: [instructorId], references: [id])
+  instructor   User?   @relation("InstructeurFlights", fields: [instructorId], references: [id], onDelete: SetNull)
 
-  status      FlightStatus @default(PLANIFIE)
-  aircraft    String       @default("Cessna 172 (c172p)")
-  containerId String? // id du conteneur simulateur (rempli par l'orchestrateur)
+  status       FlightStatus @default(PLANIFIE)
+  aircraft     String       @default("Cessna 172 (c172p)")
+  exercise     String       @default("CIRCUIT")
+  controlMode  String? // JOYSTICK | CLAVIER | INCLINAISON
+  assisted     Boolean      @default(true) // mode « assisté » : consignes contextuelles
+  weather      String       @default("CAVOK, vent 250/08 kt")
+  runway       String       @default("FCBB piste 23")
+  containerId  String? // id du conteneur simulateur (rempli par l'orchestrateur)
+  gpuInstanceId String?
+  gpuInstance  GpuInstance? @relation(fields: [gpuInstanceId], references: [id], onDelete: SetNull)
+
+  // Double commande
+  instructorMode    String   @default("OBSERVATION") // OBSERVATION | DOUBLE_COMMANDE
+  instructorControl Boolean  @default(false) // true = l'instructeur a pris les commandes
+  instructorJoinedAt DateTime?
+
+  preparingAt DateTime?
   startedAt   DateTime?
   endedAt     DateTime?
+  endedBy     String? // ELEVE | INSTRUCTEUR | FIN_CRENEAU
+  aiReport    String? // JSON : débriefing structuré produit par l'IA (lib/debrief.ts)
+  reviewedAt  DateTime? // débriefing revu par un instructeur
 
   telemetry    TelemetrySample[]
   alerts       AlertEvent[]
@@ -176,22 +386,31 @@ model Flight {
 }
 
 model TelemetrySample {
-  id        String   @id @default(cuid())
-  flightId  String
-  flight    Flight   @relation(fields: [flightId], references: [id], onDelete: Cascade)
-  t         Float // secondes écoulées depuis le début du vol
-  lat       Float
-  lon       Float
+  id         String   @id @default(cuid())
+  flightId   String
+  flight     Flight   @relation(fields: [flightId], references: [id], onDelete: Cascade)
+  t          Float // secondes écoulées depuis le début du vol
+  lat        Float
+  lon        Float
   altitudeFt Float
-  iasKt     Float
+  iasKt      Float
   headingDeg Float
-  pitchDeg  Float
-  rollDeg   Float
-  aoaDeg    Float
-  rpm       Float
-  throttle  Float
-  flaps     Float
-  createdAt DateTime @default(now())
+  pitchDeg   Float
+  rollDeg    Float
+  aoaDeg     Float
+  vsFpm      Float    @default(0)
+  rpm        Float
+  throttle   Float
+  flaps      Float
+  mixture    Float    @default(1)
+  elevator   Float    @default(0)
+  aileron    Float    @default(0)
+  rudder     Float    @default(0)
+  brakes     Float    @default(0)
+  phase      String   @default("CROISIERE")
+  createdAt  DateTime @default(now())
+
+  @@index([flightId, t])
 }
 
 enum AlertSeverity {
@@ -201,14 +420,21 @@ enum AlertSeverity {
 }
 
 model AlertEvent {
-  id        String        @id @default(cuid())
-  flightId  String
-  flight    Flight        @relation(fields: [flightId], references: [id], onDelete: Cascade)
-  t         Float
-  type      String // ex: DECROCHAGE_IMMINENT, VITESSE_HORS_PLAGE, INCLINAISON_EXCESSIVE, CHECKLIST_OUBLIEE
-  severity  AlertSeverity
-  message   String
-  createdAt DateTime      @default(now())
+  id         String        @id @default(cuid())
+  flightId   String
+  flight     Flight        @relation(fields: [flightId], references: [id], onDelete: Cascade)
+  t          Float
+  type       String // ex: DECROCHAGE_IMMINENT, VITESSE_HORS_PLAGE, INCLINAISON_EXCESSIVE, CHECKLIST_OUBLIEE
+  severity   AlertSeverity
+  message    String
+  phase      String?
+  lat        Float?
+  lon        Float?
+  altitudeFt Float?
+  iasKt      Float?
+  pitchDeg   Float?
+  rollDeg    Float?
+  createdAt  DateTime      @default(now())
 }
 
 enum AuthorType {
@@ -217,31 +443,68 @@ enum AuthorType {
 }
 
 model DebriefNote {
-  id        String     @id @default(cuid())
-  flightId  String
-  flight    Flight     @relation(fields: [flightId], references: [id], onDelete: Cascade)
+  id         String     @id @default(cuid())
+  flightId   String
+  flight     Flight     @relation(fields: [flightId], references: [id], onDelete: Cascade)
   authorType AuthorType
-  authorId  String?
-  author    User?      @relation(fields: [authorId], references: [id])
-  content   String
-  createdAt DateTime   @default(now())
+  authorId   String?
+  author     User?      @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  category   String     @default("GENERAL") // GENERAL | POINT_FORT | A_AMELIORER | RECOMMANDATION | MARQUEUR
+  t          Float? // marqueur sur la télémétrie (secondes depuis le début du vol)
+  content    String
+  createdAt  DateTime   @default(now())
 }
 
-enum ProgressionStatus {
-  NON_COMMENCE
-  EN_COURS
-  FAIT
-  VALIDE_INSTRUCTEUR
+// ---------------------------------------------------------------------------
+// Ressources GPU (supervisées par l'admin ; pilotées par l'orchestrateur)
+// ---------------------------------------------------------------------------
+
+model GpuInstance {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  flavor      String   @default("L4-90")
+  region      String   @default("GRA")
+  status      String   @default("ETEINTE") // ETEINTE | DEMARRAGE | ACTIVE | ERREUR
+  maxSessions Int      @default(3)
+  lastStartAt DateTime?
+  createdAt   DateTime @default(now())
+
+  flights Flight[]
 }
 
-model ProgressionStep {
-  id        String            @id @default(cuid())
+// ---------------------------------------------------------------------------
+// Transverse : notifications, journal d'activité, paramètres
+// ---------------------------------------------------------------------------
+
+model Notification {
+  id        String    @id @default(cuid())
   userId    String
-  user      User              @relation(fields: [userId], references: [id], onDelete: Cascade)
-  stepKey   String // ex: "principes-du-vol", "circuit-aerodrome", "decollage-atterrissage"
-  status    ProgressionStatus @default(NON_COMMENCE)
-  validatedAt DateTime?
-  createdAt DateTime          @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  body      String
+  link      String?
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+}
 
-  @@unique([userId, stepKey])
+model ActivityLog {
+  id        String   @id @default(cuid())
+  userId    String? // compte concerné
+  user      User?    @relation("LogUtilisateur", fields: [userId], references: [id], onDelete: SetNull)
+  actorId   String? // qui a fait l'action (peut différer : un admin sur un compte)
+  category  String // AUTH | PAIEMENT | VOL | ADMIN | COMPTE | SYSTEME | GPU | SECURITE
+  level     String   @default("INFO") // INFO | WARN | ERROR
+  action    String
+  detail    String?
+  ip        String?
+  createdAt DateTime @default(now())
+
+  @@index([category, createdAt])
+}
+
+// Paramètres de la plateforme (clé → JSON). Valeurs par défaut dans lib/settings.ts.
+model Setting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @default(now()) @updatedAt
 }

@@ -2,15 +2,18 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-
-const SEVERITY_COLOR: Record<string, string> = {
-  DANGER: "border-red-500/30 bg-red-500/5 text-red-600",
-  ATTENTION: "border-amber-500/30 bg-amber-500/5 text-amber-600",
-  INFO: "border-blue-500/30 bg-blue-500/5 text-blue-600",
-};
+import { EVALUATION_LABEL, parseAiReport } from "@/lib/debrief";
+import { downsample, toTelemetryPoint } from "@/lib/telemetry";
+import { fmtDateTime, formatClock, formatDuration } from "@/lib/format";
+import { EVALUATION_TONE, NOTE_CATEGORY } from "@/lib/labels";
+import { exerciseLabel, skillLabel } from "@/lib/referentiel";
+import { Badge, btnPrimary, btnSecondary, Card, Empty, Notice, PageHeader, Section, Stat } from "@/components/ui";
+import TelemetryCharts from "@/components/TelemetryCharts";
+import FlightReplay from "@/components/FlightReplay";
+import DebriefReport from "@/components/DebriefReport";
 
 export default async function DebriefingPage({ params }: { params: Promise<{ flightId: string }> }) {
-  const user = await getCurrentUser();
+  const user = (await getCurrentUser())!;
   const { flightId } = await params;
 
   const flight = await prisma.flight.findUnique({
@@ -23,98 +26,107 @@ export default async function DebriefingPage({ params }: { params: Promise<{ fli
     },
   });
   if (!flight) notFound();
-  if (flight!.userId !== user!.id) redirect("/eleve/reservation");
-  if (flight!.status !== "TERMINE") redirect(`/eleve/vol/${flightId}`);
+  if (flight.userId !== user.id) redirect("/eleve/vols");
+  if (flight.status !== "TERMINE") redirect(`/eleve/vol/${flightId}`);
 
-  const altitudes = flight!.telemetry.map((t) => t.altitudeFt);
-  const speeds = flight!.telemetry.map((t) => t.iasKt);
-  const durationS = flight!.telemetry.at(-1)?.t ?? 0;
-
-  const stats = [
-    { label: "Durée", value: `${Math.round(durationS / 60)} min` },
-    { label: "Altitude max", value: `${Math.max(0, ...altitudes).toFixed(0)} ft` },
-    { label: "Vitesse max", value: `${Math.max(0, ...speeds).toFixed(0)} kt` },
-    { label: "Alertes", value: `${flight!.alerts.length}` },
-  ];
-
-  const aiNote = flight!.debriefNotes.find((n) => n.authorType === "IA");
-  const instructorNotes = flight!.debriefNotes.filter((n) => n.authorType === "INSTRUCTEUR");
+  const [modules, validations] = await Promise.all([
+    prisma.module.findMany({ select: { slug: true, title: true } }),
+    prisma.skillValidation.findMany({ where: { flightId }, include: { instructor: { select: { name: true } } } }),
+  ]);
+  const moduleTitles = Object.fromEntries(modules.map((m) => [m.slug, m.title]));
+  const report = parseAiReport(flight.aiReport);
+  const aiNote = flight.debriefNotes.find((n) => n.authorType === "IA");
+  const instructorNotes = flight.debriefNotes.filter((n) => n.authorType === "INSTRUCTEUR");
+  const points = flight.telemetry.map(toTelemetryPoint);
+  const durationS = flight.startedAt && flight.endedAt ? (flight.endedAt.getTime() - flight.startedAt.getTime()) / 1000 : (points.at(-1)?.t ?? 0);
 
   return (
-    <div className="mx-auto max-w-3xl space-y-8 px-4 py-8">
-      <div>
-        <Link href="/eleve" className="text-sm text-blue-600 hover:underline">
-          ← Tableau de bord
-        </Link>
-        <h1 className="mt-2 text-2xl font-bold">Débriefing de vol</h1>
-        <p className="text-sm text-black/60 dark:text-white/60">
-          {flight!.aircraft} · terminé le{" "}
-          {flight!.endedAt &&
-            new Intl.DateTimeFormat("fr-FR", { dateStyle: "long", timeStyle: "short", timeZone: "Africa/Brazzaville" }).format(
-              flight!.endedAt
-            )}
-        </p>
-      </div>
+    <div className="max-w-5xl space-y-10">
+      <PageHeader
+        title="Débriefing de vol"
+        back={{ href: "/eleve/vols", label: "Mes vols" }}
+        subtitle={
+          <>
+            {exerciseLabel(flight.exercise)} · {flight.aircraft} · {flight.startedAt && fmtDateTime.format(flight.startedAt)} · {flight.weather} · {flight.runway}
+          </>
+        }
+        actions={
+          report && <Badge tone={EVALUATION_TONE[report.evaluationGlobale]}>Évaluation IA : {EVALUATION_LABEL[report.evaluationGlobale]}</Badge>
+        }
+      />
 
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-        {stats.map((s) => (
-          <div key={s.label} className="rounded-lg border border-black/10 p-4 text-center dark:border-white/10">
-            <p className="text-xs uppercase text-black/50 dark:text-white/50">{s.label}</p>
-            <p className="mt-1 text-xl font-semibold">{s.value}</p>
-          </div>
-        ))}
+        <Stat label="Durée" value={formatDuration(durationS)} />
+        <Stat label="Altitude max" value={`${report?.resume.altitudeMaxFt ?? 0} ft`} />
+        <Stat label="Vitesse max" value={`${report?.resume.vitesseMaxKt ?? 0} kt`} />
+        <Stat label="Alertes IA" value={flight.alerts.length} />
       </div>
 
-      {aiNote && (
-        <section className="space-y-2">
-          <h2 className="font-semibold">Débriefing de l&apos;IA instructeur</h2>
-          <div className="whitespace-pre-line rounded-lg border border-blue-500/30 bg-blue-500/5 p-4 text-sm">
-            {aiNote.content}
-          </div>
-        </section>
+      {flight.reviewedAt ? (
+        <Notice tone="green">✔ Débriefing revu par {flight.instructor?.name ?? "votre instructeur"} le {fmtDateTime.format(flight.reviewedAt)}.</Notice>
+      ) : (
+        <Notice tone="gray">En attente de revue par un instructeur humain : seul un instructeur qualifié peut valider une étape de progression.</Notice>
+      )}
+      {flight.endedBy === "INSTRUCTEUR" && <Notice tone="amber">Ce vol a été terminé par l&apos;instructeur.</Notice>}
+
+      {report ? (
+        <DebriefReport report={report} moduleTitles={moduleTitles} linkModules />
+      ) : (
+        aiNote && <div className="whitespace-pre-line rounded-lg border border-blue-500/30 bg-blue-500/5 p-4 text-sm">{aiNote.content}</div>
       )}
 
-      {flight!.alerts.length > 0 && (
-        <section className="space-y-2">
-          <h2 className="font-semibold">Alertes détectées pendant le vol</h2>
-          <div className="space-y-2">
-            {flight!.alerts.map((a) => (
-              <div key={a.id} className={`rounded-md border px-3 py-2 text-sm ${SEVERITY_COLOR[a.severity]}`}>
-                <span className="font-mono text-xs opacity-70">
-                  t+{Math.round(a.t)}s · {a.type}
-                </span>
-                <p>{a.message}</p>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
+      <Section title="Télémétrie du vol">
+        <TelemetryCharts samples={points} alerts={flight.alerts} notes={instructorNotes} />
+      </Section>
 
-      <section className="space-y-2">
-        <h2 className="font-semibold">
-          Notes de l&apos;instructeur {flight!.instructor ? `(${flight!.instructor.name})` : ""}
-        </h2>
+      <Section title="Rejeu du vol">
+        <FlightReplay
+          samples={downsample(points)}
+          alerts={flight.alerts.map((a) => ({ t: a.t, severity: a.severity, type: a.type, message: a.message }))}
+          markers={instructorNotes.filter((n) => n.t !== null).map((n) => ({ t: n.t as number, content: n.content }))}
+        />
+      </Section>
+
+      <Section title={`Commentaires de l'instructeur${flight.instructor ? ` (${flight.instructor.name})` : ""}`}>
         {instructorNotes.length === 0 ? (
-          <p className="text-sm text-black/60 dark:text-white/60">
-            Pas encore de note d&apos;instructeur pour ce vol.
-          </p>
+          <Empty>Pas encore de commentaire d&apos;instructeur pour ce vol.</Empty>
         ) : (
           <div className="space-y-2">
             {instructorNotes.map((n) => (
-              <div key={n.id} className="rounded-md border border-black/10 p-3 text-sm dark:border-white/10">
-                {n.content}
-              </div>
+              <Card key={n.id} className="text-sm">
+                <p className="mb-1 flex flex-wrap items-center gap-2 text-xs text-black/50 dark:text-white/50">
+                  <Badge tone={NOTE_CATEGORY[n.category]?.tone ?? "gray"}>{NOTE_CATEGORY[n.category]?.label ?? n.category}</Badge>
+                  {n.t !== null && <span className="font-mono">à {formatClock(n.t)}</span>}
+                  {n.author?.name}
+                </p>
+                <p className="whitespace-pre-line">{n.content}</p>
+              </Card>
             ))}
           </div>
         )}
-      </section>
+      </Section>
 
-      <Link
-        href="/eleve/progression"
-        className="inline-block rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
-      >
-        Voir ma fiche de progression
-      </Link>
+      {validations.length > 0 && (
+        <Section title="Étapes clés évaluées sur ce vol">
+          <ul className="space-y-1 text-sm">
+            {validations.map((v) => (
+              <li key={v.id}>
+                {v.validated ? "✅" : "↩️"} {skillLabel(v.skillKey)} — {v.validated ? "validée" : "à retravailler"} par {v.instructor?.name}
+                {v.comment && ` : ${v.comment}`}
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
+
+      <div className="flex flex-wrap gap-3">
+        <Link href="/eleve/carnet" className={btnPrimary}>
+          Mon carnet de progression
+        </Link>
+        <Link href="/eleve/reservation" className={btnSecondary}>
+          Réserver le prochain vol
+        </Link>
+      </div>
     </div>
   );
 }

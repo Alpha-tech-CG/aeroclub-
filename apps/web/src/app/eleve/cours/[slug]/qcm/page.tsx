@@ -1,111 +1,107 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { submitQuizAction } from "@/actions/quiz-actions";
+import { quizAvailability } from "@/lib/course-rules";
+import { fmtDateTime } from "@/lib/format";
+import { Badge, btnPrimary, Notice, Row, Section } from "@/components/ui";
+import { SubmitButton } from "@/components/client-ui";
 
-export default async function QcmPage({
-  params,
-  searchParams,
-}: {
-  params: Promise<{ slug: string }>;
-  searchParams: Promise<{ resultat?: string; reussi?: string }>;
-}) {
+const REASONS: Record<string, string> = {
+  module_verrouille: "Ce QCM se débloque après la réussite du module précédent.",
+  trop_de_tentatives: "Nombre maximum de tentatives sur 24 h atteint.",
+  delai_entre_tentatives: "Un délai est imposé entre deux tentatives après un échec : relisez le cours en attendant.",
+  pas_de_qcm: "Ce module n'a pas de QCM.",
+};
+
+export default async function QcmPage({ params }: { params: Promise<{ slug: string }> }) {
+  const user = (await getCurrentUser())!;
   const { slug } = await params;
-  const { resultat, reussi } = await searchParams;
 
   const mod = await prisma.module.findUnique({
     where: { slug },
     include: { quiz: { include: { questions: { include: { options: true }, orderBy: { order: "asc" } } } } },
   });
-  if (!mod || !mod.quiz) notFound();
+  if (!mod || mod.archived || !mod.quiz || mod.quiz.archived) notFound();
+  const quiz = mod.quiz;
 
-  if (resultat !== undefined) {
-    const passed = reussi === "1";
-    return (
-      <div className="max-w-xl space-y-4">
-        <div
-          className={`rounded-lg border p-5 ${
-            passed
-              ? "border-green-500/30 bg-green-500/5"
-              : "border-amber-500/30 bg-amber-500/5"
-          }`}
-        >
-          <h1 className="text-xl font-bold">
-            {passed ? "QCM réussi 🎉" : "QCM non validé"}
-          </h1>
-          <p className="mt-2 text-sm">
-            Score : <strong>{resultat}%</strong> (seuil de réussite : {mod!.quiz.passingScore}%)
-          </p>
-          {!passed && (
-            <p className="mt-2 text-sm text-black/70 dark:text-white/70">
-              Relisez le cours puis retentez le QCM quand vous êtes prêt.
-            </p>
-          )}
-        </div>
-        <div className="flex gap-3">
-          <Link href={`/eleve/cours/${slug}`} className="text-sm text-blue-600 hover:underline">
-            Revoir le cours
-          </Link>
-          {!passed && (
-            <Link
-              href={`/eleve/cours/${slug}/qcm`}
-              className="rounded-md bg-blue-600 px-4 py-2 text-sm text-white hover:bg-blue-700"
-            >
-              Retenter le QCM
-            </Link>
-          )}
-          {passed && (
-            <Link
-              href="/eleve/cours"
-              className="rounded-md bg-blue-600 px-4 py-2 text-sm text-white hover:bg-blue-700"
-            >
-              Retour aux cours
-            </Link>
-          )}
-        </div>
-      </div>
-    );
-  }
+  const [availability, attempts] = await Promise.all([
+    quizAvailability(user.id, mod),
+    prisma.quizAttempt.findMany({ where: { userId: user.id, quizId: quiz.id }, orderBy: { createdAt: "desc" }, take: 10 }),
+  ]);
 
   return (
     <div className="max-w-2xl space-y-6">
       <div>
         <Link href={`/eleve/cours/${slug}`} className="text-sm text-blue-600 hover:underline">
-          ← {mod!.title}
+          ← {mod.title}
         </Link>
-        <h1 className="mt-2 text-2xl font-bold">QCM — {mod!.title}</h1>
+        <h1 className="mt-2 text-2xl font-bold">QCM — {quiz.title ?? mod.title}</h1>
         <p className="text-sm text-black/60 dark:text-white/60">
-          {mod!.quiz.questions.length} questions · seuil de réussite {mod!.quiz.passingScore}%
+          {quiz.questions.length} questions · seuil de réussite {quiz.passingScore} %
         </p>
       </div>
 
-      <form action={submitQuizAction} className="space-y-6">
-        <input type="hidden" name="quizId" value={mod!.quiz.id} />
-        <input type="hidden" name="moduleSlug" value={slug} />
+      {!availability.allowed ? (
+        <Notice tone="amber">
+          {REASONS[availability.reason] ?? availability.reason}
+          {"retryAt" in availability && availability.retryAt && <> Prochaine tentative possible : {fmtDateTime.format(availability.retryAt)}.</>}
+        </Notice>
+      ) : quiz.questions.length === 0 ? (
+        <Notice tone="amber">Ce QCM ne contient pas encore de questions.</Notice>
+      ) : (
+        <form action={submitQuizAction} className="space-y-6">
+          <input type="hidden" name="quizId" value={quiz.id} />
+          <input type="hidden" name="moduleSlug" value={slug} />
 
-        {mod!.quiz.questions.map((q, i) => (
-          <fieldset key={q.id} className="rounded-lg border border-black/10 p-4 dark:border-white/10">
-            <legend className="px-1 text-sm font-medium">
-              {i + 1}. {q.text}
-            </legend>
-            <div className="mt-2 space-y-2">
-              {q.options.map((opt) => (
-                <label key={opt.id} className="flex items-center gap-2 text-sm">
-                  <input type="radio" name={`q_${q.id}`} value={opt.id} required className="accent-blue-600" />
-                  {opt.text}
-                </label>
-              ))}
-            </div>
-          </fieldset>
-        ))}
+          {quiz.questions.map((q, i) => {
+            const multiple = q.options.filter((o) => o.isCorrect).length > 1;
+            return (
+              <fieldset key={q.id} className="rounded-lg border border-black/10 p-4 dark:border-white/10">
+                <legend className="px-1 text-sm font-medium">
+                  {i + 1}. {q.text} {multiple && <span className="text-xs font-normal text-blue-600">(plusieurs réponses possibles)</span>}
+                </legend>
+                {q.imageUrl && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={q.imageUrl} alt="" loading="lazy" className="my-2 max-h-64 rounded-md" />
+                )}
+                <div className="mt-2 space-y-2">
+                  {q.options.map((opt) => (
+                    <label key={opt.id} className="flex items-center gap-2 text-sm">
+                      <input
+                        type={multiple ? "checkbox" : "radio"}
+                        name={`q_${q.id}`}
+                        value={opt.id}
+                        required={!multiple}
+                        className="accent-blue-600"
+                      />
+                      {opt.text}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            );
+          })}
 
-        <button
-          type="submit"
-          className="rounded-md bg-blue-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-blue-700"
-        >
-          Valider le QCM
-        </button>
-      </form>
+          <SubmitButton className={btnPrimary}>Valider le QCM</SubmitButton>
+        </form>
+      )}
+
+      {attempts.length > 0 && (
+        <Section title="Mes tentatives">
+          <div className="space-y-2">
+            {attempts.map((a) => (
+              <Row key={a.id} href={`/eleve/cours/${slug}/qcm/resultat/${a.id}`}>
+                <span>{fmtDateTime.format(a.createdAt)}</span>
+                <span className="flex items-center gap-2">
+                  {a.scorePct} %<Badge tone={a.passed ? "green" : "amber"}>{a.passed ? "Réussi" : "Non validé"}</Badge>
+                </span>
+              </Row>
+            ))}
+          </div>
+        </Section>
+      )}
     </div>
   );
 }

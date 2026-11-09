@@ -6,6 +6,7 @@
 //! moteur de vol d'un côté, un moteur de rendu de l'autre.
 
 use fdm::{Aircraft, Controls, Simulation, State};
+use macroquad::models::{Mesh, Vertex};
 use macroquad::prelude::*;
 
 // Facteurs de conversion vers les unités de l'aéronautique.
@@ -17,6 +18,72 @@ const MS_TO_FPM: f32 = 196.850_4; // m/s -> pieds/minute
 fn to_render(v: [f32; 3]) -> Vec3 {
     // x_affichage = Est, y_affichage = altitude (-Bas), z_affichage = Nord
     vec3(v[1], -v[2], v[0])
+}
+
+fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Altitude du sol (m) à une position horizontale (nord, est).
+///
+/// Collines douces par sommes de sinus, APLATIES autour de l'aéroport (origine)
+/// pour garder une piste plane. **La même fonction est donnée à la physique**
+/// (`step_with_terrain`), donc le relief vu à l'écran est exactement celui sur
+/// lequel l'avion roule et atterrit.
+fn terrain_height(north: f32, east: f32) -> f32 {
+    let h = 28.0 * (north * 0.0016).sin() * (east * 0.0013).cos()
+        + 12.0 * ((north + east) * 0.0032).sin()
+        + 6.0 * (north * 0.006).cos() * (east * 0.005).sin();
+    let d = (north * north + east * east).sqrt();
+    let flat = smoothstep(300.0, 700.0, d); // 0 à l'aéroport, 1 au loin
+    (h * flat).max(0.0)
+}
+
+/// Couleur du terrain selon l'altitude (vert → terre → roche claire).
+fn terrain_color(elev: f32) -> [u8; 4] {
+    let t = (elev / 45.0).clamp(0.0, 1.0);
+    let (lo, hi, k) = if t < 0.5 {
+        ([0.30, 0.52, 0.28], [0.50, 0.42, 0.28], t * 2.0)
+    } else {
+        ([0.50, 0.42, 0.28], [0.78, 0.78, 0.80], (t - 0.5) * 2.0)
+    };
+    let c = |a: f32, b: f32| ((a + (b - a) * k) * 255.0) as u8;
+    [c(lo[0], hi[0]), c(lo[1], hi[1]), c(lo[2], hi[2]), 255]
+}
+
+/// Construit une grille de terrain solide centrée sous l'avion.
+fn build_terrain_mesh(center_east: f32, center_north: f32) -> Mesh {
+    const N: usize = 80; // cellules par côté
+    const CELL: f32 = 30.0; // m → emprise 2400 m
+    let half = N as f32 * CELL / 2.0;
+    let base_e = (center_east / CELL).round() * CELL - half;
+    let base_n = (center_north / CELL).round() * CELL - half;
+
+    let mut vertices = Vec::with_capacity((N + 1) * (N + 1));
+    for j in 0..=N {
+        for i in 0..=N {
+            let east = base_e + i as f32 * CELL;
+            let north = base_n + j as f32 * CELL;
+            let elev = terrain_height(north, east);
+            vertices.push(Vertex {
+                position: vec3(east, elev, north), // (x=Est, y=altitude, z=Nord)
+                uv: vec2(0.0, 0.0),
+                color: terrain_color(elev),
+                normal: Vec4::ZERO,
+            });
+        }
+    }
+    let mut indices = Vec::with_capacity(N * N * 6);
+    let w = (N + 1) as u16;
+    for j in 0..N as u16 {
+        for i in 0..N as u16 {
+            let a = j * w + i;
+            let (b, c, d) = (a + 1, a + w, a + w + 1);
+            indices.extend_from_slice(&[a, c, b, b, c, d]);
+        }
+    }
+    Mesh { vertices, indices, texture: None }
 }
 
 fn window_conf() -> Conf {
@@ -123,9 +190,9 @@ async fn main() {
         let dt = get_frame_time().min(1.0 / 20.0); // borne : évite les sauts si lag
         let controls = input.update(dt);
 
-        // --- 2. Physique ---
+        // --- 2. Physique (le sol suit le même relief que l'affichage) ---
         if !paused {
-            sim.step(dt, controls);
+            sim.step_with_terrain(dt, controls, terrain_height);
         }
 
         // --- 3. Rendu 3D ---
@@ -144,13 +211,18 @@ async fn main() {
         };
         set_camera(&cam);
 
-        // Sol : grand plan vert qui suit l'avion horizontalement.
+        // Sol de fond (plaine verte, niveau 0) qui porte l'aéroport et comble
+        // l'horizon au-delà du relief dessiné.
         draw_plane(
             vec3(plane.x, 0.0, plane.z),
-            vec2(3000.0, 3000.0),
+            vec2(8000.0, 8000.0),
             None,
             Color::new(0.30, 0.52, 0.28, 1.0),
         );
+
+        // Terrain en relief, grille solide recentrée sous l'avion à chaque image.
+        let terrain = build_terrain_mesh(plane.x, plane.z);
+        draw_mesh(&terrain);
 
         // Piste : bande grise orientée Nord-Sud (axe Z d'affichage), à l'origine.
         draw_plane(vec3(0.0, 0.05, 0.0), vec2(15.0, 600.0), None, Color::new(0.18, 0.18, 0.20, 1.0));
@@ -171,7 +243,8 @@ async fn main() {
                 if x.abs() < 20.0 {
                     continue; // ne pas planter de pylônes sur la piste
                 }
-                draw_cube(vec3(x, 6.0, z), vec3(3.0, 12.0, 3.0), None, Color::new(0.75, 0.75, 0.78, 1.0));
+                let elev = terrain_height(z, x); // (nord=z, est=x) : posé sur le relief
+                draw_cube(vec3(x, elev + 6.0, z), vec3(3.0, 12.0, 3.0), None, Color::new(0.75, 0.75, 0.78, 1.0));
             }
         }
 

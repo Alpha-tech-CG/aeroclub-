@@ -1,0 +1,790 @@
+# Spécification technique — Simulateur de vol original
+
+## 1. Vision du projet
+
+Créer un **simulateur de vol PC téléchargeable**, original, réaliste, fluide et optimisé.
+
+Le jeu ne doit pas dépendre d’un streaming permanent pour fonctionner.  
+Il doit pouvoir être installé, lancé et joué hors ligne.
+
+Le développement doit être progressif :
+
+1. D’abord un noyau de vol solide.
+2. Ensuite une première région détaillée.
+3. Puis l’extension progressive du monde et des systèmes.
+
+Le projet ne doit pas copier X-Plane, Microsoft Flight Simulator ou FlightGear.  
+Il s’inspire de leurs principes, mais possède sa propre identité, son propre moteur, ses propres avions, missions et direction artistique.
+
+## 2. Objectifs prioritaires
+
+- Jeu installable sur PC, fonctionnant hors ligne.
+- Démarrage rapide et faible consommation GPU.
+- Simulation de vol crédible.
+- Rendu 3D de haute qualité, mais optimisé.
+- Monde local avec packs régionaux téléchargeables.
+- Avions, aéroports, missions et contenu originaux.
+- Architecture Rust + Java clairement séparée.
+- Code modulaire, testable et évolutif.
+
+## 3. Stack technique
+
+### Client de jeu — Rust
+
+Le client du jeu est développé en **Rust**.
+
+Rust est responsable de tout ce qui tourne en temps réel :
+
+- Boucle de jeu.
+- Rendu 3D.
+- Simulation de vol.
+- Physique.
+- Entrées utilisateur.
+- Audio.
+- Interface in-game.
+- Chargement des assets.
+- Sauvegarde locale.
+- Gestion des packs de contenu.
+
+### Rendu — wgpu
+
+Utiliser **wgpu** pour le rendu graphique.
+
+wgpu est une bibliothèque Rust multiplateforme qui supporte notamment Vulkan et Direct3D sur Windows. Elle fournit une API moderne de rendu, des shaders et des guides de bonnes pratiques pour écrire du code graphique efficace. [46][47][55]
+
+Le moteur doit être conçu pour :
+
+- Fonctionner sur GPU milieu de gamme.
+- Supporter Vulkan et DirectX 12 sur Windows.
+- Utiliser des shaders WGSL.
+- Permettre des presets graphiques : Low, Medium, High, Ultra.
+- Rester fluide sans saturer la mémoire vidéo.
+
+### Option moteur : Bevy
+
+Pour démarrer rapidement, utiliser **Bevy** comme base du moteur Rust.
+
+Bevy utilise ECS, permet l’exécution parallèle de systèmes lorsque cela est sûr, et s’appuie sur wgpu pour le rendu. [43][44][45]
+
+Architecture recommandée :
+
+- MVP : Bevy + wgpu.
+- Version avancée : moteur Rust custom ou Bevy fortement personnalisé.
+- Ne pas réécrire le moteur avant d’avoir un prototype jouable.
+
+### Backend et outils — Java
+
+Java est utilisé pour les services, les outils et la plateforme, pas pour le rendu temps réel.
+
+Java gère :
+
+- Comptes utilisateurs.
+- Authentification.
+- Catalogue d’avions, liveries, aéroports et scénarios.
+- Mises à jour du jeu.
+- Téléchargement de packs régionaux.
+- Statistiques et télémétrie.
+- Sauvegarde cloud optionnelle.
+- Outils internes de création.
+- Backend multijoueur futur.
+
+Utiliser :
+
+- Java 21+.
+- Spring Boot.
+- Spring Security.
+- PostgreSQL.
+- Redis éventuellement pour cache et sessions.
+- MinIO ou S3-compatible pour le stockage des packs.
+- Docker pour le développement et le déploiement.
+
+Spring Boot fournit des mécanismes REST modernes, notamment `RestClient` pour les appels HTTP impératifs et `WebClient` pour les architectures réactives. [48][49]
+
+### Communication Rust ↔ Java
+
+Le client Rust et le backend Java communiquent principalement par :
+
+- HTTPS pour les mises à jour, comptes et catalogue.
+- WebSocket pour le multijoueur, la météo partagée ou les données temps réel.
+- Fichiers locaux pour les assets, missions, réglages et sauvegardes.
+- JNI uniquement si Java doit appeler directement une bibliothèque Rust.
+
+Le crate Rust `jni` permet de créer des bibliothèques natives compatibles avec le Java Native Interface. [32][33][34]
+
+Règle importante : **le client Rust doit rester fonctionnel sans backend**.
+
+## 4. Architecture logicielle
+
+```text
+┌──────────────────────────────────────┐
+│            Client Rust               │
+│                                      │
+│  Rendu wgpu                          │
+│  Simulation de vol                   │
+│  Physique                            │
+│  Monde 3D                            │
+│  Audio                               │
+│  UI / HUD                            │
+│  Sauvegarde locale                   │
+└───────────────┬──────────────────────┘
+                │ HTTPS / WebSocket
+┌───────────────┴──────────────────────┐
+│           Backend Java               │
+│                                      │
+│  Spring Boot                         │
+│  Comptes / authentification          │
+│  Catalogue de contenu                │
+│  Mises à jour / packs                │
+│  Télémétrie / statistiques           │
+│  Multijoueur futur                   │
+└───────────────┬──────────────────────┘
+                │
+┌───────────────┴──────────────────────┐
+│       PostgreSQL + stockage          │
+└──────────────────────────────────────┘
+
+┌──────────────────────────────────────┐
+│          Outils Java / Kotlin        │
+│                                      │
+│  Éditeur de missions                 │
+│  Éditeur d’aéroports                 │
+│  Convertisseur terrain               │
+│  Pipeline d’assets                   │
+└──────────────────────────────────────┘
+```
+
+## 5. Structure du projet
+
+Créer un monorepo avec cette organisation :
+
+```text
+flight-sim/
+├── client/
+│   ├── engine/
+│   │   ├── renderer/
+│   │   ├── world/
+│   │   ├── physics/
+│   │   ├── flight/
+│   │   ├── input/
+│   │   ├── audio/
+│   │   ├── ui/
+│   │   └── assets/
+│   ├── game/
+│   │   ├── aircraft/
+│   │   ├── airports/
+│   │   ├── missions/
+│   │   ├── weather/
+│   │   └── scenarios/
+│   └── tools/
+│       ├── asset-importer/
+│       └── terrain-converter/
+│
+├── backend/
+│   ├── auth/
+│   ├── catalog/
+│   ├── updates/
+│   ├── telemetry/
+│   └── multiplayer/
+│
+├── tools/
+│   ├── mission-editor/
+│   ├── airport-editor/
+│   ├── terrain-pipeline/
+│   └── asset-pipeline/
+│
+├── assets/
+│   ├── aircraft/
+│   ├── airports/
+│   ├── terrain/
+│   ├── textures/
+│   ├── audio/
+│   └── ui/
+│
+├── docs/
+│   ├── architecture.md
+│   ├── gameplay.md
+│   ├── performance.md
+│   └── data-licenses.md
+│
+└── README.md
+```
+
+## 6. Modules Rust
+
+### 6.1 `engine/renderer`
+
+Responsable du rendu.
+
+Fonctions :
+
+- Initialisation wgpu.
+- Gestion de la surface et du swap chain.
+- Caméra.
+- Shaders WGSL.
+- PBR.
+- Ombres.
+- Post-processing.
+- Ciel atmosphérique.
+- Brouillard.
+- Nuages.
+- Eau.
+- LOD.
+- Frustum culling.
+- Occlusion culling.
+- Virtual texturing éventuelle.
+
+Règles :
+
+- Ne jamais charger toutes les textures en mémoire.
+- Utiliser des mipmaps.
+- Compresser les textures.
+- Limiter les draw calls.
+- Utiliser l’instancing pour la végétation, les bâtiments et les objets répétés.
+- Séparer les passes : opaques, transparents, ombres, post-process.
+
+### 6.2 `engine/world`
+
+Responsable du monde.
+
+Fonctions :
+
+- Chargement du terrain.
+- Découpage en chunks.
+- LOD du terrain.
+- Gestion des routes, rivières, forêts, villes et champs.
+- Chargement des aéroports.
+- Placement procédural des objets.
+- Impostors pour les zones lointaines.
+- Déchargement mémoire des zones non visibles.
+
+Le monde doit être découpé en tuiles ou chunks, par exemple :
+
+```text
+1 chunk = 4 km x 4 km
+```
+
+Chaque chunk possède :
+
+- Maillage terrain.
+- Textures.
+- Végétation.
+- Bâtiments.
+- Routes.
+- Points d’intérêt.
+- Niveau de détail.
+
+### 6.3 `engine/flight`
+
+Responsable de la simulation de vol.
+
+Phase 1 : modèle simplifié mais crédible.
+
+- Masse de l’avion.
+- Poussée moteur.
+- Portance.
+- Traînée.
+- Gravité.
+- Incidence.
+- Vitesse.
+- Altitude.
+- Cap.
+- Tangage.
+- Roulis.
+- Lacet.
+- Volets.
+- Train.
+- Freins.
+- Reverse.
+- Autopilote basique.
+
+Phase 2 : simulation avancée.
+
+- Modèle aérodynamique par surfaces.
+- Effets du vent, de la densité de l’air et de la température.
+- Givrage.
+- Pannes.
+- Systèmes électriques.
+- Hydraulique.
+- Carburant.
+- Instruments réalistes.
+- FMC / gestion de vol.
+- Autopilote avancé.
+
+### 6.4 `engine/input`
+
+Gérer :
+
+- Clavier.
+- Souris.
+- Manette Xbox / PlayStation.
+- Joystick / manche.
+- Palonnier.
+- Throttle.
+- VR éventuellement.
+
+Les contrôles doivent être remappables.
+
+### 6.5 `engine/audio`
+
+- Moteur.
+- Vent.
+- Roues.
+- Alarmes.
+- ATC simplifié.
+- Ambiance.
+- Musique de menu.
+
+Utiliser de l’audio 3D positionnel.
+
+### 6.6 `engine/ui`
+
+Interface de jeu :
+
+- HUD.
+- Carte.
+- Menu principal.
+- Réglages graphiques.
+- Hangar.
+- Sélection de mission.
+- Écran de pause.
+- Briefing de vol.
+- Journal de vol.
+
+Préférer **egui** ou **iced** pour l’interface Rust.
+
+## 7. Backend Java
+
+### 7.1 Modules
+
+```text
+backend/
+├── auth/
+├── catalog/
+├── updates/
+├── telemetry/
+└── multiplayer/
+```
+
+### 7.2 `auth`
+
+- Inscription.
+- Connexion.
+- JWT.
+- Refresh token.
+- Rôles : joueur, créateur, admin.
+- Profil joueur.
+- Suppression de compte.
+
+### 7.3 `catalog`
+
+Gérer :
+
+- Avions.
+- Liveries.
+- Aéroports.
+- Scénarios.
+- Missions.
+- Packs régionaux.
+- Versions.
+
+Exemple d’API :
+
+```http
+GET /api/v1/aircraft
+GET /api/v1/aircraft/{id}
+GET /api/v1/scenarios
+GET /api/v1/regions
+GET /api/v1/regions/{id}/packages
+GET /api/v1/updates/latest
+```
+
+### 7.4 `updates`
+
+Le système de mise à jour doit être différentiel :
+
+- Le jeu de base reste léger.
+- Les correctifs ne téléchargent que les fichiers modifiés.
+- Les packs régionaux sont optionnels.
+- Le client vérifie les manifestes de version.
+- Les fichiers sont vérifiés par hash SHA-256.
+
+Exemple :
+
+```http
+GET /api/v1/updates/manifest?platform=windows&version=1.0.0
+```
+
+Réponse attendue :
+
+```json
+{
+  "version": "1.0.1",
+  "files": [
+    {
+      "path": "assets/aircraft/skyhawk/model.gltf",
+      "hash": "sha256:...",
+      "size": 482139,
+      "url": "[https://cdn.example.com/files/](https://cdn.example.com/files/)..."
+    }
+  ]
+}
+```
+
+### 7.5 `telemetry`
+
+Collecter uniquement avec consentement :
+
+- Version du jeu.
+- GPU.
+- CPU.
+- RAM.
+- OS.
+- FPS moyen.
+- Temps de chargement.
+- Crashs.
+- Erreurs.
+- Performance par région.
+
+Ne jamais collecter de données personnelles sans consentement explicite.
+
+## 8. Optimisation et performance
+
+La priorité absolue est la fluidité.
+
+### 8.1 Règles de performance
+
+- Viser 60 FPS minimum sur un GPU milieu de gamme.
+- Viser 30 FPS minimum sur un PC modeste.
+- Temps de chargement initial inférieur à 30 secondes.
+- Mémoire vidéo maîtrisée.
+- Pas de chargement complet du monde en RAM.
+- Déchargement automatique des chunks lointains.
+- Textures compressées.
+- Modèles avec LOD.
+- Instancing pour les objets répétés.
+- Culling agressif.
+- Réglages graphiques accessibles.
+
+### 8.2 Niveaux de détail
+
+| Distance | Contenu |
+|---|---|
+| 0–2 km | Haute qualité : avion, piste, bâtiments proches, véhicules, végétation |
+| 2–10 km | Qualité moyenne : bâtiments simplifiés, routes, forêts instanciées |
+| 10–50 km | Basse qualité : terrain, villes simplifiées, impostors |
+| Plus de 50 km | Horizon, montagnes, textures et brume |
+
+### 8.3 Presets graphiques
+
+| Preset | Cible |
+|---|---|
+| Low | PC ancien / intégré |
+| Medium | GPU milieu de gamme |
+| High | GPU gaming récent |
+| Ultra | GPU haut de gamme |
+
+Paramètres réglables :
+
+- Résolution de rendu.
+- Distance de vue.
+- Ombres.
+- Nuages.
+- Réflexions.
+- Anti-aliasing.
+- Végétation.
+- Qualité du terrain.
+- Qualité des bâtiments.
+- Bloom.
+- Motion blur.
+- VSync.
+
+## 9. Contenu du MVP
+
+Le MVP doit contenir :
+
+- Un avion jouable.
+- Un aéroport de départ.
+- Une région jouable de 20 à 50 km.
+- Terrain avec relief.
+- Mer ou lac.
+- Routes et villes simplifiées.
+- Décollage, vol, atterrissage.
+- HUD : vitesse, altitude, cap, variomètre.
+- Contrôles clavier et manette.
+- Météo simple : ciel clair, nuages, vent.
+- Cycle jour/nuit basique.
+- Réglages graphiques.
+- Sauvegarde de progression locale.
+
+### Avion initial
+
+Commencer par un avion simple :
+
+- Avion d’entraînement ou avion de tourisme.
+- Monomoteur à hélice.
+- Cockpit basique.
+- Instruments essentiels.
+- Train fixe ou rentrant simple.
+
+Ne pas commencer par un long-courrier complexe.
+
+### Région initiale
+
+Choisir une région cohérente, par exemple :
+
+- Toscane / Livourne / Pise.
+- Côte méditerranéenne.
+- Alpes.
+- Une île.
+- Une région montagneuse.
+
+La première région doit être belle, reconnaissable et techniquement simple à optimiser.
+
+## 10. Assets et licences
+
+### Avions
+
+Sources possibles :
+
+- Création Blender originale.
+- Modèles achetés avec licence commerciale.
+- Modèles open source avec licence compatible.
+
+Exiger pour chaque avion :
+
+- Format GLTF ou FBX.
+- Textures PBR.
+- LOD.
+- Cockpit.
+- Animations des gouvernes.
+- Train.
+- Hélice ou réacteurs.
+- Sons.
+
+### Terrain
+
+Utiliser uniquement des données dont la licence autorise la redistribution dans un jeu commercial.
+
+Sources possibles :
+
+- DEM / SRTM / Copernicus DEM pour le relief.
+- OpenStreetMap pour les routes, villes et rivières.
+- Land cover pour la végétation.
+- Orthophotos uniquement si la licence le permet.
+- Photogrammétrie créée ou achetée avec licence de redistribution.
+
+FlightGear peut utiliser des orthophotos réelles projetées sur son terrain, mais les licences des images aériennes limitent souvent leur redistribution ; il faut donc vérifier chaque source avant intégration. [24]
+
+### Règle importante
+
+Ne jamais intégrer sans vérification :
+
+- Images Google Maps.
+- Données Google 3D Tiles.
+- Modèles Sketchfab sans licence commerciale.
+- Textures provenant de sites non autorisés.
+- Sons non libres.
+- Marques, logos ou livrées réelles sans autorisation.
+
+## 11. Pipeline d’assets
+
+### Avion
+
+```text
+Blender
+  → export GLTF
+  → optimisation
+  → génération LOD
+  → compression textures
+  → import Rust
+  → test en jeu
+```
+
+### Terrain
+
+```text
+DEM + OSM + land cover
+  → génération mesh
+  → découpage en chunks
+  → création textures
+  → LOD
+  → packaging régional
+  → import Rust
+```
+
+### Aéroport
+
+```text
+Plan / données OSM
+  → modélisation
+  → marquage piste
+  → feux
+  → bâtiments
+  → taxiways
+  → test en jeu
+```
+
+## 12. Format des assets
+
+Formats recommandés :
+
+| Type | Format |
+|---|---|
+| Modèles 3D | GLTF 2.0 / glTF binary |
+| Textures | KTX2 / DDS / PNG pour sources |
+| Audio | OGG Vorbis / WAV |
+| Terrain | Format binaire custom ou glTF |
+| Missions | JSON ou TOML |
+| Scènes | JSON / TOML / RON |
+| Sauvegardes | JSON ou binaire compressé |
+
+## 13. Contrôles initiaux
+
+| Action | Clavier |
+|---|---|
+| Tangage | Flèches haut/bas ou W/S |
+| Roulis | Flèches gauche/droite ou A/D |
+| Lacet | Q/E |
+| Gaz | Z/X ou Maj/Ctrl |
+| Volets | F |
+| Train | G |
+| Freins | B |
+| Frein de parking | Espace |
+| Vue cockpit | C |
+| Vue externe | V |
+| Carte | M |
+| Pause | Échap |
+
+Le support manette est prioritaire.
+
+## 14. HUD minimum
+
+Le HUD doit afficher :
+
+- Vitesse.
+- Altitude.
+- Cap.
+- Variomètre.
+- Régime moteur ou N1.
+- Carburant.
+- Volets.
+- Train.
+- Alertes.
+- Direction du prochain waypoint.
+
+## 15. Premier jalon technique
+
+### Jalon 1 — Prototype de vol
+
+Objectif : faire voler un avion au-dessus d’une petite région.
+
+Livrables :
+
+- Fenêtre Rust avec wgpu ou Bevy.
+- Avion 3D simple.
+- Terrain local.
+- Ciel et éclairage.
+- Contrôles clavier.
+- Physique de vol basique.
+- HUD.
+- Caméra cockpit et externe.
+- 60 FPS sur GPU moyen.
+
+### Jalon 2 — Aéroport et atterrissage
+
+Livrables :
+
+- Piste.
+- Taxiways.
+- Terminal simple.
+- Marquages.
+- Feux.
+- Atterrissage détecté.
+- Collision sol.
+- Freins.
+- Son moteur.
+
+### Jalon 3 — Backend Java
+
+Livrables :
+
+- API Spring Boot.
+- Authentification JWT.
+- Catalogue d’avions.
+- Manifeste de mise à jour.
+- Téléchargement de pack régional.
+- Base PostgreSQL.
+
+### Jalon 4 — Monde étendu
+
+Livrables :
+
+- Plusieurs régions.
+- Packs régionaux.
+- LOD avancé.
+- Villes procédurales.
+- Météo dynamique.
+- Missions.
+
+## 16. Règles de développement pour Claude
+
+- Écrire du code Rust idiomatique, sûr et modulaire.
+- Ne pas mettre la logique de jeu dans le renderer.
+- Séparer simulation, rendu, input, audio et UI.
+- Utiliser ECS lorsque pertinent.
+- Éviter les allocations dans la boucle de rendu.
+- Éviter les locks inutiles.
+- Privilégier les structures de données cache-friendly.
+- Documenter chaque module.
+- Ajouter des tests unitaires pour la physique et les systèmes de vol.
+- Ajouter des tests d’intégration pour le backend Java.
+- Ne pas utiliser de données propriétaires sans licence vérifiée.
+- Ne pas implémenter le multijoueur avant que le solo soit stable.
+- Ne pas viser le monde entier dès le début.
+- Prioriser : stabilité, performance, gameplay, puis graphismes.
+
+## 17. Definition of Done du MVP
+
+Le MVP est terminé lorsque :
+
+- Le jeu se lance depuis un exécutable installé.
+- Le joueur peut choisir un avion.
+- Le joueur peut décoller, voler et atterrir.
+- Le HUD affiche les informations essentielles.
+- Le monde local est visible et cohérent.
+- Le jeu fonctionne hors ligne.
+- Les réglages graphiques sont disponibles.
+- Le jeu atteint 60 FPS sur un PC moyen.
+- Les sauvegardes fonctionnent.
+- Le backend peut fournir des mises à jour et des packs.
+- Aucun asset n’a de problème de licence.
+
+## 18. Priorité absolue
+
+Ne pas chercher à créer immédiatement :
+
+- Un monde entier ultra détaillé.
+- Tous les avions du monde.
+- Un ATC complet.
+- Un multijoueur massif.
+- Une météo ultra réaliste.
+- Une physique de niveau certification.
+
+Commencer par :
+
+```text
+Un avion
++ un aéroport
++ une région
++ un vol complet
++ de bonnes performances
+```
+
+Puis étendre progressivement.
+
+Le cœur du projet doit être :
+
+```text
+Rust = moteur, simulation et rendu
+Java = plateforme, outils et services
+```

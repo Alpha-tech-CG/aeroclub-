@@ -324,16 +324,24 @@ impl Simulation {
     /// est stable et précise tant que le pas reste petit, quelle que soit la
     /// fréquence d'affichage.
     pub fn step(&mut self, dt: f32, controls: Controls) {
+        // Sol plat (altitude 0 partout) par défaut.
+        self.step_with_terrain(dt, controls, |_, _| 0.0);
+    }
+
+    /// Comme [`Self::step`], mais le sol suit un relief : `terrain(nord, est)`
+    /// renvoie l'altitude du sol (m) à une position horizontale donnée. On peut
+    /// ainsi décoller et atterrir sur un terrain non plat.
+    pub fn step_with_terrain(&mut self, dt: f32, controls: Controls, terrain: impl Fn(f32, f32) -> f32) {
         let controls = controls.clamp();
         let max_sub = 1.0 / 240.0;
         let n = (dt / max_sub).ceil().max(1.0) as u32;
         let h = dt / n as f32;
         for _ in 0..n {
-            self.substep(h, controls);
+            self.substep(h, controls, &terrain);
         }
     }
 
-    fn substep(&mut self, h: f32, c: Controls) {
+    fn substep(&mut self, h: f32, c: Controls, terrain: &dyn Fn(f32, f32) -> f32) {
         let ac = &self.aircraft;
         let st = &self.state;
 
@@ -405,7 +413,10 @@ impl Simulation {
         for &gp in &ac.gear {
             let lever = st.orientation * gp; // bras de levier roue→CG (monde)
             let contact = st.position + lever;
-            let pen = contact.z; // enfoncement sous le sol
+            // Enfoncement sous le relief : altitude du sol (nord, est) comparée à
+            // l'altitude de la roue (= -contact.z). On traite la surface comme
+            // localement horizontale (normale verticale) — suffisant en pente douce.
+            let pen = terrain(contact.x, contact.y) + contact.z;
             if pen > 0.0 {
                 on_ground = true;
                 let v_wheel = st.velocity + world_ang.cross(lever);
@@ -566,5 +577,22 @@ mod tests {
             sim.step(1.0 / 60.0, c);
         }
         assert!(sim.state.pitch_deg() > 2.0, "le nez devrait monter, tangage = {}", sim.state.pitch_deg());
+    }
+
+    #[test]
+    fn repos_sur_un_terrain_en_relief() {
+        // Terrain surélevé à 50 m : posé dessus, l'avion doit tenir à ~51.5 m
+        // (50 m de sol + 1.5 m de hauteur de train), sans traverser ni être éjecté.
+        let ac = Aircraft::cessna_172();
+        let mut st = State::on_ground();
+        st.position.z = -(50.0 + 1.48); // roues sur le relief
+        let mut sim = Simulation::new(ac, st);
+        let terrain = |_n: f32, _e: f32| 50.0_f32;
+        for _ in 0..(6 * 120) {
+            sim.step_with_terrain(1.0 / 120.0, Controls::default(), terrain);
+        }
+        let alt = sim.state.altitude();
+        assert!(alt > 51.0 && alt < 52.0, "devrait rester posé vers 51.5 m : {alt}");
+        assert!(sim.telemetry.on_ground, "les roues devraient toucher le relief");
     }
 }

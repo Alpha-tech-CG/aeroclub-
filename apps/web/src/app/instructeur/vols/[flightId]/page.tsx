@@ -50,7 +50,7 @@ export default async function InstructorFlightPage({ params }: { params: Promise
         subtitle={
           <>
             {exerciseLabel(flight.exercise)} · {flight.startedAt && fmtDateTime.format(flight.startedAt)} · {formatDuration(durationS)} · {flight.weather} ·{" "}
-            <Link href={`/instructeur/eleves/${flight.userId}`} className="text-blue-600 hover:underline">
+            <Link href={`/instructeur/eleves/${flight.userId}`} className="text-sky-400 hover:underline">
               fiche élève
             </Link>
           </>
@@ -80,7 +80,7 @@ export default async function InstructorFlightPage({ params }: { params: Promise
       <Section title="Vos commentaires pour l'élève">
         {instructorNotes.map((n) => (
           <Card key={n.id} className="text-sm">
-            <p className="mb-1 flex flex-wrap items-center gap-2 text-xs text-black/50 dark:text-white/50">
+            <p className="mb-1 flex flex-wrap items-center gap-2 text-xs text-slate-400">
               <Badge tone={NOTE_CATEGORY[n.category]?.tone}>{NOTE_CATEGORY[n.category]?.label ?? n.category}</Badge>
               {n.t !== null && <span className="font-mono">à {formatClock(n.t)}</span>}
               {n.author?.name} · {fmtDateTime.format(n.createdAt)}
@@ -91,11 +91,11 @@ export default async function InstructorFlightPage({ params }: { params: Promise
         <form action={addDebriefCommentAction} className="space-y-2">
           <input type="hidden" name="flightId" value={flight.id} />
           <textarea name="content" required rows={8} defaultValue={instructorNotes.length === 0 ? prefill : ""} className={inputClass} />
-          <p className="text-xs text-black/50 dark:text-white/50">
+          <p className="text-xs text-slate-400">
             {instructorNotes.length === 0 ? "Pré-rempli avec le débriefing de l'IA : annotez-le et modifiez-le avant d'envoyer." : ""}
           </p>
           <div className="flex flex-wrap gap-2">
-            <select name="category" className="rounded-md border border-black/10 bg-transparent px-2 py-2 text-sm dark:border-white/10">
+            <select name="category" className="rounded-xl border border-slate-800 bg-slate-950/70 px-2 py-2 text-sm">
               <option value="GENERAL">Commentaire général</option>
               <option value="POINT_FORT">Point fort</option>
               <option value="A_AMELIORER">Point à améliorer</option>
@@ -114,7 +114,7 @@ export default async function InstructorFlightPage({ params }: { params: Promise
         {report ? (
           <DebriefReport report={report} moduleTitles={Object.fromEntries(modules.map((m) => [m.slug, m.title]))} linkModules={false} />
         ) : (
-          <div className="whitespace-pre-line rounded-lg border border-blue-500/30 bg-blue-500/5 p-4 text-sm">{aiNote?.content}</div>
+          <div className="whitespace-pre-line rounded-2xl border border-sky-500/30 bg-sky-500/5 p-4 text-sm">{aiNote?.content}</div>
         )}
       </Section>
 

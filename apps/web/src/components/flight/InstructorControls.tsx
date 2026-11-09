@@ -38,8 +38,8 @@ export default function InstructorControls({ controlUrl, active }: { controlUrl:
 
   if (!active) return null;
   return (
-    <div className="space-y-2 rounded-lg border border-purple-500/40 p-3 text-xs">
-      <p className="font-semibold text-purple-600">Vos commandes {connected ? "🟢" : "🔴"}</p>
+    <div className="space-y-2 rounded-2xl border border-purple-500/40 p-3 text-xs">
+      <p className="font-semibold text-purple-300">Vos commandes {connected ? "🟢" : "🔴"}</p>
       <div className="flex gap-2">
         {(["CLAVIER", "JOYSTICK"] as const).map((m) => (
           <label key={m} className="flex items-center gap-1">

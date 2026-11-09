@@ -159,8 +159,8 @@ function Preparation({
 
   const current = STEPS.findIndex((s) => s.key === stageKey);
   return (
-    <div className="mx-auto max-w-md space-y-4 rounded-lg border border-black/10 p-6 text-center dark:border-white/10">
-      <div className="mx-auto h-10 w-10 animate-spin rounded-full border-4 border-blue-600 border-t-transparent" />
+    <div className="mx-auto max-w-md space-y-4 rounded-2xl border border-slate-800 p-6 text-center">
+      <div className="mx-auto h-10 w-10 animate-spin rounded-full border-4 border-sky-500 border-t-transparent" />
       <h2 className="text-lg font-semibold">Session en cours de préparation…</h2>
       <ol className="space-y-2 text-left text-sm">
         {STEPS.map((s, i) => (
@@ -174,11 +174,11 @@ function Preparation({
       )}
       {stageKey === "ALLUMAGE" && !demoMode && <p className="text-sm">L&apos;allumage d&apos;un serveur GPU prend quelques minutes.</p>}
       {demoMode && (
-        <p className="text-xs text-black/50 dark:text-white/50">
+        <p className="text-xs text-slate-400">
           Mode démo : l&apos;orchestrateur applique les règles d&apos;allocation GPU mais n&apos;allume pas de vraie machine.
         </p>
       )}
-      {error && <p className="text-sm text-red-600">Impossible de préparer la session. Rechargez la page.</p>}
+      {error && <p className="text-sm text-red-400">Impossible de préparer la session. Rechargez la page.</p>}
     </div>
   );
 }
@@ -256,19 +256,19 @@ function ControlsSetup({
       <div className="space-y-4">
         <h2 className="text-lg font-semibold">Configurer vos commandes</h2>
         {streaming && (
-          <p className="rounded-md bg-blue-500/10 p-2 text-xs">
+          <p className="rounded-xl bg-sky-500/10 p-2 text-xs">
             Simulateur connecté : le clavier, la souris et le joystick agissent directement sur FlightGear (cliquez dans l&apos;image du
             simulateur). L&apos;inclinaison du téléphone et les commandes à l&apos;écran passent par la plateforme.
           </p>
         )}
         <div className="space-y-2">
           {MODES.map((m) => (
-            <label key={m.key} className={`block rounded-md border p-3 text-sm ${prefs.mode === m.key ? "border-blue-600 bg-blue-500/5" : "border-black/10 dark:border-white/10"}`}>
+            <label key={m.key} className={`block rounded-xl border p-3 text-sm ${prefs.mode === m.key ? "border-sky-500 bg-sky-500/5" : "border-slate-800"}`}>
               <span className="flex items-center gap-2 font-medium">
-                <input type="radio" name="mode" checked={prefs.mode === m.key} onChange={() => onChange({ ...prefs, mode: m.key })} className="accent-blue-600" />
+                <input type="radio" name="mode" checked={prefs.mode === m.key} onChange={() => onChange({ ...prefs, mode: m.key })} className="accent-sky-500" />
                 {m.label}
               </span>
-              <span className="mt-1 block text-xs text-black/60 dark:text-white/60">{m.help}</span>
+              <span className="mt-1 block text-xs text-slate-400">{m.help}</span>
             </label>
           ))}
         </div>
@@ -294,7 +294,7 @@ function ControlsSetup({
 
       <div className="space-y-4">
         <h2 className="text-lg font-semibold">Tester et calibrer</h2>
-        <div className="space-y-2 rounded-lg border border-black/10 p-4 text-sm dark:border-white/10">
+        <div className="space-y-2 rounded-2xl border border-slate-800 p-4 text-sm">
           {prefs.mode === "JOYSTICK" && <p>{pad ? `🎮 Détecté : ${pad}` : "Aucun périphérique détecté : appuyez sur un bouton du joystick."}</p>}
           <AxisBar label="Tangage (manche)" value={live.elevator} />
           <AxisBar label="Roulis (manche)" value={live.aileron} />
@@ -304,19 +304,19 @@ function ControlsSetup({
             Volets {Math.round(live.flaps * 30)}° · Mélange {live.mixture >= 0.9 ? "plein riche" : "appauvri"} · Freins {live.brakes ? "serrés" : "desserrés"}
           </p>
           {prefs.mode !== "CLAVIER" && (
-            <button type="button" onClick={calibrate} className="rounded-md border border-black/10 px-3 py-1.5 text-xs hover:bg-black/5 dark:border-white/10 dark:hover:bg-white/10">
+            <button type="button" onClick={calibrate} className="rounded-xl border border-slate-800 px-3 py-1.5 text-xs hover:bg-slate-800">
               Calibrer (position actuelle = neutre)
             </button>
           )}
         </div>
-        <div className="rounded-lg border border-blue-500/30 bg-blue-500/5 p-4 text-sm">
+        <div className="rounded-2xl border border-sky-500/30 bg-sky-500/5 p-4 text-sm">
           <p className="font-medium">
             Exercice : {props.exerciseLabel} · {props.conditions}
           </p>
           <p className="mt-1">{props.exerciseConsigne}</p>
         </div>
-        {error && <p className="text-sm text-red-600">{error}</p>}
-        <button type="button" disabled={starting} onClick={start} className="w-full rounded-md bg-blue-600 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
+        {error && <p className="text-sm text-red-400">{error}</p>}
+        <button type="button" disabled={starting} onClick={start} className="w-full rounded-xl bg-sky-500 px-4 py-3 text-sm font-semibold text-white hover:bg-sky-600 disabled:opacity-50">
           {starting ? "Connexion au simulateur…" : "Démarrer le vol"}
         </button>
       </div>
@@ -332,9 +332,9 @@ function AxisBar({ label, value, display }: { label: string; value: number; disp
         <span>{label}</span>
         <span className="font-mono">{display ?? value.toFixed(2)}</span>
       </div>
-      <div className="relative h-2 rounded bg-black/10 dark:bg-white/10">
-        <div className="absolute top-0 h-2 w-0.5 bg-black/40 dark:bg-white/40" style={{ left: "50%" }} />
-        <div className="absolute top-[-2px] h-3 w-1.5 rounded bg-blue-600" style={{ left: `calc(${pct}% - 3px)` }} />
+      <div className="relative h-2 rounded bg-slate-800">
+        <div className="absolute top-0 h-2 w-0.5 bg-slate-500" style={{ left: "50%" }} />
+        <div className="absolute top-[-2px] h-3 w-1.5 rounded bg-sky-500" style={{ left: `calc(${pct}% - 3px)` }} />
       </div>
     </div>
   );
@@ -507,7 +507,7 @@ function Cockpit({ props, prefs }: { props: Props; prefs: Prefs }) {
         </div>
       )}
       {!server?.instructorControl && server?.instructorName && (
-        <div className="rounded-lg border border-purple-500/40 bg-purple-500/5 px-4 py-2 text-sm">
+        <div className="rounded-2xl border border-purple-500/40 bg-purple-500/5 px-4 py-2 text-sm">
           🧑‍✈️ {server.instructorName} suit votre vol ({server.instructorMode === "DOUBLE_COMMANDE" ? "double commande" : "observation"}).
         </div>
       )}
@@ -518,9 +518,9 @@ function Cockpit({ props, prefs }: { props: Props; prefs: Prefs }) {
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
             <span className="font-mono">
               ⏱ {formatClock(point.t)}
-              {remaining !== null && remaining > 0 && <span className="text-black/50 dark:text-white/50"> · fin du créneau dans {formatClock(remaining)}</span>}
+              {remaining !== null && remaining > 0 && <span className="text-slate-400"> · fin du créneau dans {formatClock(remaining)}</span>}
             </span>
-            <span className="text-xs text-black/50 dark:text-white/50">
+            <span className="text-xs text-slate-400">
               {props.exerciseLabel} · {props.conditions}
             </span>
           </div>
@@ -528,7 +528,7 @@ function Cockpit({ props, prefs }: { props: Props; prefs: Prefs }) {
           {recentDanger && (
             <div
               className={`rounded-lg px-4 py-3 text-sm font-semibold ${
-                recentDanger.severity === "DANGER" ? "animate-pulse bg-red-600 text-white" : recentDanger.severity === "ATTENTION" ? "bg-amber-500 text-black" : "bg-blue-600 text-white"
+                recentDanger.severity === "DANGER" ? "animate-pulse bg-red-600 text-white" : recentDanger.severity === "ATTENTION" ? "bg-amber-500 text-black" : "bg-sky-500 text-white"
               }`}
               role="alert"
             >
@@ -539,12 +539,12 @@ function Cockpit({ props, prefs }: { props: Props; prefs: Prefs }) {
           <Instruments p={point} />
 
           {prefs.assisted && (
-            <div className="rounded-lg border border-blue-500/30 bg-blue-500/5 px-4 py-2 text-sm">
+            <div className="rounded-2xl border border-sky-500/30 bg-sky-500/5 px-4 py-2 text-sm">
               🎓 <strong>Consigne :</strong> {guidance(props.exercise, point)}
             </div>
           )}
 
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-black/10 p-3 text-sm dark:border-white/10">
+          <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-800 p-3 text-sm">
             <label className="flex flex-1 items-center gap-2">
               Gaz
               <input
@@ -553,17 +553,17 @@ function Cockpit({ props, prefs }: { props: Props; prefs: Prefs }) {
                 max={100}
                 value={Math.round(point.throttle * 100)}
                 onChange={(e) => inputRef.current?.setThrottle(Number(e.target.value) / 100)}
-                className="flex-1 accent-blue-600"
+                className="flex-1 accent-sky-500"
                 aria-label="Manette des gaz"
               />
             </label>
-            <button type="button" onClick={() => inputRef.current?.flaps(1)} className="rounded border border-black/10 px-2 py-1 dark:border-white/10">
+            <button type="button" onClick={() => inputRef.current?.flaps(1)} className="rounded border border-slate-800 px-2 py-1">
               Volets +
             </button>
-            <button type="button" onClick={() => inputRef.current?.flaps(-1)} className="rounded border border-black/10 px-2 py-1 dark:border-white/10">
+            <button type="button" onClick={() => inputRef.current?.flaps(-1)} className="rounded border border-slate-800 px-2 py-1">
               Volets −
             </button>
-            <button type="button" onClick={() => inputRef.current?.toggleMixture()} className="rounded border border-black/10 px-2 py-1 dark:border-white/10">
+            <button type="button" onClick={() => inputRef.current?.toggleMixture()} className="rounded border border-slate-800 px-2 py-1">
               Mélange
             </button>
             <button
@@ -571,7 +571,7 @@ function Cockpit({ props, prefs }: { props: Props; prefs: Prefs }) {
               onPointerDown={() => inputRef.current?.setBrakes(true)}
               onPointerUp={() => inputRef.current?.setBrakes(false)}
               onPointerLeave={() => inputRef.current?.setBrakes(false)}
-              className="rounded border border-black/10 px-2 py-1 dark:border-white/10"
+              className="rounded border border-slate-800 px-2 py-1"
             >
               Freins (maintenir)
             </button>
@@ -580,14 +580,14 @@ function Cockpit({ props, prefs }: { props: Props; prefs: Prefs }) {
 
         <aside className="space-y-3">
           <MiniMap track={track} heading={point.headingDeg} />
-          <div className="rounded-lg border border-black/10 p-3 dark:border-white/10">
-            <p className="mb-2 text-xs font-semibold uppercase text-black/50 dark:text-white/50">Alertes de l&apos;IA instructeur</p>
+          <div className="rounded-2xl border border-slate-800 p-3">
+            <p className="mb-2 text-xs font-semibold uppercase text-slate-400">Alertes de l&apos;IA instructeur</p>
             {alerts.length === 0 ? (
-              <p className="text-xs text-black/50 dark:text-white/50">Aucune alerte pour l&apos;instant.</p>
+              <p className="text-xs text-slate-400">Aucune alerte pour l&apos;instant.</p>
             ) : (
               <ul className="max-h-56 space-y-1 overflow-y-auto text-xs">
                 {alerts.map((a, i) => (
-                  <li key={i} className={a.severity === "DANGER" ? "text-red-600" : a.severity === "ATTENTION" ? "text-amber-600" : "text-blue-600"}>
+                  <li key={i} className={a.severity === "DANGER" ? "text-red-400" : a.severity === "ATTENTION" ? "text-amber-400" : "text-sky-400"}>
                     <span className="font-mono opacity-70">{formatClock(a.t)}</span> {alertLabel(a.type)}
                   </li>
                 ))}
@@ -595,8 +595,8 @@ function Cockpit({ props, prefs }: { props: Props; prefs: Prefs }) {
             )}
           </div>
           {server && server.comments.length > 0 && (
-            <div className="rounded-lg border border-purple-500/30 p-3">
-              <p className="mb-2 text-xs font-semibold uppercase text-purple-600">Messages de l&apos;instructeur</p>
+            <div className="rounded-2xl border border-purple-500/30 p-3">
+              <p className="mb-2 text-xs font-semibold uppercase text-purple-300">Messages de l&apos;instructeur</p>
               <ul className="space-y-1 text-xs">
                 {server.comments.map((c) => (
                   <li key={c.id}>
@@ -609,7 +609,7 @@ function Cockpit({ props, prefs }: { props: Props; prefs: Prefs }) {
           {server?.instructorName && (
             <AudioLink flightId={props.flightId} role="ELEVE" iceServers={props.iceServers} otherName={server.instructorName} />
           )}
-          <p className="text-[11px] text-black/50 dark:text-white/50">
+          <p className="text-[11px] text-slate-400">
             Démo MVP : modèle de vol simplifié exécuté dans votre navigateur, à la place du flux vidéo WebRTC du simulateur FlightGear (non connecté).
           </p>
         </aside>
@@ -623,7 +623,7 @@ function Cockpit({ props, prefs }: { props: Props; prefs: Prefs }) {
           onClick={() => {
             if (window.confirm("Terminer le vol et passer au débriefing ?")) void endFlight("ELEVE");
           }}
-          className="rounded-md bg-red-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-red-700"
+          className="rounded-xl bg-red-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-red-700"
         >
           Terminer le vol
         </button>
@@ -645,11 +645,11 @@ function MiniMap({ track, heading }: { track: Array<[number, number]>; heading: 
   const [px, py] = last ? project(last) : project(center);
 
   return (
-    <div className="rounded-lg border border-black/10 p-2 dark:border-white/10">
-      <p className="mb-1 text-xs font-semibold uppercase text-black/50 dark:text-white/50">Carte — FCBB Brazzaville</p>
-      <svg viewBox="0 0 200 200" className="h-auto w-full rounded bg-green-900/10">
+    <div className="rounded-2xl border border-slate-800 p-2">
+      <p className="mb-1 text-xs font-semibold uppercase text-slate-400">Carte — FCBB Brazzaville</p>
+      <svg viewBox="0 0 200 200" className="h-auto w-full rounded bg-emerald-900/10">
         <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="#555" strokeWidth="5" strokeLinecap="round" />
-        <text x={x2 + 4} y={y2} fontSize="8" className="fill-black/60 dark:fill-white/60">
+        <text x={x2 + 4} y={y2} fontSize="8" className="fill-slate-400">
           23
         </text>
         <polyline fill="none" stroke="#2563eb" strokeWidth="1.5" points={track.map((p) => project(p).join(",")).join(" ")} />

@@ -21,7 +21,7 @@ export default async function AggregatedStats() {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[560px] text-sm">
-              <thead className="text-left text-xs uppercase text-black/50 dark:text-white/50">
+              <thead className="text-left text-xs uppercase text-slate-400">
                 <tr>
                   <th className="py-2">Exercice</th>
                   <th>Vols</th>
@@ -31,7 +31,7 @@ export default async function AggregatedStats() {
               </thead>
               <tbody>
                 {s.parExercice.map((e) => (
-                  <tr key={e.exercise} className="border-t border-black/10 align-top dark:border-white/10">
+                  <tr key={e.exercise} className="border-t border-slate-800 align-top">
                     <td className="py-2">{e.label}</td>
                     <td>{e.vols}</td>
                     <td>
@@ -44,7 +44,7 @@ export default async function AggregatedStats() {
             </table>
           </div>
         )}
-        <p className="text-xs text-black/50 dark:text-white/50">Réussite = vol évalué « bien » ou « moyen » par l&apos;IA (aucune compétence « à améliorer »).</p>
+        <p className="text-xs text-slate-400">Réussite = vol évalué « bien » ou « moyen » par l&apos;IA (aucune compétence « à améliorer »).</p>
       </Section>
 
       <Section title="Distribution des alertes par catégorie">
@@ -55,8 +55,8 @@ export default async function AggregatedStats() {
             {s.distribution.map((d) => (
               <div key={d.type} className="grid grid-cols-[180px_1fr_40px] items-center gap-2 text-sm">
                 <span className="truncate">{d.label}</span>
-                <div className="h-3 rounded bg-black/5 dark:bg-white/10">
-                  <div className="h-3 rounded bg-blue-600" style={{ width: `${(d.n / max) * 100}%` }} />
+                <div className="h-3 rounded bg-slate-800">
+                  <div className="h-3 rounded bg-sky-500" style={{ width: `${(d.n / max) * 100}%` }} />
                 </div>
                 <span className="text-right tabular-nums">{d.n}</span>
               </div>

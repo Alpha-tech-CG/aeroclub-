@@ -35,7 +35,7 @@ export default async function AdminPaiementsPage({ searchParams }: { searchParam
       <PageHeader title="Paiements" subtitle="Transactions, remboursements, avoirs et rapports financiers." />
       <FlashMessage ok={sp.ok} erreur={sp.erreur} messages={MESSAGES} />
 
-      <form className="flex flex-wrap items-end gap-2 rounded-lg border border-black/10 p-3 text-sm dark:border-white/10" action="/admin/paiements">
+      <form className="flex flex-wrap items-end gap-2 rounded-2xl border border-slate-800 p-3 text-sm" action="/admin/paiements">
         <label className="flex-1 space-y-1">
           <span className="block text-xs">Élève ou référence</span>
           <input name="q" defaultValue={sp.q} className={inputClass} />
@@ -145,7 +145,7 @@ export default async function AdminPaiementsPage({ searchParams }: { searchParam
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[720px] text-sm">
-              <thead className="text-left text-xs uppercase text-black/50 dark:text-white/50">
+              <thead className="text-left text-xs uppercase text-slate-400">
                 <tr>
                   <th className="py-2">Date</th>
                   <th>Élève</th>
@@ -157,9 +157,9 @@ export default async function AdminPaiementsPage({ searchParams }: { searchParam
               </thead>
               <tbody>
                 {payments.map((p) => (
-                  <tr key={p.id} className="border-t border-black/10 dark:border-white/10">
+                  <tr key={p.id} className="border-t border-slate-800">
                     <td className="py-2">
-                      <Link href={`/admin/paiements/${p.id}`} className="text-blue-600 hover:underline">
+                      <Link href={`/admin/paiements/${p.id}`} className="text-sky-400 hover:underline">
                         {fmtDateTime.format(p.createdAt)}
                       </Link>
                     </td>
@@ -190,7 +190,7 @@ export default async function AdminPaiementsPage({ searchParams }: { searchParam
           />
         </Section>
         <Section title="Ajouter un avoir sur un compte">
-          <form action={addCreditAction} className="space-y-2 rounded-lg border border-black/10 p-4 text-sm dark:border-white/10">
+          <form action={addCreditAction} className="space-y-2 rounded-2xl border border-slate-800 p-4 text-sm">
             <select name="userId" required className={inputClass}>
               <option value="">— Élève —</option>
               {students.map((s) => (

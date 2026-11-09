@@ -79,9 +79,9 @@ export default function LiveFlight({
 
   if (state.status === "TERMINE") {
     return (
-      <div className="rounded-lg border border-black/10 p-6 text-center dark:border-white/10">
+      <div className="rounded-2xl border border-slate-800 p-6 text-center">
         <p>Le vol est terminé.</p>
-        <Link href={`/instructeur/vols/${flightId}`} className="text-blue-600 hover:underline">
+        <Link href={`/instructeur/vols/${flightId}`} className="text-sky-400 hover:underline">
           Ouvrir le débriefing
         </Link>
       </div>
@@ -112,7 +112,7 @@ export default function LiveFlight({
           </div>
         )}
         {state.status === "PREPARATION" || !sample ? (
-          <p className="rounded-lg border border-black/10 p-6 text-center text-sm dark:border-white/10">
+          <p className="rounded-2xl border border-slate-800 p-6 text-center text-sm">
             L&apos;élève prépare sa session (configuration des commandes)…
           </p>
         ) : (
@@ -122,7 +122,7 @@ export default function LiveFlight({
           </>
         )}
         {!streamUrl && (
-          <p className="text-xs text-black/50 dark:text-white/50">
+          <p className="text-xs text-slate-400">
             Mode démo : instruments relayés par la plateforme (quelques secondes de retard) ; le flux vidéo s&apos;affiche ici quand le simulateur
             tourne sur un serveur GPU.
           </p>
@@ -130,8 +130,8 @@ export default function LiveFlight({
       </div>
 
       <aside className="space-y-4 text-sm">
-        <div className="space-y-2 rounded-lg border border-black/10 p-3 dark:border-white/10">
-          <p className="text-xs font-semibold uppercase text-black/50 dark:text-white/50">Mode</p>
+        <div className="space-y-2 rounded-2xl border border-slate-800 p-3">
+          <p className="text-xs font-semibold uppercase text-slate-400">Mode</p>
           <div className="flex gap-2">
             {(["OBSERVATION", "DOUBLE_COMMANDE"] as const).map((m) => (
               <button
@@ -139,7 +139,7 @@ export default function LiveFlight({
                 type="button"
                 disabled={busy}
                 onClick={() => run(() => setInstructorModeAction(flightId, m))}
-                className={`flex-1 rounded-md px-2 py-1.5 ${state.instructorMode === m ? "bg-blue-600 text-white" : "border border-black/10 dark:border-white/10"}`}
+                className={`flex-1 rounded-xl px-2 py-1.5 ${state.instructorMode === m ? "bg-sky-500 text-white" : "border border-slate-800"}`}
               >
                 {m === "OBSERVATION" ? "Observation" : "Double commande"}
               </button>
@@ -149,11 +149,11 @@ export default function LiveFlight({
             type="button"
             disabled={busy || state.instructorMode !== "DOUBLE_COMMANDE"}
             onClick={() => run(() => setInstructorControlAction(flightId, !state.instructorControl))}
-            className="w-full rounded-md bg-purple-600 px-3 py-2 font-semibold text-white disabled:opacity-40"
+            className="w-full rounded-xl bg-purple-600 px-3 py-2 font-semibold text-white disabled:opacity-40"
           >
             {state.instructorControl ? "Rendre les commandes à l'élève" : "Prendre les commandes"}
           </button>
-          <p className="text-xs text-black/50 dark:text-white/50">
+          <p className="text-xs text-slate-400">
             En double commande, « Prendre les commandes » neutralise les commandes de l&apos;élève
             {controlUrl ? " : vous pilotez avec votre clavier ou joystick (sinon l'avion est stabilisé)." : " et stabilise l'avion (ailes à plat, palier)."}
           </p>
@@ -163,7 +163,7 @@ export default function LiveFlight({
         <AudioLink flightId={flightId} role="INSTRUCTEUR" iceServers={iceServers} otherName={studentName} />
 
         <form
-          className="space-y-2 rounded-lg border border-black/10 p-3 dark:border-white/10"
+          className="space-y-2 rounded-2xl border border-slate-800 p-3"
           onSubmit={(e) => {
             e.preventDefault();
             const text = marker;
@@ -171,16 +171,16 @@ export default function LiveFlight({
             void run(() => addLiveMarkerAction(flightId, text));
           }}
         >
-          <p className="text-xs font-semibold uppercase text-black/50 dark:text-white/50">Annoter le vol</p>
+          <p className="text-xs font-semibold uppercase text-slate-400">Annoter le vol</p>
           <input
             value={marker}
             onChange={(e) => setMarker(e.target.value)}
             required
             maxLength={300}
             placeholder="Ex. : ici, vitesse trop élevée"
-            className="w-full rounded-md border border-black/10 bg-transparent px-2 py-1.5 dark:border-white/10"
+            className="w-full rounded-xl border border-slate-800 bg-slate-950/70 px-2 py-1.5"
           />
-          <button type="submit" disabled={busy} className="rounded-md bg-blue-600 px-3 py-1.5 text-white disabled:opacity-50">
+          <button type="submit" disabled={busy} className="rounded-xl bg-sky-500 px-3 py-1.5 text-white disabled:opacity-50">
             Ajouter un marqueur
           </button>
           {state.markers.length > 0 && (
@@ -194,14 +194,14 @@ export default function LiveFlight({
           )}
         </form>
 
-        <div className="rounded-lg border border-black/10 p-3 dark:border-white/10">
-          <p className="mb-2 text-xs font-semibold uppercase text-black/50 dark:text-white/50">Alertes de l&apos;IA</p>
+        <div className="rounded-2xl border border-slate-800 p-3">
+          <p className="mb-2 text-xs font-semibold uppercase text-slate-400">Alertes de l&apos;IA</p>
           {state.alerts.length === 0 ? (
-            <p className="text-xs text-black/50 dark:text-white/50">Aucune alerte.</p>
+            <p className="text-xs text-slate-400">Aucune alerte.</p>
           ) : (
             <ul className="space-y-1 text-xs">
               {state.alerts.map((a) => (
-                <li key={a.id} className={a.severity === "DANGER" ? "text-red-600" : a.severity === "ATTENTION" ? "text-amber-600" : "text-blue-600"}>
+                <li key={a.id} className={a.severity === "DANGER" ? "text-red-400" : a.severity === "ATTENTION" ? "text-amber-400" : "text-sky-400"}>
                   <span className="font-mono opacity-70">{formatClock(a.t)}</span> {alertLabel(a.type)}
                 </li>
               ))}
@@ -212,7 +212,7 @@ export default function LiveFlight({
         <div className="flex flex-col gap-2">
           <form action={leaveFlightAction}>
             <input type="hidden" name="flightId" value={flightId} />
-            <button className="w-full rounded-md border border-black/10 px-3 py-2 hover:bg-black/5 dark:border-white/10 dark:hover:bg-white/10">
+            <button className="w-full rounded-xl border border-slate-800 px-3 py-2 hover:bg-slate-800">
               Quitter la session (l&apos;élève continue)
             </button>
           </form>
@@ -223,7 +223,7 @@ export default function LiveFlight({
             }}
           >
             <input type="hidden" name="flightId" value={flightId} />
-            <button className="w-full rounded-md bg-red-600 px-3 py-2 font-medium text-white hover:bg-red-700">Terminer le vol pour l&apos;élève</button>
+            <button className="w-full rounded-xl bg-red-600 px-3 py-2 font-medium text-white hover:bg-red-700">Terminer le vol pour l&apos;élève</button>
           </form>
         </div>
       </aside>

@@ -69,7 +69,7 @@ export default async function PlanningPage({ searchParams }: { searchParams: Pro
                 <Row key={s.id}>
                   <span className="capitalize">
                     {fmtLongDateTime.format(s.startsAt)}
-                    <span className="block text-xs text-black/50 dark:text-white/50">
+                    <span className="block text-xs text-slate-400">
                       {s.slotType?.name} · {s.slotType ? parseExercises(s.slotType.exercises).map(exerciseLabel).join(", ") : ""}
                     </span>
                   </span>
@@ -78,7 +78,7 @@ export default async function PlanningPage({ searchParams }: { searchParams: Pro
                   ) : (
                     <form action={requestSlotClosureAction} className="flex gap-1">
                       <input type="hidden" name="slotId" value={s.id} />
-                      <input name="comment" placeholder="Motif" className="w-28 rounded border border-black/10 bg-transparent px-2 py-1 text-xs dark:border-white/10" />
+                      <input name="comment" placeholder="Motif" className="w-28 rounded border border-slate-800 bg-slate-950/70 px-2 py-1 text-xs" />
                       <SubmitButton className={btnSmall}>Demander la fermeture</SubmitButton>
                     </form>
                   )}
@@ -91,7 +91,7 @@ export default async function PlanningPage({ searchParams }: { searchParams: Pro
 
       <div className="grid gap-8 lg:grid-cols-2">
         <Section title="Proposer une disponibilité (ouverture de créneaux)">
-          <form action={submitAvailabilityAction} className="space-y-3 rounded-lg border border-black/10 p-4 dark:border-white/10">
+          <form action={submitAvailabilityAction} className="space-y-3 rounded-2xl border border-slate-800 p-4">
             <div className="grid grid-cols-3 gap-2">
               <label className="space-y-1">
                 <span className={labelClass}>Date</span>
@@ -127,7 +127,7 @@ export default async function PlanningPage({ searchParams }: { searchParams: Pro
           ) : (
             <ul className="space-y-2 text-sm">
               {requests.map((r) => (
-                <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-black/10 px-3 py-2 dark:border-white/10">
+                <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 px-3 py-2">
                   <span>
                     {r.kind === "OUVERTURE" ? "Ouverture" : "Fermeture"} · {fmtDateTime.format(r.startsAt)}
                     {r.kind === "OUVERTURE" && ` → ${fmtDateTime.format(r.endsAt)}`}

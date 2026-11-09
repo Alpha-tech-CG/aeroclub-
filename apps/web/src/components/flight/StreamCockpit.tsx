@@ -150,7 +150,7 @@ export default function StreamCockpit({
         </div>
       )}
       {!live?.instructorControl && live?.instructorName && (
-        <div className="rounded-lg border border-purple-500/40 bg-purple-500/5 px-4 py-2 text-sm">
+        <div className="rounded-2xl border border-purple-500/40 bg-purple-500/5 px-4 py-2 text-sm">
           🧑‍✈️ {live.instructorName} suit votre vol ({live.instructorMode === "DOUBLE_COMMANDE" ? "double commande" : "observation"}).
         </div>
       )}
@@ -160,16 +160,16 @@ export default function StreamCockpit({
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
             <span className="font-mono">
               ⏱ {formatClock(sample?.t ?? 0)}
-              {remaining !== null && remaining > 0 && <span className="text-black/50 dark:text-white/50"> · fin du créneau dans {formatClock(remaining)}</span>}
+              {remaining !== null && remaining > 0 && <span className="text-slate-400"> · fin du créneau dans {formatClock(remaining)}</span>}
             </span>
-            <span className="text-xs text-black/50 dark:text-white/50">
+            <span className="text-xs text-slate-400">
               {exerciseLabel} · {conditions}
             </span>
           </div>
           {banner && (
             <div
               role="alert"
-              className={`rounded-lg px-4 py-2 text-sm font-semibold ${banner.severity === "DANGER" ? "animate-pulse bg-red-600 text-white" : banner.severity === "ATTENTION" ? "bg-amber-500 text-black" : "bg-blue-600 text-white"}`}
+              className={`rounded-lg px-4 py-2 text-sm font-semibold ${banner.severity === "DANGER" ? "animate-pulse bg-red-600 text-white" : banner.severity === "ATTENTION" ? "bg-amber-500 text-black" : "bg-sky-500 text-white"}`}
             >
               {alertLabel(banner.type)} — {banner.message}
             </div>
@@ -183,28 +183,28 @@ export default function StreamCockpit({
               allowFullScreen
             />
           </div>
-          <p className="text-xs text-black/50 dark:text-white/50">
+          <p className="text-xs text-slate-400">
             Cliquez dans l&apos;image pour que le clavier et le joystick agissent sur l&apos;avion. Plein écran : double-clic dans l&apos;image.
           </p>
           {prefs.assisted && sample && (
-            <div className="rounded-lg border border-blue-500/30 bg-blue-500/5 px-4 py-2 text-sm">
+            <div className="rounded-2xl border border-sky-500/30 bg-sky-500/5 px-4 py-2 text-sm">
               🎓 <strong>Consigne :</strong> {guidance(exercise, sample)}
             </div>
           )}
           {controlUrl && (
-            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-black/10 p-3 text-sm dark:border-white/10">
+            <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-800 p-3 text-sm">
               <span className="text-xs">{ws === "connecte" ? "🟢 Commandes" : "🔴 Commandes (reconnexion…)"}</span>
               <label className="flex flex-1 items-center gap-2">
                 Gaz
-                <input type="range" min={0} max={100} defaultValue={0} onChange={(e) => inputRef.current?.setThrottle(Number(e.target.value) / 100)} className="flex-1 accent-blue-600" aria-label="Manette des gaz" />
+                <input type="range" min={0} max={100} defaultValue={0} onChange={(e) => inputRef.current?.setThrottle(Number(e.target.value) / 100)} className="flex-1 accent-sky-500" aria-label="Manette des gaz" />
               </label>
-              <button type="button" onClick={() => inputRef.current?.flaps(1)} className="rounded border border-black/10 px-2 py-1 dark:border-white/10">
+              <button type="button" onClick={() => inputRef.current?.flaps(1)} className="rounded border border-slate-800 px-2 py-1">
                 Volets +
               </button>
-              <button type="button" onClick={() => inputRef.current?.flaps(-1)} className="rounded border border-black/10 px-2 py-1 dark:border-white/10">
+              <button type="button" onClick={() => inputRef.current?.flaps(-1)} className="rounded border border-slate-800 px-2 py-1">
                 Volets −
               </button>
-              <button type="button" onClick={() => inputRef.current?.toggleMixture()} className="rounded border border-black/10 px-2 py-1 dark:border-white/10">
+              <button type="button" onClick={() => inputRef.current?.toggleMixture()} className="rounded border border-slate-800 px-2 py-1">
                 Mélange
               </button>
               <button
@@ -212,7 +212,7 @@ export default function StreamCockpit({
                 onPointerDown={() => inputRef.current?.setBrakes(true)}
                 onPointerUp={() => inputRef.current?.setBrakes(false)}
                 onPointerLeave={() => inputRef.current?.setBrakes(false)}
-                className="rounded border border-black/10 px-2 py-1 dark:border-white/10"
+                className="rounded border border-slate-800 px-2 py-1"
               >
                 Freins (maintenir)
               </button>
@@ -222,7 +222,7 @@ export default function StreamCockpit({
 
         <aside className="space-y-3 text-sm">
           {sample && (
-            <div className="grid grid-cols-2 gap-2 rounded-lg border border-black/10 p-3 font-mono text-xs dark:border-white/10">
+            <div className="grid grid-cols-2 gap-2 rounded-2xl border border-slate-800 p-3 font-mono text-xs">
               <span>Vitesse {sample.iasKt.toFixed(0)} kt</span>
               <span>Hauteur {sample.altitudeFt.toFixed(0)} ft</span>
               <span>Vario {sample.vsFpm.toFixed(0)} ft/min</span>
@@ -230,14 +230,14 @@ export default function StreamCockpit({
               <span className="col-span-2 text-center uppercase opacity-60">{FLIGHT_PHASES[sample.phase] ?? sample.phase}</span>
             </div>
           )}
-          <div className="rounded-lg border border-black/10 p-3 dark:border-white/10">
-            <p className="mb-2 text-xs font-semibold uppercase text-black/50 dark:text-white/50">Alertes de l&apos;IA instructeur</p>
+          <div className="rounded-2xl border border-slate-800 p-3">
+            <p className="mb-2 text-xs font-semibold uppercase text-slate-400">Alertes de l&apos;IA instructeur</p>
             {!live || live.alerts.length === 0 ? (
-              <p className="text-xs text-black/50 dark:text-white/50">Aucune alerte pour l&apos;instant.</p>
+              <p className="text-xs text-slate-400">Aucune alerte pour l&apos;instant.</p>
             ) : (
               <ul className="max-h-56 space-y-1 overflow-y-auto text-xs">
                 {live.alerts.map((a) => (
-                  <li key={a.id} className={a.severity === "DANGER" ? "text-red-600" : a.severity === "ATTENTION" ? "text-amber-600" : "text-blue-600"}>
+                  <li key={a.id} className={a.severity === "DANGER" ? "text-red-400" : a.severity === "ATTENTION" ? "text-amber-400" : "text-sky-400"}>
                     <span className="font-mono opacity-70">{formatClock(a.t)}</span> {alertLabel(a.type)}
                   </li>
                 ))}
@@ -245,8 +245,8 @@ export default function StreamCockpit({
             )}
           </div>
           {live && live.comments.length > 0 && (
-            <div className="rounded-lg border border-purple-500/30 p-3">
-              <p className="mb-2 text-xs font-semibold uppercase text-purple-600">Messages de l&apos;instructeur</p>
+            <div className="rounded-2xl border border-purple-500/30 p-3">
+              <p className="mb-2 text-xs font-semibold uppercase text-purple-300">Messages de l&apos;instructeur</p>
               <ul className="space-y-1 text-xs">
                 {live.comments.map((c) => (
                   <li key={c.id}>
@@ -268,7 +268,7 @@ export default function StreamCockpit({
           onClick={() => {
             if (window.confirm("Terminer le vol et passer au débriefing ?")) endFlight("ELEVE");
           }}
-          className="rounded-md bg-red-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-red-700"
+          className="rounded-xl bg-red-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-red-700"
         >
           Terminer le vol
         </button>

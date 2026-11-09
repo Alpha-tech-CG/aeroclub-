@@ -31,7 +31,7 @@ export default async function AdminUtilisateursPage({ searchParams }: { searchPa
       <PageHeader title="Comptes" subtitle={`${users.length} compte(s) affiché(s).`} />
       <FlashMessage ok={sp.ok} erreur={sp.erreur} messages={MESSAGES} />
 
-      <form className="flex flex-wrap items-end gap-2 rounded-lg border border-black/10 p-3 text-sm dark:border-white/10" action="/admin/utilisateurs">
+      <form className="flex flex-wrap items-end gap-2 rounded-2xl border border-slate-800 p-3 text-sm" action="/admin/utilisateurs">
         <label className="flex-1 space-y-1">
           <span className="block text-xs">Recherche (nom, email, identifiant, téléphone)</span>
           <input name="q" defaultValue={q} className={inputClass} />
@@ -72,8 +72,8 @@ export default async function AdminUtilisateursPage({ searchParams }: { searchPa
           {users.map((u) => (
             <Row key={u.id} href={`/admin/utilisateurs/${u.id}`}>
               <span>
-                <strong>{u.name}</strong> <span className="text-xs text-black/50 dark:text-white/50">{u.email}</span>
-                <span className="block text-xs text-black/50 dark:text-white/50">
+                <strong>{u.name}</strong> <span className="text-xs text-slate-400">{u.email}</span>
+                <span className="block text-xs text-slate-400">
                   {ROLE_LABEL[u.role]} · inscrit le {fmtDate.format(u.createdAt)}
                   {u.lastLoginAt && ` · dernière connexion ${fmtDate.format(u.lastLoginAt)}`}
                 </span>
@@ -85,7 +85,7 @@ export default async function AdminUtilisateursPage({ searchParams }: { searchPa
       )}
 
       <Section title="Créer un compte">
-        <form action={createUserAction} className="grid max-w-2xl gap-3 rounded-lg border border-black/10 p-4 sm:grid-cols-2 dark:border-white/10">
+        <form action={createUserAction} className="grid max-w-2xl gap-3 rounded-2xl border border-slate-800 p-4 sm:grid-cols-2">
           <label className="space-y-1">
             <span className={labelClass}>Nom complet</span>
             <input name="name" required className={inputClass} />

@@ -67,7 +67,7 @@ export default async function GpuPage({ searchParams }: { searchParams: Promise<
                   </div>
                   <p>
                     Sessions : {sessions}/{i.maxSessions}
-                    {i.lastStartAt && <span className="text-xs text-black/50 dark:text-white/50"> · dernier allumage {fmtDateTime.format(i.lastStartAt)}</span>}
+                    {i.lastStartAt && <span className="text-xs text-slate-400"> · dernier allumage {fmtDateTime.format(i.lastStartAt)}</span>}
                   </p>
                   {m ? (
                     <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs sm:grid-cols-4">
@@ -83,16 +83,16 @@ export default async function GpuPage({ searchParams }: { searchParams: Promise<
                       <span className="opacity-50">{m.simulated ? "(simulé)" : `(réel, ${i.metricsAt ? fmtDateTime.format(i.metricsAt) : ""})`}</span>
                     </div>
                   ) : (
-                    <p className="text-xs text-black/50 dark:text-white/50">Pas de métriques récentes.</p>
+                    <p className="text-xs text-slate-400">Pas de métriques récentes.</p>
                   )}
                   {mode !== "demo" && (
                     <form action={updateGpuInstanceAction} className="flex flex-wrap gap-1 text-xs">
                       <input type="hidden" name="id" value={i.id} />
-                      <input name="host" defaultValue={i.host ?? ""} placeholder="Adresse IP / DNS" className="w-36 rounded border border-black/10 bg-transparent px-1 py-0.5 dark:border-white/10" />
+                      <input name="host" defaultValue={i.host ?? ""} placeholder="Adresse IP / DNS" className="w-36 rounded border border-slate-800 bg-slate-950/70 px-1 py-0.5" />
                       {mode === "ovh" && (
-                        <input name="providerId" defaultValue={i.providerId ?? ""} placeholder="ID instance OVH" className="w-44 rounded border border-black/10 bg-transparent px-1 py-0.5 dark:border-white/10" />
+                        <input name="providerId" defaultValue={i.providerId ?? ""} placeholder="ID instance OVH" className="w-44 rounded border border-slate-800 bg-slate-950/70 px-1 py-0.5" />
                       )}
-                      <input name="maxSessions" type="number" min={1} defaultValue={i.maxSessions} className="w-14 rounded border border-black/10 bg-transparent px-1 py-0.5 dark:border-white/10" aria-label="Sessions max" />
+                      <input name="maxSessions" type="number" min={1} defaultValue={i.maxSessions} className="w-14 rounded border border-slate-800 bg-slate-950/70 px-1 py-0.5" aria-label="Sessions max" />
                       <SubmitButton className={btnSmall}>Enregistrer</SubmitButton>
                     </form>
                   )}

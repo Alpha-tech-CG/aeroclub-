@@ -67,7 +67,7 @@ export default async function StudentProfilePage({ params }: { params: Promise<{
                 <Row key={m.id}>
                   <span>
                     {m.title}
-                    <span className="block text-xs text-black/50 dark:text-white/50">
+                    <span className="block text-xs text-slate-400">
                       {m.attempts > 0 ? `${m.attempts} tentative(s), ${m.failed} échouée(s), meilleur ${m.bestScore} %` : "QCM non tenté"}
                     </span>
                   </span>
@@ -124,7 +124,7 @@ export default async function StudentProfilePage({ params }: { params: Promise<{
             <input type="hidden" name="studentId" value={studentId} />
             <input type="hidden" name="back" value={back} />
             <input name="text" required placeholder="Ex. : tenir 1000 ft ± 100 en vent arrière" className={`${inputClass} flex-1`} />
-            <select name="horizon" className="rounded-md border border-black/10 bg-transparent px-2 text-sm dark:border-white/10">
+            <select name="horizon" className="rounded-xl border border-slate-800 bg-slate-950/70 px-2 text-sm">
               <option value="COURT">Court terme</option>
               <option value="MOYEN">Moyen terme</option>
             </select>
@@ -140,10 +140,10 @@ export default async function StudentProfilePage({ params }: { params: Promise<{
           ) : (
             <ul className="space-y-2 text-sm">
               {objectives.map((o) => (
-                <li key={o.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-black/10 px-3 py-2 dark:border-white/10">
+                <li key={o.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 px-3 py-2">
                   <span>
                     {o.text}
-                    <span className="block text-xs text-black/50 dark:text-white/50">
+                    <span className="block text-xs text-slate-400">
                       {o.horizon === "COURT" ? "Court terme" : "Moyen terme"} · {o.status === "SUGGERE" ? "suggéré par l'IA" : o.author?.name} · {fmtDate.format(o.createdAt)}
                     </span>
                   </span>
@@ -172,11 +172,11 @@ export default async function StudentProfilePage({ params }: { params: Promise<{
             <input type="hidden" name="back" value={back} />
             <textarea name="content" required rows={3} placeholder="Visible uniquement par les instructeurs et les administrateurs." className={inputClass} />
             <div className="flex flex-wrap items-center gap-3 text-sm">
-              <select name="kind" className="rounded-md border border-black/10 bg-transparent px-2 py-1.5 dark:border-white/10">
+              <select name="kind" className="rounded-xl border border-slate-800 bg-slate-950/70 px-2 py-1.5">
                 <option value="NOTE">Note interne</option>
                 <option value="SIGNALEMENT">Signalement</option>
               </select>
-              <select name="severity" className="rounded-md border border-black/10 bg-transparent px-2 py-1.5 dark:border-white/10">
+              <select name="severity" className="rounded-xl border border-slate-800 bg-slate-950/70 px-2 py-1.5">
                 <option value="COMPORTEMENT">Comportement</option>
                 <option value="SECURITE">Sécurité</option>
               </select>
@@ -193,7 +193,7 @@ export default async function StudentProfilePage({ params }: { params: Promise<{
               {notes.map((n) => (
                 <li key={n.id}>
                   <Card className={n.kind === "SIGNALEMENT" ? "border-red-500/40 bg-red-500/5" : ""}>
-                    <p className="mb-1 text-xs text-black/50 dark:text-white/50">
+                    <p className="mb-1 text-xs text-slate-400">
                       {n.kind === "SIGNALEMENT" && <Badge tone="red">Signalement {n.severity === "SECURITE" ? "sécurité" : "comportement"}</Badge>}{" "}
                       {fmtDateTime.format(n.createdAt)} · {n.author?.name ?? "—"}
                     </p>
@@ -217,7 +217,7 @@ export default async function StudentProfilePage({ params }: { params: Promise<{
                 {v.instructor?.name ?? "—"}
                 {v.comment && ` (${v.comment})`}
                 {v.flightId && (
-                  <Link href={`/instructeur/vols/${v.flightId}`} className="ml-1 text-blue-600 hover:underline">
+                  <Link href={`/instructeur/vols/${v.flightId}`} className="ml-1 text-sky-400 hover:underline">
                     vol
                   </Link>
                 )}

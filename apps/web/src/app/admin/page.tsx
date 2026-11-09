@@ -25,13 +25,13 @@ export default async function AdminDashboardPage() {
       <PageHeader title="Tableau de bord administrateur" />
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Stat label="Créneaux ouverts à venir" value={slotsOuverts} hint={<Link href="/admin/creneaux" className="text-blue-600 hover:underline">Gérer</Link>} />
+        <Stat label="Créneaux ouverts à venir" value={slotsOuverts} hint={<Link href="/admin/creneaux" className="text-sky-400 hover:underline">Gérer</Link>} />
         <Stat label="Réservations payées (à voler)" value={bookingsPayees} />
         <Stat label="Sessions de vol actives" value={activeFlights} hint={`${gpuActive} instance(s) GPU active(s)`} />
         <Stat
           label="Disponibilités à valider"
           value={pendingAvailabilities}
-          hint={<Link href="/admin/creneaux#disponibilites" className="text-blue-600 hover:underline">Traiter</Link>}
+          hint={<Link href="/admin/creneaux#disponibilites" className="text-sky-400 hover:underline">Traiter</Link>}
         />
       </div>
 
@@ -45,7 +45,7 @@ export default async function AdminDashboardPage() {
                 <span>
                   <strong>{s.student.name}</strong> — {s.content.slice(0, 120)}
                 </span>
-                <span className="text-xs text-black/50 dark:text-white/50">
+                <span className="text-xs text-slate-400">
                   {s.severity} · {s.author?.name} · {fmtDateTime.format(s.createdAt)}
                 </span>
               </Row>

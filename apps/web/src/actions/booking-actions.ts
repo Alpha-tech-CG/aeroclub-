@@ -25,10 +25,10 @@ export async function bookSlotAction(formData: FormData) {
     redirect("/eleve/reservation?erreur=delai_trop_court");
   }
   const allowed = parseExercises(slot.slotType?.exercises ?? "DECOLLAGE,CIRCUIT,ATTERRISSAGE,VIRAGES,VOL_LENT,LIBRE");
-  if (!allowed.includes(exercise as (typeof allowed)[number])) redirect(`/eleve/reservation/nouveau?slotId=${slotId}&erreur=exercice_invalide`);
+  if (!allowed.includes(exercise as (typeof allowed)[number])) redirect(`/eleve/reservation?creneau=${slotId}&erreur=exercice_invalide`);
 
   const eligibility = await exerciseEligibility(user.id, exercise);
-  if (!eligibility.ok) redirect(`/eleve/reservation/nouveau?slotId=${slotId}&erreur=qcm_requis`);
+  if (!eligibility.ok) redirect(`/eleve/reservation?creneau=${slotId}&erreur=qcm_requis`);
 
   const active = await prisma.booking.count({
     where: { userId: user.id, status: { in: ["EN_ATTENTE_PAIEMENT", "PAYE"] } },

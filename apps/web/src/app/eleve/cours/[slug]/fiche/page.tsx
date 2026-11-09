@@ -13,7 +13,7 @@ export default async function FichePage({ params }: { params: Promise<{ slug: st
   return (
     <div className="max-w-3xl space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
-        <Link href={`/eleve/cours/${slug}`} className="text-sm text-blue-600 hover:underline">
+        <Link href={`/eleve/cours/${slug}`} className="text-sm text-sky-400 hover:underline">
           ← {mod.title}
         </Link>
         <div className="flex gap-2">
@@ -23,15 +23,15 @@ export default async function FichePage({ params }: { params: Promise<{ slug: st
           </a>
         </div>
       </div>
-      <header className="border-b border-black/10 pb-3 dark:border-white/10">
-        <p className="text-xs uppercase tracking-wide text-black/50 dark:text-white/50">
+      <header className="border-b border-slate-800 pb-3">
+        <p className="text-xs uppercase tracking-wide text-slate-400">
           Fiche pédagogique — Académie de Pilotage Virtuelle
         </p>
         <h1 className="text-2xl font-bold">{mod.title}</h1>
         {mod.objective && <p className="text-sm">Objectif : {mod.objective}</p>}
       </header>
       <article className="space-y-2" dangerouslySetInnerHTML={{ __html: renderModuleMarkdown(mod.fiche) }} />
-      <p className="text-xs text-black/50 dark:text-white/50">
+      <p className="text-xs text-slate-400">
         Document de préparation au pilotage — ne remplace pas une formation certifiée.
       </p>
     </div>

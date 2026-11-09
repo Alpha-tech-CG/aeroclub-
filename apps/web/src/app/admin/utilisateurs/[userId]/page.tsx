@@ -55,7 +55,7 @@ export default async function AdminUserPage({
 
       <div className="grid gap-8 lg:grid-cols-2">
         <Section title="Informations, rôle et statut">
-          <form action={updateUserAction} className="space-y-3 rounded-lg border border-black/10 p-4 dark:border-white/10">
+          <form action={updateUserAction} className="space-y-3 rounded-2xl border border-slate-800 p-4">
             <input type="hidden" name="userId" value={user.id} />
             <label className="block space-y-1">
               <span className={labelClass}>Nom complet</span>
@@ -160,8 +160,8 @@ export default async function AdminUserPage({
         <Section title="Notes internes et signalements des instructeurs">
           <ul className="space-y-2 text-sm">
             {notes.map((n) => (
-              <li key={n.id} className={`rounded-md border p-3 ${n.kind === "SIGNALEMENT" ? "border-red-500/40 bg-red-500/5" : "border-black/10 dark:border-white/10"}`}>
-                <p className="text-xs text-black/50 dark:text-white/50">
+              <li key={n.id} className={`rounded-xl border p-3 ${n.kind === "SIGNALEMENT" ? "border-red-500/40 bg-red-500/5" : "border-slate-800"}`}>
+                <p className="text-xs text-slate-400">
                   {n.kind === "SIGNALEMENT" ? `Signalement ${n.severity}` : "Note"} · {n.author?.name} · {fmtDateTime.format(n.createdAt)}
                 </p>
                 <p className="whitespace-pre-line">{n.content}</p>
@@ -177,7 +177,7 @@ export default async function AdminUserPage({
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[640px] text-sm">
-              <thead className="text-left text-xs uppercase text-black/50 dark:text-white/50">
+              <thead className="text-left text-xs uppercase text-slate-400">
                 <tr>
                   <th className="py-2">Date</th>
                   <th>Catégorie</th>
@@ -188,7 +188,7 @@ export default async function AdminUserPage({
               </thead>
               <tbody>
                 {logs.map((l) => (
-                  <tr key={l.id} className="border-t border-black/10 align-top dark:border-white/10">
+                  <tr key={l.id} className="border-t border-slate-800 align-top">
                     <td className="whitespace-nowrap py-1.5">{fmtDateTime.format(l.createdAt)}</td>
                     <td>
                       <Badge tone={l.level === "ERROR" ? "red" : l.level === "WARN" ? "amber" : "gray"}>{l.category}</Badge>

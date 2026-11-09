@@ -18,7 +18,7 @@ export default function DebriefReport({
 }) {
   const moduleLink = (slug: string) =>
     linkModules ? (
-      <Link href={`/eleve/cours/${slug}`} className="text-blue-600 hover:underline">
+      <Link href={`/eleve/cours/${slug}`} className="text-sky-400 hover:underline">
         {moduleTitles[slug] ?? slug}
       </Link>
     ) : (
@@ -28,7 +28,7 @@ export default function DebriefReport({
   return (
     <div className="space-y-8">
       <div className="grid gap-4 md:grid-cols-2">
-        <Card className="space-y-2 border-green-500/30 bg-green-500/5 text-sm">
+        <Card className="space-y-2 border-emerald-500/30 bg-emerald-500/5 text-sm">
           <h3 className="font-semibold">✅ Points forts</h3>
           <ul className="list-disc space-y-1 pl-5">
             {report.pointsForts.map((p, i) => (
@@ -57,7 +57,7 @@ export default function DebriefReport({
               <Card key={e.type} className="text-sm">
                 <p className="font-medium">{e.label}</p>
                 <p className="mt-1">{e.conseil}</p>
-                <p className="mt-1 text-xs text-black/60 dark:text-white/60">À revoir : module {moduleLink(e.moduleSlug)}</p>
+                <p className="mt-1 text-xs text-slate-400">À revoir : module {moduleLink(e.moduleSlug)}</p>
               </Card>
             ))}
           </div>
@@ -89,7 +89,7 @@ export default function DebriefReport({
       <Section title="Fiche de progression automatique">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[480px] text-sm">
-            <thead className="text-left text-xs uppercase text-black/50 dark:text-white/50">
+            <thead className="text-left text-xs uppercase text-slate-400">
               <tr>
                 <th className="py-2">Compétence travaillée</th>
                 <th>Évaluation</th>
@@ -98,12 +98,12 @@ export default function DebriefReport({
             </thead>
             <tbody>
               {report.competences.map((c) => (
-                <tr key={c.nom} className="border-t border-black/10 dark:border-white/10">
+                <tr key={c.nom} className="border-t border-slate-800">
                   <td className="py-2">{c.nom}</td>
                   <td>
                     <Badge tone={EVALUATION_TONE[c.evaluation]}>{EVALUATION_LABEL[c.evaluation]}</Badge>
                   </td>
-                  <td className="text-black/70 dark:text-white/70">{c.commentaire}</td>
+                  <td className="text-slate-300">{c.commentaire}</td>
                 </tr>
               ))}
             </tbody>
@@ -123,7 +123,7 @@ export default function DebriefReport({
         <Section title="Chronologie du vol">
           <ol className="max-h-80 space-y-1 overflow-y-auto text-sm">
             {report.chronologie.map((c, i) => (
-              <li key={i} className={c.severity ? `rounded border px-2 py-1 ${SEVERITY_BOX[c.severity]}` : "px-2 text-black/60 dark:text-white/60"}>
+              <li key={i} className={c.severity ? `rounded border px-2 py-1 ${SEVERITY_BOX[c.severity]}` : "px-2 text-slate-400"}>
                 <span className="font-mono text-xs opacity-70">{formatClock(c.t)}</span> {c.label}
               </li>
             ))}

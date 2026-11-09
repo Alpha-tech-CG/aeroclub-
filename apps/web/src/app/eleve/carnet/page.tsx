@@ -50,7 +50,7 @@ export default async function CarnetPage() {
               .map((s) => (
                 <li key={s.key}>
                   ✅ <strong>{skillLabel(s.key)}</strong> — le {fmtDate.format(s.latest!.createdAt)} par {s.latest!.instructor?.name ?? "un instructeur"}
-                  {s.latest!.comment && <span className="text-black/60 dark:text-white/60"> : {s.latest!.comment}</span>}
+                  {s.latest!.comment && <span className="text-slate-400"> : {s.latest!.comment}</span>}
                 </li>
               ))}
           </ul>
@@ -75,7 +75,7 @@ export default async function CarnetPage() {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[560px] text-sm">
-              <thead className="text-left text-xs uppercase text-black/50 dark:text-white/50">
+              <thead className="text-left text-xs uppercase text-slate-400">
                 <tr>
                   <th className="py-2">Date</th>
                   <th>Exercice</th>
@@ -86,7 +86,7 @@ export default async function CarnetPage() {
               </thead>
               <tbody>
                 {flights.map((f) => (
-                  <tr key={f.id} className="border-t border-black/10 dark:border-white/10">
+                  <tr key={f.id} className="border-t border-slate-800">
                     <td className="py-1.5">{f.startedAt && fmtDateTime.format(f.startedAt)}</td>
                     <td>{exerciseLabel(f.exercise)}</td>
                     <td>{formatDuration(f.startedAt && f.endedAt ? (f.endedAt.getTime() - f.startedAt.getTime()) / 1000 : 0)}</td>
@@ -106,8 +106,8 @@ export default async function CarnetPage() {
         ) : (
           <ul className="space-y-2 text-sm">
             {comments.map((c) => (
-              <li key={c.id} className="rounded-md border border-black/10 p-3 dark:border-white/10">
-                <p className="mb-1 flex flex-wrap items-center gap-2 text-xs text-black/50 dark:text-white/50">
+              <li key={c.id} className="rounded-xl border border-slate-800 p-3">
+                <p className="mb-1 flex flex-wrap items-center gap-2 text-xs text-slate-400">
                   <Badge tone={NOTE_CATEGORY[c.category]?.tone}>{NOTE_CATEGORY[c.category]?.label ?? c.category}</Badge>
                   {fmtDate.format(c.createdAt)} · {c.author?.name}
                 </p>
@@ -118,7 +118,7 @@ export default async function CarnetPage() {
         )}
       </Section>
 
-      <p className="text-xs text-black/50 dark:text-white/50">
+      <p className="text-xs text-slate-400">
         Académie de Pilotage Virtuelle — préparation au pilotage. Ce carnet n&apos;a pas de valeur réglementaire : les heures de simulateur ne
         comptent pas pour une licence PPL/LAPL.
       </p>

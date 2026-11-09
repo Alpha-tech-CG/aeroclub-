@@ -39,7 +39,7 @@ function QuestionForm({ moduleId, question, nextOrder }: { moduleId: string; que
         <span className={labelClass}>Réponses (cochez la ou les bonnes réponses ; laissez vide pour ignorer)</span>
         {options.map((o, i) => (
           <div key={i} className="grid grid-cols-[auto_1fr_1fr] items-center gap-2">
-            <input type="checkbox" name={`correct_${i}`} defaultChecked={o?.isCorrect} aria-label={`Réponse ${i + 1} correcte`} className="accent-green-600" />
+            <input type="checkbox" name={`correct_${i}`} defaultChecked={o?.isCorrect} aria-label={`Réponse ${i + 1} correcte`} className="accent-emerald-600" />
             <input name={`option_${i}`} defaultValue={o?.text} placeholder={`Réponse ${i + 1}`} className={inputClass} />
             <input name={`optexp_${i}`} defaultValue={o?.explanation ?? ""} placeholder="Explication de cette réponse (facultatif)" className={inputClass} />
           </div>
@@ -76,7 +76,7 @@ export default async function QuizEditorPage({
       <FlashMessage ok={ok} erreur={erreur} messages={MESSAGES} />
 
       <Section title="Paramètres du QCM">
-        <form action={saveQuizAction} className="flex flex-wrap items-end gap-3 rounded-lg border border-black/10 p-4 dark:border-white/10">
+        <form action={saveQuizAction} className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-800 p-4">
           <input type="hidden" name="moduleId" value={mod.id} />
           <label className="flex-1 space-y-1">
             <span className={labelClass}>Titre (facultatif)</span>
@@ -94,7 +94,7 @@ export default async function QuizEditorPage({
         {quiz && (
           <form action={deleteQuizAction}>
             <input type="hidden" name="moduleId" value={mod.id} />
-            <SubmitButton className={`${btnSmall} text-red-600`} confirm="Supprimer ce QCM, ses questions et toutes les tentatives des élèves ?">
+            <SubmitButton className={`${btnSmall} text-red-400`} confirm="Supprimer ce QCM, ses questions et toutes les tentatives des élèves ?">
               Supprimer le QCM
             </SubmitButton>
           </form>
@@ -110,7 +110,7 @@ export default async function QuizEditorPage({
                 <form action={deleteQuestionAction}>
                   <input type="hidden" name="moduleId" value={mod.id} />
                   <input type="hidden" name="questionId" value={q.id} />
-                  <SubmitButton className={`${btnSmall} text-red-600`} confirm="Supprimer cette question ?">
+                  <SubmitButton className={`${btnSmall} text-red-400`} confirm="Supprimer cette question ?">
                     Supprimer la question
                   </SubmitButton>
                 </form>

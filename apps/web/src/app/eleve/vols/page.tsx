@@ -49,7 +49,7 @@ export default async function MesVolsPage({ searchParams }: { searchParams: Prom
               <span>
                 {exerciseLabel(f.exercise)} — <Badge tone={FLIGHT_STATUS[f.status].tone}>{FLIGHT_STATUS[f.status].label}</Badge>
               </span>
-              <span className="text-blue-600">Rejoindre le cockpit →</span>
+              <span className="text-sky-400">Rejoindre le cockpit →</span>
             </Row>
           ))}
         </Section>
@@ -59,7 +59,7 @@ export default async function MesVolsPage({ searchParams }: { searchParams: Prom
         {unpaid > 0 && (
           <p className="text-sm">
             {unpaid} réservation(s) en attente de paiement —{" "}
-            <Link href="/eleve/reservation" className="text-blue-600 hover:underline">
+            <Link href="/eleve/reservation" className="text-sky-400 hover:underline">
               les régler
             </Link>
             .
@@ -68,7 +68,7 @@ export default async function MesVolsPage({ searchParams }: { searchParams: Prom
         {upcoming.length === 0 ? (
           <Empty>
             Aucun vol payé à venir.{" "}
-            <Link href="/eleve/reservation" className="text-blue-600 hover:underline">
+            <Link href="/eleve/reservation" className="text-sky-400 hover:underline">
               Réserver un créneau
             </Link>
           </Empty>
@@ -78,7 +78,7 @@ export default async function MesVolsPage({ searchParams }: { searchParams: Prom
               <Row key={b.id}>
                 <span>
                   <span className="capitalize">{fmtLongDateTime.format(b.slot.startsAt)}</span> · {exerciseLabel(b.exercise)}
-                  {b.slot.instructor && <span className="text-black/50 dark:text-white/50"> · {b.slot.instructor.name}</span>}
+                  {b.slot.instructor && <span className="text-slate-400"> · {b.slot.instructor.name}</span>}
                 </span>
                 {windows[i].open ? (
                   <form action={startFlightAction}>
@@ -88,7 +88,7 @@ export default async function MesVolsPage({ searchParams }: { searchParams: Prom
                     </SubmitButton>
                   </form>
                 ) : (
-                  <span className="text-xs text-black/50 dark:text-white/50">
+                  <span className="text-xs text-slate-400">
                     <button disabled className={`${btnPrimary} mr-2`}>
                       ✈️ Voler
                     </button>
@@ -115,7 +115,7 @@ export default async function MesVolsPage({ searchParams }: { searchParams: Prom
                     {f.endedAt && fmtDateTime.format(f.endedAt)} · {exerciseLabel(f.exercise)} · {formatDuration(duration)}
                   </span>
                   <span className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs text-black/60 dark:text-white/60">{f._count.alerts} alerte(s)</span>
+                    <span className="text-xs text-slate-400">{f._count.alerts} alerte(s)</span>
                     {report && <Badge tone={EVALUATION_TONE[report.evaluationGlobale]}>{EVALUATION_LABEL[report.evaluationGlobale]}</Badge>}
                     {f.reviewedAt && <Badge tone="green">Revu par {f.instructor?.name ?? "l'instructeur"}</Badge>}
                     <span className={btnSmall}>Débriefing</span>

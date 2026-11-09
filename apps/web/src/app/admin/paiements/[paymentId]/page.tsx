@@ -44,7 +44,7 @@ export default async function PaymentDetailPage({
         <p>Payeur : {payment.payerPhone ?? "—"}</p>
         <p>
           Élève :{" "}
-          <Link href={`/admin/utilisateurs/${b.userId}`} className="text-blue-600 hover:underline">
+          <Link href={`/admin/utilisateurs/${b.userId}`} className="text-sky-400 hover:underline">
             {b.user.name}
           </Link>
         </p>
@@ -63,7 +63,7 @@ export default async function PaymentDetailPage({
 
       {payment.status === "REUSSI" && (
         <Section title="Rembourser / convertir en avoir">
-          <form action={refundPaymentAction} className="space-y-3 rounded-lg border border-red-500/30 p-4 text-sm">
+          <form action={refundPaymentAction} className="space-y-3 rounded-2xl border border-red-500/30 p-4 text-sm">
             <input type="hidden" name="paymentId" value={payment.id} />
             <div className="grid gap-2 sm:grid-cols-2">
               <label className="space-y-1">

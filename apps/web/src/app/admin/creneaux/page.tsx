@@ -32,11 +32,11 @@ function SlotTypeForm({ type, devises }: { type?: SlotType; devises: string[] })
         <input type="checkbox" name="withInstructor" defaultChecked={type?.withInstructor ?? true} /> Avec instructeur
       </label>
       <label className="flex items-center gap-1">
-        <input name="durationMin" type="number" min={10} defaultValue={type?.durationMin ?? 45} className="w-16 rounded border border-black/10 bg-transparent px-1 py-1 dark:border-white/10" /> min
+        <input name="durationMin" type="number" min={10} defaultValue={type?.durationMin ?? 45} className="w-16 rounded border border-slate-800 bg-slate-950/70 px-1 py-1" /> min
       </label>
       <label className="flex items-center gap-1">
-        <input name="price" type="number" min={0} step="1" defaultValue={(type?.priceCents ?? 1_500_000) / 100} className="w-24 rounded border border-black/10 bg-transparent px-1 py-1 dark:border-white/10" />
-        <select name="currency" defaultValue={type?.currency ?? devises[0]} className="rounded border border-black/10 bg-transparent px-1 py-1 dark:border-white/10">
+        <input name="price" type="number" min={0} step="1" defaultValue={(type?.priceCents ?? 1_500_000) / 100} className="w-24 rounded border border-slate-800 bg-slate-950/70 px-1 py-1" />
+        <select name="currency" defaultValue={type?.currency ?? devises[0]} className="rounded border border-slate-800 bg-slate-950/70 px-1 py-1">
           {[...new Set([...devises, ...(type ? [type.currency] : [])])].map((d) => (
             <option key={d} value={d}>
               {d === "XAF" ? "FCFA" : d}
@@ -47,7 +47,7 @@ function SlotTypeForm({ type, devises }: { type?: SlotType; devises: string[] })
       </label>
       <label className="flex items-center gap-1">
         Priorité GPU
-        <input name="priority" type="number" defaultValue={type?.priority ?? 0} className="w-14 rounded border border-black/10 bg-transparent px-1 py-1 dark:border-white/10" />
+        <input name="priority" type="number" defaultValue={type?.priority ?? 0} className="w-14 rounded border border-slate-800 bg-slate-950/70 px-1 py-1" />
       </label>
       <div className="flex flex-wrap gap-3 sm:col-span-5">
         {EXERCISE_KEYS.map((k) => (
@@ -87,7 +87,7 @@ export default async function AdminCreneauxPage({ searchParams }: { searchParams
           {activeTypes.length === 0 ? (
             <Empty>Créez d&apos;abord un type de créneau (plus bas).</Empty>
           ) : (
-            <form action={createSlotsAction} className="space-y-3 rounded-lg border border-black/10 p-4 dark:border-white/10">
+            <form action={createSlotsAction} className="space-y-3 rounded-2xl border border-slate-800 p-4">
               <label className="block space-y-1">
                 <span className={labelClass}>Type de créneau</span>
                 <select name="slotTypeId" required className={inputClass}>
@@ -181,7 +181,7 @@ export default async function AdminCreneauxPage({ searchParams }: { searchParams
                     <input type="hidden" name="id" value={a.id} />
                     <input type="hidden" name="decision" value="VALIDEE" />
                     {a.kind === "OUVERTURE" && (
-                      <select name="slotTypeId" className="rounded border border-black/10 bg-transparent px-2 py-1 dark:border-white/10">
+                      <select name="slotTypeId" className="rounded border border-slate-800 bg-slate-950/70 px-2 py-1">
                         {activeTypes
                           .filter((t) => t.withInstructor)
                           .map((t) => (
@@ -210,7 +210,7 @@ export default async function AdminCreneauxPage({ searchParams }: { searchParams
         actions={
           <div className="flex gap-1 text-xs">
             {["", "OUVERT", "RESERVE", "ANNULE", "TERMINE"].map((s) => (
-              <Link key={s} href={s ? `/admin/creneaux?statut=${s}` : "/admin/creneaux"} className={`${btnSmall} ${statut === s || (!statut && !s) ? "bg-blue-600 text-white" : ""}`}>
+              <Link key={s} href={s ? `/admin/creneaux?statut=${s}` : "/admin/creneaux"} className={`${btnSmall} ${statut === s || (!statut && !s) ? "bg-sky-500 text-white" : ""}`}>
                 {s ? SLOT_STATUS[s].label : "Tous"}
               </Link>
             ))}
@@ -225,7 +225,7 @@ export default async function AdminCreneauxPage({ searchParams }: { searchParams
               <Row key={s.id}>
                 <span>
                   <span className="capitalize">{fmtLongDateTime.format(s.startsAt)}</span>
-                  <span className="block text-xs text-black/50 dark:text-white/50">
+                  <span className="block text-xs text-slate-400">
                     {s.slotType?.name ?? "Sans type"} · {s.instructor?.name ?? "sans instructeur"} · {weatherLabel(s.weather)}
                     {s.bookings.length > 0 && ` · ${s.bookings.map((b) => `${b.user.name} (${b.status === "PAYE" ? "payé" : b.status.toLowerCase()})`).join(", ")}`}
                   </span>

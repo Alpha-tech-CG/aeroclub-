@@ -1,26 +1,26 @@
 import Link from "next/link";
 import AuthForm from "@/components/AuthForm";
+import AuthShell from "@/components/AuthShell";
 import { registerAction } from "@/actions/auth-actions";
 
 export default function InscriptionPage() {
   return (
-    <div className="mx-auto max-w-sm px-4 py-16">
-      <h1 className="mb-6 text-2xl font-bold">Créer un compte élève</h1>
+    <AuthShell kicker="Nouvel élève pilote" title="Créez votre compte" subtitle="Accès immédiat aux cours de théorie ; réservez votre premier vol quand vous êtes prêt.">
       <AuthForm
         action={registerAction}
         submitLabel="Créer mon compte"
         fields={[
           { name: "name", label: "Nom complet", type: "text", autoComplete: "name" },
-          { name: "email", label: "Email", type: "email", autoComplete: "email" },
+          { name: "email", label: "E-mail", type: "email", autoComplete: "email" },
           { name: "password", label: "Mot de passe (8 caractères min.)", type: "password", autoComplete: "new-password" },
         ]}
       />
-      <p className="mt-4 text-sm text-black/60 dark:text-white/60">
+      <p className="mt-6 text-center text-sm text-slate-400">
         Déjà un compte ?{" "}
-        <Link href="/connexion" className="text-blue-600 hover:underline">
+        <Link href="/connexion" className="font-semibold text-sky-400 hover:underline">
           Connectez-vous
         </Link>
       </p>
-    </div>
+    </AuthShell>
   );
 }

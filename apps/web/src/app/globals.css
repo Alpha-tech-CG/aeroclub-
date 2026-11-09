@@ -1,26 +1,169 @@
 @import "tailwindcss";
 
+/* Palette sobre inspirée d'Alpha Academy : surfaces neutres, accent cyan, peu d'effets. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #12151a;
+  --foreground: #e5e7eb;
+  --card: #1a1e24;
+  --primary: #00d0bf;
+  --accent: #2dd4bf;
+  --border: #282f38;
+  --muted: #9ca3af;
+  --radius: 0.875rem;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --color-card: var(--card);
+  --font-sans: var(--font-inter);
+  --font-mono: var(--font-jetbrains);
+  --color-slate-950: #12151a;
+  --color-slate-900: #171b21;
+  --color-slate-800: #1a1e24;
+  --color-slate-700: #282f38;
+  --color-slate-600: #3a4454;
+  --color-sky-600: #00b8a8;
+  --color-sky-500: #00d0bf;
+  --color-sky-400: #2dd4bf;
+  --color-sky-300: #5eead4;
 }
 
 body {
-  background: var(--background);
+  background-color: var(--background);
+  background-image:
+    linear-gradient(rgb(18 21 26 / 0.94), rgb(18 21 26 / 0.97)),
+    url("/images/cockpit.jpeg");
+  background-position: center, center 38%;
+  background-size: cover;
+  background-attachment: fixed;
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-inter), system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: rgb(0 208 191 / 0.25);
+  color: var(--foreground);
+}
+
+/* Champs de formulaire lisibles sur fond sombre */
+input,
+select,
+textarea {
+  color-scheme: dark;
+}
+select option {
+  background: #1a1e24;
+}
+
+.student-cover {
+  background:
+    linear-gradient(90deg, rgb(8 18 23 / 0.96) 0%, rgb(8 18 23 / 0.82) 52%, rgb(8 18 23 / 0.45) 100%),
+    linear-gradient(0deg, rgb(8 18 23 / 0.6), transparent 65%),
+    url("/images/cockpit.jpeg");
+  background-position: center, center, center 58%;
+  background-size: cover;
+}
+
+.student-horizon-frame {
+  background:
+    linear-gradient(135deg, rgb(25 72 98 / 0.28), rgb(14 27 38 / 0.58)),
+    url("/images/cockpit.jpeg") center 42% / cover;
+}
+
+.student-courses-hero {
+  background:
+    linear-gradient(90deg, rgb(8 18 23 / 0.97) 0%, rgb(8 18 23 / 0.87) 62%, rgb(8 18 23 / 0.64) 100%),
+    url("/images/cockpit.jpeg");
+  background-position: center, center 64%;
+  background-size: cover;
+}
+
+.student-flight-card {
+  background:
+    linear-gradient(90deg, rgb(15 20 27 / 0.96) 0%, rgb(15 20 27 / 0.89) 65%, rgb(15 20 27 / 0.7) 100%),
+    url("/images/cockpit.jpeg");
+  background-position: center, center 55%;
+  background-size: cover;
+}
+
+.student-radar-preview {
+  position: relative;
+  background:
+    linear-gradient(90deg, rgb(5 17 27 / 0.96) 0%, rgb(5 17 27 / 0.86) 58%, rgb(5 17 27 / 0.55) 100%),
+    url("/images/cockpit.jpeg") center 36% / cover;
+}
+
+.student-map-stage {
+  background-color: #102c2d;
+  background-image:
+    radial-gradient(ellipse at 48% 48%, rgb(92 132 80 / 0.16), transparent 65%),
+    linear-gradient(145deg, #183d39, #102c2d 72%);
+}
+
+.module-card-visual {
+  background-image:
+    linear-gradient(180deg, rgb(7 13 20 / 0.12) 0%, rgb(7 13 20 / 0.25) 35%, rgb(7 13 20 / 0.88) 100%),
+    linear-gradient(90deg, rgb(7 13 20 / 0.5), transparent 75%),
+    url("/images/cockpit.jpeg");
+  background-size: cover;
+}
+
+.student-dashboard-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+
+@media (min-width: 1024px) {
+  .student-dashboard-split {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body {
+    background-attachment: scroll;
+  }
+
+}
+
+[class~="bg-[#030712]"] {
+  background-color: #12151a !important;
+}
+
+[class~="bg-[#070D1E]"] {
+  background-color: #171b21 !important;
+}
+
+[class~="bg-[#0B132B]"] {
+  background-color: #1a1e24 !important;
+}
+
+[class~="bg-[#0E1733]"] {
+  background-color: #1a1e24 !important;
+}
+
+.bg-sky-500,
+.bg-sky-600 {
+  color: #06231f;
+}
+
+/* Impression (carnet, fiches) : fond blanc, texte noir */
+@media print {
+  body {
+    background: white !important;
+    color: black !important;
+  }
+  .print-light,
+  .print-light * {
+    background: transparent !important;
+    color: black !important;
+    border-color: #ddd !important;
+    box-shadow: none !important;
+  }
 }

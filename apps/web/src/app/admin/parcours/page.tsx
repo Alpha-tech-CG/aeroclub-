@@ -18,7 +18,7 @@ export default async function ParcoursPage({ searchParams }: { searchParams: Pro
         <form action={saveParcoursAction} className="space-y-3">
           <div className="overflow-x-auto">
             <table className="w-full min-w-[560px] text-sm">
-              <thead className="text-left text-xs uppercase text-black/50 dark:text-white/50">
+              <thead className="text-left text-xs uppercase text-slate-400">
                 <tr>
                   <th className="py-2">Module</th>
                   <th>Parcours</th>
@@ -28,16 +28,16 @@ export default async function ParcoursPage({ searchParams }: { searchParams: Pro
               </thead>
               <tbody>
                 {modules.map((m) => (
-                  <tr key={m.id} className={`border-t border-black/10 dark:border-white/10 ${m.archived ? "opacity-50" : ""}`}>
+                  <tr key={m.id} className={`border-t border-slate-800 ${m.archived ? "opacity-50" : ""}`}>
                     <td className="py-2">{m.title}</td>
                     <td>
-                      <select name={`parcours_${m.id}`} defaultValue={m.parcours} className="rounded border border-black/10 bg-transparent px-2 py-1 dark:border-white/10">
+                      <select name={`parcours_${m.id}`} defaultValue={m.parcours} className="rounded border border-slate-800 bg-slate-950/70 px-2 py-1">
                         <option value="PPL_LAPL">PPL/LAPL</option>
                         <option value="LIBRE">Libre</option>
                       </select>
                     </td>
                     <td>
-                      <input type="number" name={`order_${m.id}`} defaultValue={m.order} className="w-20 rounded border border-black/10 bg-transparent px-2 py-1 dark:border-white/10" />
+                      <input type="number" name={`order_${m.id}`} defaultValue={m.order} className="w-20 rounded border border-slate-800 bg-slate-950/70 px-2 py-1" />
                     </td>
                     <td>{m.quiz ? `${m.quiz.passingScore} %` : "—"}</td>
                   </tr>

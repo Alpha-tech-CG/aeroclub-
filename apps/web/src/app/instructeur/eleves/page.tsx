@@ -53,8 +53,8 @@ export default async function ElevesPage({ searchParams }: { searchParams: Promi
           {students.map((s) => (
             <Row key={s.id} href={`/instructeur/eleves/${s.id}`}>
               <span>
-                <strong>{s.name}</strong> <span className="text-xs text-black/50 dark:text-white/50">{s.email}</span>
-                <span className="block text-xs text-black/50 dark:text-white/50">
+                <strong>{s.name}</strong> <span className="text-xs text-slate-400">{s.email}</span>
+                <span className="block text-xs text-slate-400">
                   Inscrit(e) le {fmtDate.format(s.createdAt)} · {s._count.flights} vol(s) · {s.progressionSteps.length} module(s) réussi(s)
                   {s.assignedInstructor && ` · référent : ${s.assignedInstructor.name}`}
                 </span>

@@ -42,7 +42,7 @@ export default async function InstructorFlightsPage({ searchParams }: { searchPa
               <Row key={f.id} href={`/instructeur/vols/${f.id}`}>
                 <span>
                   <strong>{f.user.name}</strong> · {exerciseLabel(f.exercise)}
-                  <span className="block text-xs text-black/50 dark:text-white/50">{f.endedAt && fmtDateTime.format(f.endedAt)}</span>
+                  <span className="block text-xs text-slate-400">{f.endedAt && fmtDateTime.format(f.endedAt)}</span>
                 </span>
                 <span className="flex flex-wrap items-center gap-2 text-xs">
                   {f.alerts.length > 0 && <Badge tone="red">{f.alerts.length} DANGER</Badge>}

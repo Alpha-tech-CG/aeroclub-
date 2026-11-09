@@ -22,8 +22,8 @@ export default async function UsageStats() {
             {s.weekly.map((w) => (
               <div key={w.label} className="flex flex-1 flex-col items-center gap-1 text-[10px]">
                 <span className="tabular-nums">{w.n}</span>
-                <div className="w-full rounded-t bg-blue-600" style={{ height: `${(w.n / maxWeek) * 90 + 2}px` }} />
-                <span className="text-black/50 dark:text-white/50">{w.label}</span>
+                <div className="w-full rounded-t bg-sky-500" style={{ height: `${(w.n / maxWeek) * 90 + 2}px` }} />
+                <span className="text-slate-400">{w.label}</span>
               </div>
             ))}
           </div>
@@ -34,8 +34,8 @@ export default async function UsageStats() {
             {s.mostViewed.map((m) => (
               <div key={m.title} className="grid grid-cols-[1fr_80px_32px] items-center gap-2">
                 <span className="truncate">{m.title}</span>
-                <div className="h-2 rounded bg-black/5 dark:bg-white/10">
-                  <div className="h-2 rounded bg-blue-600" style={{ width: `${(m.views / maxViews) * 100}%` }} />
+                <div className="h-2 rounded bg-slate-800">
+                  <div className="h-2 rounded bg-sky-500" style={{ width: `${(m.views / maxViews) * 100}%` }} />
                 </div>
                 <span className="text-right tabular-nums">{m.views}</span>
               </div>

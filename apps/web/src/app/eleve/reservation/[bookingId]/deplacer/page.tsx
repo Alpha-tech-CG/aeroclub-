@@ -43,7 +43,7 @@ export default async function MoveBookingPage({
             <Row key={s.id}>
               <span className="capitalize">
                 {fmtLongDateTime.format(s.startsAt)}
-                {s.instructor && <span className="text-black/50 dark:text-white/50"> · {s.instructor.name}</span>}
+                {s.instructor && <span className="text-slate-400"> · {s.instructor.name}</span>}
               </span>
               <form action={moveBookingAction}>
                 <input type="hidden" name="bookingId" value={bookingId} />

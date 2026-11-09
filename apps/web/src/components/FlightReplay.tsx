@@ -62,7 +62,7 @@ export default function FlightReplay({
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2 text-sm">
-        <button type="button" onClick={() => setT((v) => Math.max(0, v - 15))} className="rounded border border-black/10 px-2 py-1 dark:border-white/10" aria-label="Reculer de 15 secondes">
+        <button type="button" onClick={() => setT((v) => Math.max(0, v - 15))} className="rounded border border-slate-800 px-2 py-1" aria-label="Reculer de 15 secondes">
           ⏪ 15 s
         </button>
         <button
@@ -71,14 +71,14 @@ export default function FlightReplay({
             if (t >= duration) setT(0);
             setPlaying((p) => !p);
           }}
-          className="rounded bg-blue-600 px-3 py-1 text-white"
+          className="rounded bg-sky-500 px-3 py-1 text-white"
         >
           {playing ? "⏸ Pause" : "▶ Lecture"}
         </button>
-        <button type="button" onClick={() => setT((v) => Math.min(duration, v + 15))} className="rounded border border-black/10 px-2 py-1 dark:border-white/10" aria-label="Avancer de 15 secondes">
+        <button type="button" onClick={() => setT((v) => Math.min(duration, v + 15))} className="rounded border border-slate-800 px-2 py-1" aria-label="Avancer de 15 secondes">
           15 s ⏩
         </button>
-        <select value={speed} onChange={(e) => setSpeed(Number(e.target.value))} className="rounded border border-black/10 bg-transparent px-2 py-1 dark:border-white/10" aria-label="Vitesse de lecture">
+        <select value={speed} onChange={(e) => setSpeed(Number(e.target.value))} className="rounded border border-slate-800 bg-slate-950/70 px-2 py-1" aria-label="Vitesse de lecture">
           {[1, 2, 4, 10].map((s) => (
             <option key={s} value={s}>
               × {s}
@@ -89,9 +89,9 @@ export default function FlightReplay({
           {formatClock(t)} / {formatClock(duration)}
         </span>
       </div>
-      <input type="range" min={0} max={duration} step={0.5} value={t} onChange={(e) => setT(Number(e.target.value))} className="w-full accent-blue-600" aria-label="Position dans le vol" />
+      <input type="range" min={0} max={duration} step={0.5} value={t} onChange={(e) => setT(Number(e.target.value))} className="w-full accent-sky-500" aria-label="Position dans le vol" />
       {nearAlert && (
-        <p className={`rounded px-3 py-1.5 text-sm ${nearAlert.severity === "DANGER" ? "bg-red-600 text-white" : nearAlert.severity === "ATTENTION" ? "bg-amber-500 text-black" : "bg-blue-600 text-white"}`}>
+        <p className={`rounded px-3 py-1.5 text-sm ${nearAlert.severity === "DANGER" ? "bg-red-600 text-white" : nearAlert.severity === "ATTENTION" ? "bg-amber-500 text-black" : "bg-sky-500 text-white"}`}>
           {alertLabel(nearAlert.type)} — {nearAlert.message}
         </p>
       )}

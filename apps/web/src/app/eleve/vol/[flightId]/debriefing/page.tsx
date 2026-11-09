@@ -72,7 +72,7 @@ export default async function DebriefingPage({ params }: { params: Promise<{ fli
       {report ? (
         <DebriefReport report={report} moduleTitles={moduleTitles} linkModules />
       ) : (
-        aiNote && <div className="whitespace-pre-line rounded-lg border border-blue-500/30 bg-blue-500/5 p-4 text-sm">{aiNote.content}</div>
+        aiNote && <div className="whitespace-pre-line rounded-2xl border border-sky-500/30 bg-sky-500/5 p-4 text-sm">{aiNote.content}</div>
       )}
 
       <Section title="Télémétrie du vol">
@@ -94,7 +94,7 @@ export default async function DebriefingPage({ params }: { params: Promise<{ fli
           <div className="space-y-2">
             {instructorNotes.map((n) => (
               <Card key={n.id} className="text-sm">
-                <p className="mb-1 flex flex-wrap items-center gap-2 text-xs text-black/50 dark:text-white/50">
+                <p className="mb-1 flex flex-wrap items-center gap-2 text-xs text-slate-400">
                   <Badge tone={NOTE_CATEGORY[n.category]?.tone ?? "gray"}>{NOTE_CATEGORY[n.category]?.label ?? n.category}</Badge>
                   {n.t !== null && <span className="font-mono">à {formatClock(n.t)}</span>}
                   {n.author?.name}

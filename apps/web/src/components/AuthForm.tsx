@@ -17,10 +17,10 @@ export default function AuthForm({
   const [state, formAction, pending] = useActionState(action, undefined);
 
   return (
-    <form action={formAction} className="space-y-4">
+    <form action={formAction} className="space-y-5">
       {fields.map((field) => (
-        <div key={field.name} className="space-y-1">
-          <label htmlFor={field.name} className="text-sm font-medium">
+        <div key={field.name} className="space-y-1.5">
+          <label htmlFor={field.name} className="text-xs font-bold uppercase tracking-wider text-slate-400">
             {field.label}
           </label>
           <input
@@ -29,19 +29,19 @@ export default function AuthForm({
             type={field.type}
             autoComplete={field.autoComplete}
             required
-            className="w-full rounded-md border border-black/10 bg-transparent px-3 py-2 text-sm outline-none focus:border-blue-600 dark:border-white/10"
+            className="w-full rounded-xl border border-slate-800 bg-slate-950/70 px-4 py-3 text-sm text-white outline-none transition-colors placeholder:text-slate-600 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20"
           />
         </div>
       ))}
 
       {state?.error && (
-        <p className="rounded-md bg-red-500/10 px-3 py-2 text-sm text-red-600">{state.error}</p>
+        <p className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">{state.error}</p>
       )}
 
       <button
         type="submit"
         disabled={pending}
-        className="w-full rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60"
+        className="w-full rounded-xl bg-sky-500 px-4 py-3.5 text-sm font-bold text-white shadow-lg shadow-sky-500/25 transition-all hover:-translate-y-0.5 hover:bg-sky-600 disabled:opacity-60"
       >
         {pending ? "Veuillez patienter…" : submitLabel}
       </button>

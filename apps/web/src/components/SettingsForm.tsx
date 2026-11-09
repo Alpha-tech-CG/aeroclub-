@@ -20,7 +20,7 @@ export default async function SettingsForm({ section, fields, back }: { section:
   const values = (await getSetting(section)) as Record<string, unknown>;
 
   return (
-    <form action={saveSettingsAction} className="space-y-3 rounded-lg border border-black/10 p-4 text-sm dark:border-white/10">
+    <form action={saveSettingsAction} className="space-y-3 rounded-2xl border border-slate-800 p-4 text-sm">
       <input type="hidden" name="section" value={section} />
       {back && <input type="hidden" name="back" value={back} />}
       {fields.map((f) => {
@@ -44,7 +44,7 @@ export default async function SettingsForm({ section, fields, back }: { section:
                     ) : (
                       <label key={k} className="flex items-center gap-1">
                         {label}
-                        <input type="number" min={0} step="any" name={`${f.key}.${k}`} defaultValue={Number(item ?? 0)} className="w-16 rounded border border-black/10 bg-transparent px-1 py-0.5 dark:border-white/10" />
+                        <input type="number" min={0} step="any" name={`${f.key}.${k}`} defaultValue={Number(item ?? 0)} className="w-16 rounded border border-slate-800 bg-slate-950/70 px-1 py-0.5" />
                       </label>
                     );
                   })}
@@ -77,7 +77,7 @@ export default async function SettingsForm({ section, fields, back }: { section:
                 </span>
               </label>
             )}
-            {f.help && <p className="text-xs text-black/50 dark:text-white/50">{f.help}</p>}
+            {f.help && <p className="text-xs text-slate-400">{f.help}</p>}
           </div>
         );
       })}

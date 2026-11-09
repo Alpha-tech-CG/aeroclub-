@@ -145,21 +145,21 @@ export default function AudioLink({
   };
 
   return (
-    <div className="space-y-2 rounded-lg border border-purple-500/30 p-3 text-sm">
-      <p className="text-xs font-semibold uppercase text-purple-600">🎧 Audio avec {otherName}</p>
+    <div className="space-y-2 rounded-2xl border border-purple-500/30 p-3 text-sm">
+      <p className="text-xs font-semibold uppercase text-purple-300">🎧 Audio avec {otherName}</p>
       <audio ref={audioRef} autoPlay />
       {status === "inactif" &&
         (role === "INSTRUCTEUR" ? (
-          <button type="button" onClick={call} className="rounded-md bg-purple-600 px-3 py-1.5 text-white">
+          <button type="button" onClick={call} className="rounded-xl bg-purple-600 px-3 py-1.5 text-white">
             Appeler l&apos;élève
           </button>
         ) : (
-          <p className="text-xs text-black/60 dark:text-white/60">L&apos;instructeur peut vous appeler pendant le vol.</p>
+          <p className="text-xs text-slate-400">L&apos;instructeur peut vous appeler pendant le vol.</p>
         ))}
       {status === "entrant" && (
         <div className="space-y-1">
           <p className="font-medium">📞 {otherName} souhaite vous parler.</p>
-          <button type="button" onClick={answer} className="rounded-md bg-purple-600 px-3 py-1.5 text-white">
+          <button type="button" onClick={answer} className="rounded-xl bg-purple-600 px-3 py-1.5 text-white">
             Activer le micro et répondre
           </button>
         </div>
@@ -167,7 +167,7 @@ export default function AudioLink({
       {(status === "appel" || status === "connecte") && (
         <div className="flex flex-wrap items-center gap-2">
           <span>{status === "connecte" ? "🟢 En communication" : "⏳ Connexion…"}</span>
-          <button type="button" onClick={toggleMute} className="rounded border border-black/10 px-2 py-1 dark:border-white/10">
+          <button type="button" onClick={toggleMute} className="rounded border border-slate-800 px-2 py-1">
             {muted ? "Réactiver le micro" : "Couper le micro"}
           </button>
           <button type="button" onClick={() => hangup(true)} className="rounded bg-red-600 px-2 py-1 text-white">
@@ -175,7 +175,7 @@ export default function AudioLink({
           </button>
         </div>
       )}
-      {error && <p className="text-xs text-red-600">{error}</p>}
+      {error && <p className="text-xs text-red-400">{error}</p>}
     </div>
   );
 }

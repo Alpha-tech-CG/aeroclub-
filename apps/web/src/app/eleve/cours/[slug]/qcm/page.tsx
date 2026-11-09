@@ -34,11 +34,11 @@ export default async function QcmPage({ params }: { params: Promise<{ slug: stri
   return (
     <div className="max-w-2xl space-y-6">
       <div>
-        <Link href={`/eleve/cours/${slug}`} className="text-sm text-blue-600 hover:underline">
+        <Link href={`/eleve/cours/${slug}`} className="text-sm text-sky-400 hover:underline">
           ← {mod.title}
         </Link>
         <h1 className="mt-2 text-2xl font-bold">QCM — {quiz.title ?? mod.title}</h1>
-        <p className="text-sm text-black/60 dark:text-white/60">
+        <p className="text-sm text-slate-400">
           {quiz.questions.length} questions · seuil de réussite {quiz.passingScore} %
         </p>
       </div>
@@ -58,9 +58,9 @@ export default async function QcmPage({ params }: { params: Promise<{ slug: stri
           {quiz.questions.map((q, i) => {
             const multiple = q.options.filter((o) => o.isCorrect).length > 1;
             return (
-              <fieldset key={q.id} className="rounded-lg border border-black/10 p-4 dark:border-white/10">
+              <fieldset key={q.id} className="rounded-2xl border border-slate-800 p-4">
                 <legend className="px-1 text-sm font-medium">
-                  {i + 1}. {q.text} {multiple && <span className="text-xs font-normal text-blue-600">(plusieurs réponses possibles)</span>}
+                  {i + 1}. {q.text} {multiple && <span className="text-xs font-normal text-sky-400">(plusieurs réponses possibles)</span>}
                 </legend>
                 {q.imageUrl && (
                   // eslint-disable-next-line @next/next/no-img-element
@@ -74,7 +74,7 @@ export default async function QcmPage({ params }: { params: Promise<{ slug: stri
                         name={`q_${q.id}`}
                         value={opt.id}
                         required={!multiple}
-                        className="accent-blue-600"
+                        className="accent-sky-500"
                       />
                       {opt.text}
                     </label>

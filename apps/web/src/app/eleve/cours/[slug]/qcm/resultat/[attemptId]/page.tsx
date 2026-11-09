@@ -23,7 +23,7 @@ export default async function QcmResultPage({ params }: { params: Promise<{ slug
 
   return (
     <div className="max-w-2xl space-y-6">
-      <Link href={`/eleve/cours/${slug}`} className="text-sm text-blue-600 hover:underline">
+      <Link href={`/eleve/cours/${slug}`} className="text-sm text-sky-400 hover:underline">
         ← {attempt.quiz.module.title}
       </Link>
 
@@ -43,7 +43,7 @@ export default async function QcmResultPage({ params }: { params: Promise<{ slug
           const good = q.options.filter((o) => o.isCorrect);
           const ok = good.length === chosen.size && good.every((o) => chosen.has(o.id));
           return (
-            <div key={q.id} className={`rounded-lg border p-4 text-sm ${ok ? "border-green-500/30" : "border-red-500/30"}`}>
+            <div key={q.id} className={`rounded-2xl border p-4 text-sm ${ok ? "border-emerald-500/30" : "border-red-500/30"}`}>
               <p className="font-medium">
                 {ok ? "✅" : "❌"} {i + 1}. {q.text}
               </p>
@@ -51,16 +51,16 @@ export default async function QcmResultPage({ params }: { params: Promise<{ slug
                 {q.options.map((o) => (
                   <li
                     key={o.id}
-                    className={`rounded px-2 py-1 ${o.isCorrect ? "bg-green-500/10" : chosen.has(o.id) ? "bg-red-500/10" : ""}`}
+                    className={`rounded px-2 py-1 ${o.isCorrect ? "bg-emerald-500/10" : chosen.has(o.id) ? "bg-red-500/10" : ""}`}
                   >
                     {chosen.has(o.id) ? "☑" : "☐"} {o.text}
-                    {o.isCorrect && <span className="ml-2 text-xs text-green-700 dark:text-green-300">bonne réponse</span>}
-                    {chosen.has(o.id) && !o.isCorrect && <span className="ml-2 text-xs text-red-700 dark:text-red-300">votre réponse</span>}
+                    {o.isCorrect && <span className="ml-2 text-xs text-emerald-300">bonne réponse</span>}
+                    {chosen.has(o.id) && !o.isCorrect && <span className="ml-2 text-xs text-red-300">votre réponse</span>}
                     {o.explanation && (chosen.has(o.id) || o.isCorrect) && <p className="text-xs opacity-70">{o.explanation}</p>}
                   </li>
                 ))}
               </ul>
-              {q.explanation && <p className="mt-2 text-black/70 dark:text-white/70">💡 {q.explanation}</p>}
+              {q.explanation && <p className="mt-2 text-slate-300">💡 {q.explanation}</p>}
             </div>
           );
         })}

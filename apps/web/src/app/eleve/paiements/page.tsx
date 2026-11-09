@@ -35,7 +35,7 @@ export default async function PaiementsPage() {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[640px] text-sm">
-              <thead className="text-left text-xs uppercase text-black/50 dark:text-white/50">
+              <thead className="text-left text-xs uppercase text-slate-400">
                 <tr>
                   <th className="py-2">Date</th>
                   <th>Moyen</th>
@@ -46,9 +46,9 @@ export default async function PaiementsPage() {
               </thead>
               <tbody>
                 {payments.map((p) => (
-                  <tr key={p.id} className="border-t border-black/10 align-top dark:border-white/10">
+                  <tr key={p.id} className="border-t border-slate-800 align-top">
                     <td className="py-2">
-                      <Link href={`/eleve/reservation/${p.bookingId}`} className="text-blue-600 hover:underline">
+                      <Link href={`/eleve/reservation/${p.bookingId}`} className="text-sky-400 hover:underline">
                         {fmtDateTime.format(p.createdAt)}
                       </Link>
                     </td>
@@ -76,11 +76,11 @@ export default async function PaiementsPage() {
         ) : (
           <ul className="space-y-1 text-sm">
             {credits.map((c) => (
-              <li key={c.id} className="flex justify-between rounded-md border border-black/10 px-3 py-2 dark:border-white/10">
+              <li key={c.id} className="flex justify-between rounded-xl border border-slate-800 px-3 py-2">
                 <span>
                   {fmtDateTime.format(c.createdAt)} — {c.reason}
                 </span>
-                <span className={`tabular-nums ${c.amountCents >= 0 ? "text-green-700 dark:text-green-300" : ""}`}>
+                <span className={`tabular-nums ${c.amountCents >= 0 ? "text-emerald-300" : ""}`}>
                   {c.amountCents >= 0 ? "+" : ""}
                   {formatMoney(c.amountCents, c.currency)}
                 </span>

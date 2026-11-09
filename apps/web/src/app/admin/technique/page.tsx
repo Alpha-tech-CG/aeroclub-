@@ -69,7 +69,7 @@ export default async function TechniquePage({ searchParams }: { searchParams: Pr
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Stat label="Utilisateurs connectés" value={connected.length} hint="connexions sur 30 min" />
         <Stat label="Sessions de vol actives" value={activeFlights} />
-        <Stat label="Instances GPU actives" value={`${instances.filter((i) => i.status === "ACTIVE").length}/${instances.length}`} hint={<Link href="/admin/gpu" className="text-blue-600 hover:underline">Détail</Link>} />
+        <Stat label="Instances GPU actives" value={`${instances.filter((i) => i.status === "ACTIVE").length}/${instances.length}`} hint={<Link href="/admin/gpu" className="text-sky-400 hover:underline">Détail</Link>} />
         <Stat label="Taux d'erreur (24 h)" value={logs24 ? `${((errors24 / logs24) * 100).toFixed(1)} %` : "0 %"} hint={`${errors24} erreur(s) / ${logs24} événement(s)`} />
       </div>
 
@@ -79,7 +79,7 @@ export default async function TechniquePage({ searchParams }: { searchParams: Pr
         ) : (
           <ul className="space-y-1 text-sm">
             {alerts.map((a, i) => (
-              <li key={i} className={`rounded-md border px-3 py-2 ${a.level === "red" ? "border-red-500/40 bg-red-500/5" : "border-amber-500/40 bg-amber-500/5"}`}>
+              <li key={i} className={`rounded-xl border px-3 py-2 ${a.level === "red" ? "border-red-500/40 bg-red-500/5" : "border-amber-500/40 bg-amber-500/5"}`}>
                 {a.text}
               </li>
             ))}
@@ -100,7 +100,7 @@ export default async function TechniquePage({ searchParams }: { searchParams: Pr
             <Stat label="Mémoire" value={`${avg("memPct")} %`} />
           </div>
         )}
-        <p className="text-xs text-black/50 dark:text-white/50">
+        <p className="text-xs text-slate-400">
           {simMode() === "demo"
             ? "Mode démo : valeurs simulées."
             : "GPU, VRAM et images/s mesurés dans les conteneurs (nvidia-smi, FlightGear). La latence élève–GPU et les pertes de paquets se lisent dans les statistiques WebRTC de Selkies."}
@@ -111,11 +111,11 @@ export default async function TechniquePage({ searchParams }: { searchParams: Pr
         title="Journaux (backend, sessions de vol, GPU, sécurité)"
         actions={
           <div className="flex flex-wrap gap-1">
-            <Link href="/admin/technique" className={`${btnSmall} ${!categorie && !niveau ? "bg-blue-600 text-white" : ""}`}>
+            <Link href="/admin/technique" className={`${btnSmall} ${!categorie && !niveau ? "bg-sky-500 text-white" : ""}`}>
               Tous
             </Link>
             {CATEGORIES.map((c) => (
-              <Link key={c} href={`/admin/technique?categorie=${c}`} className={`${btnSmall} ${categorie === c ? "bg-blue-600 text-white" : ""}`}>
+              <Link key={c} href={`/admin/technique?categorie=${c}`} className={`${btnSmall} ${categorie === c ? "bg-sky-500 text-white" : ""}`}>
                 {c}
               </Link>
             ))}
@@ -128,11 +128,11 @@ export default async function TechniquePage({ searchParams }: { searchParams: Pr
         {logs.length === 0 ? (
           <Empty>Aucun événement.</Empty>
         ) : (
-          <div className="max-h-[480px] overflow-auto rounded-lg border border-black/10 dark:border-white/10">
+          <div className="max-h-[480px] overflow-auto rounded-2xl border border-slate-800">
             <table className="w-full min-w-[720px] font-mono text-xs">
               <tbody>
                 {logs.map((l) => (
-                  <tr key={l.id} className="border-t border-black/5 align-top dark:border-white/5">
+                  <tr key={l.id} className="border-t border-slate-800/60 align-top">
                     <td className="whitespace-nowrap px-2 py-1">{fmtDateTime.format(l.createdAt)}</td>
                     <td className="px-2">
                       <Badge tone={l.level === "ERROR" ? "red" : l.level === "WARN" ? "amber" : "gray"}>{l.level}</Badge>
@@ -172,7 +172,7 @@ export default async function TechniquePage({ searchParams }: { searchParams: Pr
               { key: "rappel1h", label: "Rappel une heure avant le vol", type: "boolean" },
             ]}
           />
-          <p className="text-xs text-black/50 dark:text-white/50">
+          <p className="text-xs text-slate-400">
             Emails : {process.env.SMTP_URL ? "SMTP configuré" : "SMTP_URL non configuré (emails tracés dans le journal uniquement)"}. Tâches planifiées : /api/cron
             chaque minute ({process.env.CRON_SECRET ? "clé configurée" : "CRON_SECRET manquant"}).
           </p>
@@ -190,7 +190,7 @@ export default async function TechniquePage({ searchParams }: { searchParams: Pr
       </div>
 
       {instances.length > 0 && (
-        <p className="text-xs text-black/50 dark:text-white/50">
+        <p className="text-xs text-slate-400">
           État GPU : {instances.map((i) => `${i.name} ${GPU_STATUS[i.status]?.label ?? i.status}`).join(" · ")}
         </p>
       )}

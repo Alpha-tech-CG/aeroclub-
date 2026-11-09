@@ -1,0 +1,441 @@
+//! # fdm — Flight Dynamics Model (coeur physique du simulateur)
+//!
+//! Ce crate ne connait RIEN du rendu 3D. Il ne fait qu'une chose : à partir de
+//! l'état d'un avion et de la position des commandes, calculer l'état une
+//! fraction de seconde plus tard. C'est exactement ce que fait le coeur de
+//! X-Plane ou de MSFS (le reste — graphismes, sons, menus — est "autour").
+//!
+//! ## La boucle d'un simulateur
+//! ```text
+//!   commandes (manche, palonnier, gaz)
+//!        │
+//!        ▼
+//!   [ forces & moments aérodynamiques + poussée + gravité ]   ← ce fichier
+//!        │
+//!        ▼
+//!   [ intégration des équations du mouvement 6 DDL ]          ← ce fichier
+//!        │
+//!        ▼
+//!   nouvel état (position, vitesse, attitude, rotation)
+//!        │
+//!        ▼
+//!   [ rendu 3D + instruments ]                                ← crate sim-app
+//! ```
+//!
+//! ## Repères (conventions aéronautiques standard)
+//! - **Repère avion (body)** : X = avant (nez), Y = droite (aile droite),
+//!   Z = bas (ventre). Rotations : `p` roulis (autour de X), `q` tangage
+//!   (autour de Y), `r` lacet (autour de Z).
+//! - **Repère monde (NED)** : X = Nord, Y = Est, Z = Bas. L'altitude vaut
+//!   donc `-position.z`. La gravité pointe vers +Z.
+//!
+//! Tout est en unités SI (mètres, m/s, radians, newtons, kg).
+
+use glam::{Quat, Vec3};
+
+/// Accélération de la pesanteur (m/s²).
+pub const G: f32 = 9.80665;
+
+/// Paramètres physiques et aérodynamiques d'un avion.
+///
+/// Les valeurs par défaut (`Aircraft::cessna_172`) décrivent un Cessna 172
+/// approximatif. Les coefficients sont des dérivées de stabilité classiques :
+/// ce sont les mêmes grandeurs que celles qu'utilise un vrai simulateur, juste
+/// simplifiées (pas de compressibilité, effet de sol, souplesse, etc.).
+#[derive(Clone, Debug)]
+pub struct Aircraft {
+    pub mass: f32,       // masse (kg)
+    pub wing_area: f32,  // surface alaire S (m²)
+    pub wing_span: f32,  // envergure b (m)
+    pub chord: f32,      // corde moyenne c (m)
+    // Moments d'inertie autour des axes avion (kg·m²).
+    pub ixx: f32,
+    pub iyy: f32,
+    pub izz: f32,
+    // Portance : CL = cl0 + cl_alpha·α + cl_q·q̂ + cl_de·δe
+    pub cl0: f32,
+    pub cl_alpha: f32,
+    pub cl_q: f32,
+    pub cl_de: f32,
+    pub alpha_stall: f32, // incidence de décrochage (rad)
+    // Traînée : CD = cd0 + k·CL²
+    pub cd0: f32,
+    pub k: f32,
+    // Force latérale : CY = cy_beta·β + cy_dr·δr
+    pub cy_beta: f32,
+    pub cy_dr: f32,
+    // Moment de tangage : Cm = cm0 + cm_alpha·α + cm_q·q̂ + cm_de·δe
+    pub cm0: f32,
+    pub cm_alpha: f32,
+    pub cm_q: f32,
+    pub cm_de: f32,
+    // Moment de roulis : Cl = clb·β + clp·p̂ + cl_da·δa
+    pub clb: f32,
+    pub clp: f32,
+    pub cl_da: f32,
+    // Moment de lacet : Cn = cnb·β + cnr·r̂ + cn_dr·δr + cn_da·δa
+    pub cnb: f32,
+    pub cnr: f32,
+    pub cn_dr: f32,
+    pub cn_da: f32,
+    // Moteur/hélice : poussée max statique (N) et vitesse où la poussée s'annule.
+    pub thrust_max: f32,
+    pub thrust_v0: f32,
+}
+
+impl Aircraft {
+    /// Cessna 172 (valeurs approchées, suffisantes pour un vol crédible).
+    pub fn cessna_172() -> Self {
+        Self {
+            mass: 1043.0,
+            wing_area: 16.2,
+            wing_span: 10.9,
+            chord: 1.49,
+            ixx: 1285.0,
+            iyy: 1825.0,
+            izz: 2667.0,
+            cl0: 0.31,
+            cl_alpha: 5.14,
+            cl_q: 3.9,
+            cl_de: 0.43,
+            alpha_stall: 0.28, // ~16°
+            cd0: 0.031,
+            k: 0.054,
+            cy_beta: -0.31,
+            cy_dr: 0.187,
+            cm0: 0.04,
+            cm_alpha: -0.89, // négatif = avion stable en tangage
+            cm_q: -12.4,
+            cm_de: -1.28,
+            clb: -0.089,
+            clp: -0.47,
+            cl_da: 0.178,
+            cnb: 0.065,
+            cnr: -0.099,
+            cn_dr: -0.0657,
+            cn_da: -0.053,
+            thrust_max: 2600.0,
+            thrust_v0: 85.0,
+        }
+    }
+
+    /// Coefficient de portance pour une incidence donnée, avec décrochage.
+    ///
+    /// Avant le décrochage la portance croît linéairement avec l'incidence ;
+    /// après, elle s'effondre (l'écoulement décolle de l'aile). On modélise ça
+    /// par un mélange doux entre la droite de portance et une plaque plane.
+    pub fn lift_coefficient(&self, alpha: f32, qhat: f32, elevator: f32) -> f32 {
+        let cl_lin = self.cl0 + self.cl_alpha * alpha + self.cl_q * qhat + self.cl_de * elevator;
+        // Facteur de décrochage : 1 avant alpha_stall, tend vers 0 après.
+        let x = (alpha.abs() - self.alpha_stall) / 0.035;
+        let attached = 1.0 / (1.0 + x.exp()); // sigmoïde
+        // Après décrochage, l'aile se comporte comme une plaque plane (~portance
+        // proportionnelle à sin(2α)).
+        let cl_flat = 2.0 * alpha.sin() * alpha.cos();
+        attached * cl_lin + (1.0 - attached) * cl_flat
+    }
+}
+
+/// État dynamique de l'avion à un instant donné.
+#[derive(Clone, Copy, Debug)]
+pub struct State {
+    /// Position dans le repère monde NED (m).
+    pub position: Vec3,
+    /// Vitesse dans le repère monde NED (m/s).
+    pub velocity: Vec3,
+    /// Orientation : fait passer du repère avion au repère monde.
+    pub orientation: Quat,
+    /// Vitesse de rotation dans le repère avion (p, q, r) en rad/s.
+    pub ang_vel: Vec3,
+}
+
+impl State {
+    /// Avion en palier, cap Nord, à une altitude et une vitesse données.
+    pub fn level_flight(altitude: f32, speed: f32) -> Self {
+        Self {
+            position: Vec3::new(0.0, 0.0, -altitude), // Z bas → altitude = -z
+            velocity: Vec3::new(speed, 0.0, 0.0),     // plein Nord
+            orientation: Quat::IDENTITY,
+            ang_vel: Vec3::ZERO,
+        }
+    }
+
+    /// Altitude (m) au-dessus du niveau de référence.
+    pub fn altitude(&self) -> f32 {
+        -self.position.z
+    }
+
+    /// Vitesse air vraie / sol (m/s) — ici pas de vent, donc les deux sont égales.
+    pub fn airspeed(&self) -> f32 {
+        self.velocity.length()
+    }
+
+    /// Variomètre : vitesse verticale positive vers le haut (m/s).
+    pub fn vertical_speed(&self) -> f32 {
+        -self.velocity.z
+    }
+
+    /// Cap magnétique approché (0 = Nord, 90 = Est), en degrés.
+    pub fn heading_deg(&self) -> f32 {
+        let fwd = self.orientation * Vec3::X; // nez dans le repère monde
+        let hdg = fwd.y.atan2(fwd.x).to_degrees(); // atan2(Est, Nord)
+        (hdg + 360.0) % 360.0
+    }
+
+    /// Assiette longitudinale (tangage) en degrés : nez au-dessus de l'horizon.
+    pub fn pitch_deg(&self) -> f32 {
+        let fwd = self.orientation * Vec3::X;
+        (-fwd.z).asin().to_degrees() // -z = vers le haut
+    }
+
+    /// Inclinaison latérale (roulis) en degrés.
+    pub fn roll_deg(&self) -> f32 {
+        let right = self.orientation * Vec3::Y; // aile droite dans le monde
+        right.z.atan2((self.orientation * Vec3::Z).z.abs().max(1e-6)).to_degrees()
+    }
+
+    // --- Accès « sans glam » pour la couche de rendu (repère monde NED) ---
+    /// Axe avant (nez) exprimé dans le monde.
+    pub fn forward(&self) -> [f32; 3] {
+        let v = self.orientation * Vec3::X;
+        [v.x, v.y, v.z]
+    }
+    /// Axe « haut » de l'avion (toit) exprimé dans le monde.
+    pub fn up_dir(&self) -> [f32; 3] {
+        let v = self.orientation * (-Vec3::Z);
+        [v.x, v.y, v.z]
+    }
+    /// Axe « droite » (aile droite) exprimé dans le monde.
+    pub fn right_dir(&self) -> [f32; 3] {
+        let v = self.orientation * Vec3::Y;
+        [v.x, v.y, v.z]
+    }
+    /// Position monde NED sous forme de tableau.
+    pub fn position_arr(&self) -> [f32; 3] {
+        [self.position.x, self.position.y, self.position.z]
+    }
+}
+
+/// Position des commandes de vol, chacune normalisée.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Controls {
+    /// Profondeur : +1 = manche tiré (cabrer), -1 = manche poussé (piquer).
+    pub elevator: f32,
+    /// Ailerons : +1 = incliner à droite.
+    pub aileron: f32,
+    /// Palonnier : +1 = pied droit (lacet à droite).
+    pub rudder: f32,
+    /// Gaz : 0 = ralenti, 1 = plein régime.
+    pub throttle: f32,
+}
+
+impl Controls {
+    fn clamp(self) -> Self {
+        Self {
+            elevator: self.elevator.clamp(-1.0, 1.0),
+            aileron: self.aileron.clamp(-1.0, 1.0),
+            rudder: self.rudder.clamp(-1.0, 1.0),
+            throttle: self.throttle.clamp(0.0, 1.0),
+        }
+    }
+}
+
+/// Masse volumique de l'air selon l'altitude (atmosphère standard ISA).
+pub fn air_density(altitude_m: f32) -> f32 {
+    // Troposphère : T décroît de 6.5 °C/km, ρ suit la loi polytropique.
+    let t0 = 288.15; // K au niveau de la mer
+    let l = 0.0065; // K/m
+    let t = (t0 - l * altitude_m).max(216.65);
+    let rho0 = 1.225;
+    rho0 * (t / t0).powf(4.256).max(0.0)
+}
+
+/// Grandeurs aérodynamiques instantanées, utiles pour l'affichage (HUD).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Telemetry {
+    pub airspeed: f32,
+    pub alpha: f32, // incidence (rad)
+    pub beta: f32,  // dérapage (rad)
+    pub lift: f32,
+    pub drag: f32,
+    pub thrust: f32,
+    pub stalled: bool,
+}
+
+/// Le simulateur : un avion + son état courant + la dernière télémétrie.
+pub struct Simulation {
+    pub aircraft: Aircraft,
+    pub state: State,
+    pub telemetry: Telemetry,
+}
+
+impl Simulation {
+    pub fn new(aircraft: Aircraft, state: State) -> Self {
+        Self { aircraft, state, telemetry: Telemetry::default() }
+    }
+
+    /// Avance la simulation de `dt` secondes.
+    ///
+    /// On découpe `dt` en sous-pas d'au plus 1/240 s : l'intégration d'Euler
+    /// est stable et précise tant que le pas reste petit, quelle que soit la
+    /// fréquence d'affichage.
+    pub fn step(&mut self, dt: f32, controls: Controls) {
+        let controls = controls.clamp();
+        let max_sub = 1.0 / 240.0;
+        let n = (dt / max_sub).ceil().max(1.0) as u32;
+        let h = dt / n as f32;
+        for _ in 0..n {
+            self.substep(h, controls);
+        }
+    }
+
+    fn substep(&mut self, h: f32, c: Controls) {
+        let ac = &self.aircraft;
+        let st = &self.state;
+
+        // 1) Vitesse dans le repère avion (on "tourne" la vitesse monde vers l'avion).
+        let v_body = st.orientation.inverse() * st.velocity;
+        let v = v_body.length();
+        let rho = air_density(st.altitude());
+
+        // 2) Incidence (α) et dérapage (β).
+        //    α : angle entre l'axe avant et la vitesse, dans le plan vertical avion.
+        //    β : composante latérale de la vitesse.
+        let (alpha, beta) = if v > 1.0 {
+            (v_body.z.atan2(v_body.x), (v_body.y / v).asin())
+        } else {
+            (0.0, 0.0)
+        };
+
+        // 3) Pression dynamique q̄ = ½ρV² et vitesses de rotation adimensionnées.
+        let qbar = 0.5 * rho * v * v;
+        let (p, q, r) = (st.ang_vel.x, st.ang_vel.y, st.ang_vel.z);
+        let (phat, qhat, rhat) = if v > 1.0 {
+            (p * ac.wing_span / (2.0 * v), q * ac.chord / (2.0 * v), r * ac.wing_span / (2.0 * v))
+        } else {
+            (0.0, 0.0, 0.0)
+        };
+
+        // Déflexion aéro de la profondeur. Convention standard : +δe = bord de
+        // fuite vers le bas = piquer. Côté pilote on veut « +elevator = cabrer »
+        // (plus intuitif), d'où l'inversion unique ici.
+        let de = -c.elevator;
+
+        // 4) Coefficients puis forces aérodynamiques.
+        let cl = ac.lift_coefficient(alpha, qhat, de);
+        let cd = ac.cd0 + ac.k * cl * cl;
+        let cy = ac.cy_beta * beta + ac.cy_dr * c.rudder;
+
+        let lift = qbar * ac.wing_area * cl;
+        let drag = qbar * ac.wing_area * cd;
+        let side = qbar * ac.wing_area * cy;
+
+        // Portance et traînée sont définies dans le repère "vent" ; on les
+        // projette sur les axes avion via l'incidence α.
+        let (sa, ca) = (alpha.sin(), alpha.cos());
+        let fx = -drag * ca + lift * sa;
+        let fz = -drag * sa - lift * ca;
+
+        // 5) Poussée hélice (le long de l'axe avant), qui chute avec la vitesse.
+        let thrust = c.throttle * ac.thrust_max * (1.0 - (v / ac.thrust_v0)).clamp(0.0, 1.0);
+
+        // Somme des forces aéro + poussée, dans le repère avion.
+        let f_body = Vec3::new(fx + thrust, side, fz);
+        // Vers le repère monde, + la gravité (vers +Z en NED).
+        let f_world = st.orientation * f_body + Vec3::new(0.0, 0.0, ac.mass * G);
+        let accel = f_world / ac.mass;
+
+        // 6) Moments aérodynamiques (roulis l, tangage m, lacet n) repère avion.
+        let l = qbar * ac.wing_area * ac.wing_span * (ac.clb * beta + ac.clp * phat + ac.cl_da * c.aileron);
+        let m = qbar * ac.wing_area * ac.chord * (ac.cm0 + ac.cm_alpha * alpha + ac.cm_q * qhat + ac.cm_de * de);
+        let n = qbar * ac.wing_area * ac.wing_span * (ac.cnb * beta + ac.cnr * rhat + ac.cn_dr * c.rudder + ac.cn_da * c.aileron);
+
+        // 7) Équation d'Euler pour la rotation : I·ω̇ = M − ω × (I·ω).
+        let iw = Vec3::new(ac.ixx * p, ac.iyy * q, ac.izz * r);
+        let gyro = st.ang_vel.cross(iw);
+        let ang_acc = Vec3::new(
+            (l - gyro.x) / ac.ixx,
+            (m - gyro.y) / ac.iyy,
+            (n - gyro.z) / ac.izz,
+        );
+
+        // 8) Intégration (Euler semi-implicite).
+        let mut new = *st;
+        new.velocity += accel * h;
+        new.position += new.velocity * h;
+        new.ang_vel += ang_acc * h;
+
+        // Mise à jour de l'orientation : q̇ = ½·q·(0, ω).
+        let w = new.ang_vel;
+        let omega = Quat::from_xyzw(w.x, w.y, w.z, 0.0);
+        let qd = st.orientation * omega;
+        let o = st.orientation;
+        new.orientation = Quat::from_xyzw(
+            o.x + 0.5 * h * qd.x,
+            o.y + 0.5 * h * qd.y,
+            o.z + 0.5 * h * qd.z,
+            o.w + 0.5 * h * qd.w,
+        )
+        .normalize();
+
+        self.state = new;
+        self.telemetry = Telemetry {
+            airspeed: v,
+            alpha,
+            beta,
+            lift,
+            drag,
+            thrust,
+            stalled: alpha.abs() > ac.alpha_stall && v > 1.0,
+        };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn atmosphere_decroit_avec_altitude() {
+        assert!(air_density(0.0) > air_density(3000.0));
+        assert!((air_density(0.0) - 1.225).abs() < 0.01);
+    }
+
+    #[test]
+    fn decrochage_fait_chuter_la_portance() {
+        let ac = Aircraft::cessna_172();
+        let cl_normal = ac.lift_coefficient(0.09, 0.0, 0.0); // ~5°
+        let cl_pre_stall = ac.lift_coefficient(0.26, 0.0, 0.0); // ~15°, proche du max
+        let cl_post_stall = ac.lift_coefficient(0.45, 0.0, 0.0); // ~26°, décroché
+        assert!(cl_pre_stall > cl_normal, "la portance monte avant le décrochage");
+        assert!(cl_post_stall < cl_pre_stall, "la portance s'effondre après le décrochage");
+    }
+
+    #[test]
+    fn vol_en_palier_reste_a_peu_pres_stable() {
+        // Avec un peu de gaz et un vol proche du palier, l'avion ne doit pas
+        // partir en vrille ni tomber comme une pierre en 5 s.
+        let ac = Aircraft::cessna_172();
+        let mut sim = Simulation::new(ac, State::level_flight(1000.0, 52.0));
+        let c = Controls { elevator: 0.0, aileron: 0.0, rudder: 0.0, throttle: 0.6 };
+        for _ in 0..(5 * 60) {
+            sim.step(1.0 / 60.0, c);
+        }
+        let alt = sim.state.altitude();
+        let spd = sim.state.airspeed();
+        assert!(alt > 700.0 && alt < 1300.0, "altitude dérive trop : {alt}");
+        assert!(spd > 25.0 && spd < 90.0, "vitesse dérive trop : {spd}");
+        assert!(sim.state.orientation.is_finite(), "orientation devenue invalide");
+    }
+
+    #[test]
+    fn cabrer_fait_monter_le_nez() {
+        let ac = Aircraft::cessna_172();
+        let mut sim = Simulation::new(ac, State::level_flight(1000.0, 55.0));
+        let c = Controls { elevator: 0.5, throttle: 0.6, ..Default::default() };
+        for _ in 0..30 {
+            sim.step(1.0 / 60.0, c);
+        }
+        assert!(sim.state.pitch_deg() > 2.0, "le nez devrait monter, tangage = {}", sim.state.pitch_deg());
+    }
+}

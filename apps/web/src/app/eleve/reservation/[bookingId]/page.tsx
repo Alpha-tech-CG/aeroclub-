@@ -83,19 +83,19 @@ export default async function BookingDetailPage({
 
       {booking.status === "EN_ATTENTE_PAIEMENT" && !pending && (
         <Section title="Paiement">
-          <form action={payBookingAction} className="space-y-4 rounded-lg border border-amber-500/30 bg-amber-500/5 p-5">
+          <form action={payBookingAction} className="space-y-4 rounded-2xl border border-amber-500/30 bg-amber-500/5 p-5">
             <input type="hidden" name="bookingId" value={booking.id} />
             <fieldset className="space-y-2">
               <legend className="text-sm font-medium">Moyen de paiement</legend>
               {methods.map((m, i) => (
                 <label key={m} className="flex items-center gap-2 text-sm">
-                  <input type="radio" name="method" value={m} defaultChecked={i === 0} required className="accent-blue-600" />
+                  <input type="radio" name="method" value={m} defaultChecked={i === 0} required className="accent-sky-500" />
                   {PAYMENT_METHODS[m] ?? m}
                 </label>
               ))}
               {credit >= booking.priceCents && (
                 <label className="flex items-center gap-2 text-sm">
-                  <input type="radio" name="method" value="AVOIR" className="accent-blue-600" />
+                  <input type="radio" name="method" value="AVOIR" className="accent-sky-500" />
                   Utiliser mon avoir ({formatMoney(credit)} disponible)
                 </label>
               )}
@@ -105,7 +105,7 @@ export default async function BookingDetailPage({
                 Numéro mobile money (MTN / Airtel)
               </label>
               <input id="phone" name="phone" type="tel" inputMode="tel" autoComplete="tel" placeholder="06 123 45 67" className={inputClass} />
-              <p className="text-xs text-black/60 dark:text-white/60">
+              <p className="text-xs text-slate-400">
                 {demoPayments
                   ? "Mode démo : paiement simulé, aucun débit réel. Un numéro finissant par 0000 simule un refus de l'opérateur."
                   : "Vous recevrez une demande de paiement sur ce numéro : validez-la avec votre code secret. Votre code n'est jamais demandé ici."}
@@ -148,7 +148,7 @@ export default async function BookingDetailPage({
           <h2 className="font-semibold">Session de vol</h2>
           <Link
             href={booking.flight.status === "TERMINE" ? `/eleve/vol/${booking.flight.id}/debriefing` : `/eleve/vol/${booking.flight.id}`}
-            className="mt-2 inline-block text-blue-600 hover:underline"
+            className="mt-2 inline-block text-sky-400 hover:underline"
           >
             {booking.flight.status === "TERMINE" ? "Voir le débriefing" : "Rejoindre le cockpit"}
           </Link>

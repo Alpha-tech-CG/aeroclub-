@@ -31,7 +31,7 @@ export default function PaymentPending({ bookingId, method }: { bookingId: strin
   }, [bookingId, router]);
 
   return (
-    <div className="flex items-center gap-3 rounded-lg border border-amber-500/30 bg-amber-500/5 p-4 text-sm">
+    <div className="flex items-center gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4 text-sm">
       <div className="h-6 w-6 shrink-0 animate-spin rounded-full border-2 border-amber-500 border-t-transparent" />
       <p>
         Demande de paiement envoyée : validez-la sur votre téléphone ({method === "AIRTEL_MONEY" ? "Airtel Money" : "MTN MoMo"}, code secret). Cette page se met à

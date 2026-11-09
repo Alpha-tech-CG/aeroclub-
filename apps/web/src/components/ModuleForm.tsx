@@ -37,7 +37,7 @@ export default function ModuleForm({ module, nextOrder }: { module?: Module; nex
       <label className="block space-y-1">
         <span className={labelClass}>Contenu du cours</span>
         <textarea name="content" required rows={14} defaultValue={module?.content} className={`${inputClass} font-mono`} />
-        <span className="text-xs text-black/50 dark:text-white/50">{HELP}</span>
+        <span className="text-xs text-slate-400">{HELP}</span>
       </label>
       <label className="block space-y-1">
         <span className={labelClass}>Fiche pédagogique (résumé imprimable / téléchargeable par l&apos;élève)</span>

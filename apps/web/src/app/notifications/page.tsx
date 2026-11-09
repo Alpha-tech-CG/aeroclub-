@@ -37,18 +37,18 @@ export default async function NotificationsPage() {
               <form action={openNotificationAction}>
                 <input type="hidden" name="id" value={n.id} />
                 <button
-                  className={`w-full rounded-md border px-4 py-3 text-left text-sm hover:border-blue-600 ${
-                    n.readAt ? "border-black/10 dark:border-white/10" : "border-blue-500/40 bg-blue-500/5"
+                  className={`w-full rounded-xl border px-4 py-3 text-left text-sm hover:border-sky-500/40 ${
+                    n.readAt ? "border-slate-800" : "border-sky-500/40 bg-sky-500/5"
                   }`}
                 >
                   <span className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-medium">
-                      {!n.readAt && <span className="mr-2 inline-block h-2 w-2 rounded-full bg-blue-600" />}
+                      {!n.readAt && <span className="mr-2 inline-block h-2 w-2 rounded-full bg-sky-500" />}
                       {n.title}
                     </span>
-                    <span className="text-xs text-black/50 dark:text-white/50">{fmtDateTime.format(n.createdAt)}</span>
+                    <span className="text-xs text-slate-400">{fmtDateTime.format(n.createdAt)}</span>
                   </span>
-                  <span className="mt-1 block text-black/70 dark:text-white/70">{n.body}</span>
+                  <span className="mt-1 block text-slate-300">{n.body}</span>
                 </button>
               </form>
             </li>

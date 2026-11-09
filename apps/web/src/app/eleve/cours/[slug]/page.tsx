@@ -19,12 +19,12 @@ export default async function ModuleDetailPage({ params }: { params: Promise<{ s
   if (!unlock.unlocked) {
     return (
       <div className="max-w-2xl space-y-4">
-        <Link href="/eleve/cours" className="text-sm text-blue-600 hover:underline">
+        <Link href="/eleve/cours" className="text-sm text-sky-400 hover:underline">
           ← Tous les cours
         </Link>
         <Notice tone="amber">
           🔒 Ce module se débloque après la réussite du QCM « {unlock.previous.title} ».{" "}
-          <Link href={`/eleve/cours/${unlock.previous.slug}`} className="text-blue-600 underline">
+          <Link href={`/eleve/cours/${unlock.previous.slug}`} className="text-sky-400 underline">
             Y aller
           </Link>
         </Notice>
@@ -45,14 +45,14 @@ export default async function ModuleDetailPage({ params }: { params: Promise<{ s
   return (
     <div className="max-w-3xl space-y-6">
       <div>
-        <Link href="/eleve/cours" className="text-sm text-blue-600 hover:underline">
+        <Link href="/eleve/cours" className="text-sm text-sky-400 hover:underline">
           ← Tous les cours
         </Link>
         <div className="mt-2 flex flex-wrap items-center gap-3">
           <h1 className="text-2xl font-bold">{mod.title}</h1>
           <Badge tone={status.tone}>{status.label}</Badge>
         </div>
-        <p className="text-black/60 dark:text-white/60">{mod.summary}</p>
+        <p className="text-slate-400">{mod.summary}</p>
       </div>
 
       {mod.objective && (
@@ -63,7 +63,7 @@ export default async function ModuleDetailPage({ params }: { params: Promise<{ s
 
       <article className="max-w-none space-y-2" dangerouslySetInnerHTML={{ __html: renderModuleMarkdown(mod.content) }} />
 
-      <div className="flex flex-wrap items-center gap-3 border-t border-black/10 pt-4 dark:border-white/10">
+      <div className="flex flex-wrap items-center gap-3 border-t border-slate-800 pt-4">
         {mod.quiz && !mod.quiz.archived && (
           <Link href={`/eleve/cours/${mod.slug}/qcm`} className={btnPrimary}>
             Passer le QCM de ce module

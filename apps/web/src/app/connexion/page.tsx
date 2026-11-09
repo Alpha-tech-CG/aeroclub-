@@ -1,29 +1,31 @@
 import Link from "next/link";
 import AuthForm from "@/components/AuthForm";
+import AuthShell from "@/components/AuthShell";
 import { loginAction } from "@/actions/auth-actions";
 
 export default function ConnexionPage() {
   return (
-    <div className="mx-auto max-w-sm px-4 py-16">
-      <h1 className="mb-6 text-2xl font-bold">Connexion</h1>
+    <AuthShell kicker="Espace pilote" title="Bon retour à bord" subtitle="Connectez-vous pour reprendre votre formation.">
       <AuthForm
         action={loginAction}
         submitLabel="Se connecter"
         fields={[
-          { name: "email", label: "Email", type: "email", autoComplete: "email" },
+          { name: "email", label: "E-mail", type: "email", autoComplete: "email" },
           { name: "password", label: "Mot de passe", type: "password", autoComplete: "current-password" },
         ]}
       />
-      <p className="mt-4 text-sm text-black/60 dark:text-white/60">
+      <p className="mt-6 text-center text-sm text-slate-400">
         Pas encore de compte ?{" "}
-        <Link href="/inscription" className="text-blue-600 hover:underline">
-          Inscrivez-vous
+        <Link href="/inscription" className="font-semibold text-sky-400 hover:underline">
+          Créer un compte élève
         </Link>
       </p>
-      <p className="mt-6 rounded-md bg-black/5 p-3 text-xs text-black/60 dark:bg-white/5 dark:text-white/60">
-        Comptes de démonstration : admin@academie-pilotage.cg · instructeur@academie-pilotage.cg ·
-        eleve@academie-pilotage.cg — mot de passe : motdepasse123
-      </p>
-    </div>
+      {process.env.NODE_ENV !== "production" && (
+        <p className="mt-8 rounded-2xl border border-dashed border-slate-800 bg-slate-950/50 p-4 text-[11px] leading-relaxed text-slate-500">
+          <span className="font-bold text-slate-400">Comptes de démonstration (dev)</span> : eleve2@, eleve@, instructeur@, admin@academie-pilotage.cg — mot de passe
+          motdepasse123
+        </p>
+      )}
+    </AuthShell>
   );
 }

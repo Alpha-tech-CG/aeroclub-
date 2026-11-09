@@ -38,9 +38,9 @@ function Chart({
   const timeTicks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * duration);
 
   return (
-    <figure className="rounded-lg border border-black/10 p-3 dark:border-white/10">
+    <figure className="rounded-2xl border border-slate-800 p-3">
       <figcaption className="mb-1 flex flex-wrap items-center gap-3 text-xs font-medium">
-        {title} <span className="font-normal text-black/50 dark:text-white/50">({unit})</span>
+        {title} <span className="font-normal text-slate-400">({unit})</span>
         {series.length > 1 &&
           series.map((s) => (
             <span key={s.name} className="flex items-center gap-1 font-normal">
@@ -51,18 +51,18 @@ function Chart({
       <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label={`${title} en fonction du temps`}>
         {ticks.map((v) => (
           <g key={v}>
-            <line x1={PAD.l} x2={W - PAD.r} y1={y(v)} y2={y(v)} className="stroke-black/10 dark:stroke-white/10" />
-            <text x={PAD.l - 4} y={y(v) + 3} textAnchor="end" className="fill-black/50 text-[10px] dark:fill-white/50">
+            <line x1={PAD.l} x2={W - PAD.r} y1={y(v)} y2={y(v)} className="stroke-slate-800" />
+            <text x={PAD.l - 4} y={y(v) + 3} textAnchor="end" className="fill-slate-500 text-[10px]">
               {Math.round(v)}
             </text>
           </g>
         ))}
         {timeTicks.map((t) => (
-          <text key={t} x={x(t)} y={H - 6} textAnchor="middle" className="fill-black/50 text-[10px] dark:fill-white/50">
+          <text key={t} x={x(t)} y={H - 6} textAnchor="middle" className="fill-slate-500 text-[10px]">
             {Math.floor(t / 60)}:{String(Math.round(t % 60)).padStart(2, "0")}
           </text>
         ))}
-        {min < 0 && max > 0 && <line x1={PAD.l} x2={W - PAD.r} y1={y(0)} y2={y(0)} className="stroke-black/30 dark:stroke-white/30" strokeDasharray="3 3" />}
+        {min < 0 && max > 0 && <line x1={PAD.l} x2={W - PAD.r} y1={y(0)} y2={y(0)} className="stroke-slate-600" strokeDasharray="3 3" />}
         {markers.map((m, i) => (
           <line key={i} x1={x(m.t)} x2={x(m.t)} y1={PAD.t} y2={H - PAD.b} stroke={m.color} strokeOpacity={0.5}>
             <title>{m.label}</title>
@@ -98,7 +98,7 @@ export default function TelemetryCharts({
   alerts?: Array<{ t: number; severity: string; message: string }>;
   notes?: Array<{ t: number | null; content: string }>;
 }) {
-  if (samples.length < 2) return <p className="text-sm text-black/60 dark:text-white/60">Pas assez de télémétrie pour tracer les courbes.</p>;
+  if (samples.length < 2) return <p className="text-sm text-slate-400">Pas assez de télémétrie pour tracer les courbes.</p>;
   const pts = downsample(samples);
   const duration = samples.at(-1)!.t;
   const markers: Marker[] = [
@@ -122,7 +122,7 @@ export default function TelemetryCharts({
       />
       <Chart title="Puissance moteur" unit="tr/min" duration={duration} markers={markers} series={[{ name: "Régime", color: "#0891b2", points: pts.map((p) => [p.t, p.rpm]) }]} />
       {markers.length > 0 && (
-        <p className="text-xs text-black/50 md:col-span-2 dark:text-white/50">
+        <p className="text-xs text-slate-400 md:col-span-2">
           Traits verticaux : alertes de l&apos;IA (rouge = danger, orange = attention, bleu = info) et marqueurs de l&apos;instructeur (vert). Survolez-les pour le détail.
         </p>
       )}

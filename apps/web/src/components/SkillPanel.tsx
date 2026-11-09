@@ -23,7 +23,7 @@ export default function SkillPanel({
         <form
           key={s.key}
           action={validateSkillAction}
-          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-black/10 px-3 py-2 text-sm dark:border-white/10"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 px-3 py-2 text-sm"
         >
           <input type="hidden" name="studentId" value={studentId} />
           <input type="hidden" name="skillKey" value={s.key} />
@@ -43,9 +43,9 @@ export default function SkillPanel({
             <input
               name="comment"
               placeholder="Commentaire (facultatif)"
-              className="min-w-40 flex-1 rounded-md border border-black/10 bg-transparent px-2 py-1 text-xs dark:border-white/10"
+              className="min-w-40 flex-1 rounded-xl border border-slate-800 bg-slate-950/70 px-2 py-1 text-xs"
             />
-            <SubmitButton name="validated" value="1" className={`${btnSmall} border-green-600 text-green-700 dark:text-green-300`}>
+            <SubmitButton name="validated" value="1" className={`${btnSmall} border-emerald-600 text-emerald-300`}>
               Valider
             </SubmitButton>
             <SubmitButton name="validated" value="0" className={btnSmall}>

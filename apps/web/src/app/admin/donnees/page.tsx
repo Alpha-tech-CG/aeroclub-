@@ -41,7 +41,7 @@ export default async function DonneesPage({ searchParams }: { searchParams: Prom
       <Section title="Données personnelles stockées">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[640px] text-sm">
-            <thead className="text-left text-xs uppercase text-black/50 dark:text-white/50">
+            <thead className="text-left text-xs uppercase text-slate-400">
               <tr>
                 <th className="py-2">Catégorie</th>
                 <th>Données</th>
@@ -50,7 +50,7 @@ export default async function DonneesPage({ searchParams }: { searchParams: Prom
             </thead>
             <tbody>
               {INVENTORY.map(([c, d, r]) => (
-                <tr key={c} className="border-t border-black/10 dark:border-white/10">
+                <tr key={c} className="border-t border-slate-800">
                   <td className="py-2 font-medium">{c}</td>
                   <td>{d}</td>
                   <td>{r}</td>
@@ -67,7 +67,7 @@ export default async function DonneesPage({ searchParams }: { searchParams: Prom
       <Section title="Par utilisateur : export et effacement">
         <div className="space-y-1 text-sm">
           {users.map((u) => (
-            <div key={u.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-black/10 px-3 py-2 dark:border-white/10">
+            <div key={u.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 px-3 py-2">
               <span>
                 {u.name} <span className="text-xs opacity-60">{u.email}</span>
                 <span className="block text-xs opacity-60">
@@ -107,7 +107,7 @@ export default async function DonneesPage({ searchParams }: { searchParams: Prom
                 ⬇ Archiver les données à purger (JSON)
               </a>
             </p>
-            <p className="text-xs text-black/60 dark:text-white/60">
+            <p className="text-xs text-slate-400">
               2. Conservez l&apos;archive hors de la plateforme, puis lancez la purge (possible pendant 24 h après l&apos;archivage).
             </p>
             <form action={purgeDataAction}>

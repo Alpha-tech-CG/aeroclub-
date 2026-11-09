@@ -24,7 +24,7 @@ export default async function FlightPage({ params }: { params: Promise<{ flightI
     <div className="space-y-4">
       <div>
         <h1 className="text-2xl font-bold">{flight.status === "EN_COURS" ? "Vol en cours" : "Préparation du vol"}</h1>
-        <p className="text-sm text-black/60 dark:text-white/60">
+        <p className="text-sm text-slate-400">
           {flight.aircraft} · {flight.runway} · {flight.weather}. Le moteur de règles de l&apos;IA instructeur surveille votre vol en continu.
         </p>
       </div>

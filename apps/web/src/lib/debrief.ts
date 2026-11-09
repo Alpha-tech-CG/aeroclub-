@@ -206,3 +206,18 @@ export function parseAiReport(json: string | null | undefined): AiReport | null 
     return null;
   }
 }
+
+/**
+ * Score IA sur 100 (affiché aux élèves et instructeurs) : 100 moins une pénalité par
+ * alerte (DANGER 12, ATTENTION 5, INFO 1), plafonné par l'évaluation globale.
+ */
+export function aiScore(alerts: Array<{ severity: AlertSeverity }>, report?: AiReport | null) {
+  const penalty = alerts.reduce((s, a) => s + (a.severity === "DANGER" ? 12 : a.severity === "ATTENTION" ? 5 : 1), 0);
+  let score = Math.max(0, 100 - penalty);
+  if (report && !report.resume.decollage) score = Math.min(score, 40);
+  return score;
+}
+
+export function scoreTone(score: number) {
+  return score >= 80 ? "green" : score >= 60 ? "amber" : "red";
+}

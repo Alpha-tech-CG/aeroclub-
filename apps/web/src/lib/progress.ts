@@ -25,6 +25,7 @@ export async function studentProgress(userId: string) {
       id: m.id,
       slug: m.slug,
       title: m.title,
+      summary: m.summary,
       parcours: m.parcours,
       status: stepByKey.get(m.slug)?.status ?? "NON_COMMENCE",
       validatedAt: stepByKey.get(m.slug)?.validatedAt ?? null,

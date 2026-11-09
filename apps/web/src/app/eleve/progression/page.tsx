@@ -14,7 +14,7 @@ export default async function ProgressionPage() {
     <div className="space-y-10">
       <div>
         <h1 className="text-2xl font-bold">Fiche de progression</h1>
-        <p className="text-sm text-black/60 dark:text-white/60">
+        <p className="text-sm text-slate-400">
           Seul un instructeur humain qualifié peut valider une étape officiellement. Les heures de simulateur ne comptent pas pour une licence.
         </p>
       </div>
@@ -49,7 +49,7 @@ export default async function ProgressionPage() {
               <span>
                 {m.title}
                 {m.attempts > 0 && (
-                  <span className="text-xs text-black/50 dark:text-white/50">
+                  <span className="text-xs text-slate-400">
                     {" "}
                     · meilleur score {m.bestScore} % · {m.attempts} tentative(s)
                   </span>
@@ -78,7 +78,7 @@ export default async function ProgressionPage() {
 
       <Section title="Vols par exercice">
         {p.flightCount === 0 ? (
-          <p className="text-sm text-black/60 dark:text-white/60">Aucun vol terminé pour le moment.</p>
+          <p className="text-sm text-slate-400">Aucun vol terminé pour le moment.</p>
         ) : (
           <ul className="text-sm">
             {Object.entries(p.flightsByExercise).map(([ex, n]) => (
@@ -88,7 +88,7 @@ export default async function ProgressionPage() {
             ))}
           </ul>
         )}
-        <Link href="/eleve/vols" className="text-sm text-blue-600 hover:underline">
+        <Link href="/eleve/vols" className="text-sm text-sky-400 hover:underline">
           Historique des débriefings →
         </Link>
       </Section>

@@ -30,7 +30,7 @@ export default async function AdminCoursPage({ searchParams }: { searchParams: P
               <Link href={`/admin/cours/${m.id}`} className="font-medium hover:underline">
                 {m.order}. {m.title}
               </Link>
-              <span className="block text-xs text-black/50 dark:text-white/50">
+              <span className="block text-xs text-slate-400">
                 {m.parcours === "LIBRE" ? "Module libre" : "Parcours PPL/LAPL"} · {m._count.views} consultation(s) · {m.fiche ? "fiche ✓" : "pas de fiche"}
               </span>
             </span>
@@ -46,7 +46,7 @@ export default async function AdminCoursPage({ searchParams }: { searchParams: P
               </form>
               <form action={deleteModuleAction}>
                 <input type="hidden" name="id" value={m.id} />
-                <SubmitButton className={`${btnSmall} text-red-600`} confirm={`Supprimer définitivement « ${m.title} », son QCM et les tentatives des élèves ? Préférez l'archivage.`}>
+                <SubmitButton className={`${btnSmall} text-red-400`} confirm={`Supprimer définitivement « ${m.title} », son QCM et les tentatives des élèves ? Préférez l'archivage.`}>
                   Supprimer
                 </SubmitButton>
               </form>

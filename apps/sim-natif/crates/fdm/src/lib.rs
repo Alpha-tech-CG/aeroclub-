@@ -81,6 +81,16 @@ pub struct Aircraft {
     // Moteur/hélice : poussée max statique (N) et vitesse où la poussée s'annule.
     pub thrust_max: f32,
     pub thrust_v0: f32,
+    // Volets : gain de portance et de traînée à pleins volets.
+    pub flap_cl: f32,
+    pub flap_cd: f32,
+    // Train d'atterrissage : points de contact (repère avion, Z vers le bas).
+    pub gear: [Vec3; 3],
+    pub gear_k: f32,    // raideur ressort (N/m)
+    pub gear_c: f32,    // amortissement (N·s/m)
+    pub mu_roll: f32,   // frottement de roulement (longitudinal)
+    pub mu_brake: f32,  // frottement additionnel au freinage
+    pub mu_side: f32,   // frottement latéral (empêche de glisser de côté)
 }
 
 impl Aircraft {
@@ -114,8 +124,20 @@ impl Aircraft {
             cnr: -0.099,
             cn_dr: -0.0657,
             cn_da: -0.053,
-            thrust_max: 2600.0,
-            thrust_v0: 85.0,
+            thrust_max: 3000.0,
+            thrust_v0: 160.0,
+            flap_cl: 0.9,
+            flap_cd: 0.08,
+            gear: [
+                Vec3::new(1.1, 0.0, 1.5),   // roulette de nez
+                Vec3::new(-0.5, -1.2, 1.5), // principal gauche
+                Vec3::new(-0.5, 1.2, 1.5),  // principal droit
+            ],
+            gear_k: 150000.0,
+            gear_c: 12000.0,
+            mu_roll: 0.04,
+            mu_brake: 0.5,
+            mu_side: 0.8,
         }
     }
 
@@ -124,8 +146,9 @@ impl Aircraft {
     /// Avant le décrochage la portance croît linéairement avec l'incidence ;
     /// après, elle s'effondre (l'écoulement décolle de l'aile). On modélise ça
     /// par un mélange doux entre la droite de portance et une plaque plane.
-    pub fn lift_coefficient(&self, alpha: f32, qhat: f32, elevator: f32) -> f32 {
-        let cl_lin = self.cl0 + self.cl_alpha * alpha + self.cl_q * qhat + self.cl_de * elevator;
+    pub fn lift_coefficient(&self, alpha: f32, qhat: f32, elevator: f32, flaps: f32) -> f32 {
+        let cl_lin =
+            self.cl0 + self.flap_cl * flaps + self.cl_alpha * alpha + self.cl_q * qhat + self.cl_de * elevator;
         // Facteur de décrochage : 1 avant alpha_stall, tend vers 0 après.
         let x = (alpha.abs() - self.alpha_stall) / 0.035;
         let attached = 1.0 / (1.0 + x.exp()); // sigmoïde
@@ -155,6 +178,19 @@ impl State {
         Self {
             position: Vec3::new(0.0, 0.0, -altitude), // Z bas → altitude = -z
             velocity: Vec3::new(speed, 0.0, 0.0),     // plein Nord
+            orientation: Quat::IDENTITY,
+            ang_vel: Vec3::ZERO,
+        }
+    }
+
+    /// Avion arrêté sur la piste, roues au sol, cap Nord.
+    ///
+    /// Le CG est placé à ~1.5 m (hauteur des jambes de train) pour que les roues
+    /// touchent le sol (z = 0) sans s'y enfoncer.
+    pub fn on_ground() -> Self {
+        Self {
+            position: Vec3::new(0.0, 0.0, -1.48),
+            velocity: Vec3::ZERO,
             orientation: Quat::IDENTITY,
             ang_vel: Vec3::ZERO,
         }
@@ -227,6 +263,10 @@ pub struct Controls {
     pub rudder: f32,
     /// Gaz : 0 = ralenti, 1 = plein régime.
     pub throttle: f32,
+    /// Volets : 0 = rentrés, 1 = sortis à fond (plus de portance et de traînée).
+    pub flaps: f32,
+    /// Freins de roue : 0 = relâchés, 1 = serrés à fond.
+    pub brake: f32,
 }
 
 impl Controls {
@@ -236,6 +276,8 @@ impl Controls {
             aileron: self.aileron.clamp(-1.0, 1.0),
             rudder: self.rudder.clamp(-1.0, 1.0),
             throttle: self.throttle.clamp(0.0, 1.0),
+            flaps: self.flaps.clamp(0.0, 1.0),
+            brake: self.brake.clamp(0.0, 1.0),
         }
     }
 }
@@ -260,6 +302,8 @@ pub struct Telemetry {
     pub drag: f32,
     pub thrust: f32,
     pub stalled: bool,
+    /// Au moins une roue touche le sol.
+    pub on_ground: bool,
 }
 
 /// Le simulateur : un avion + son état courant + la dernière télémétrie.
@@ -321,9 +365,9 @@ impl Simulation {
         // (plus intuitif), d'où l'inversion unique ici.
         let de = -c.elevator;
 
-        // 4) Coefficients puis forces aérodynamiques.
-        let cl = ac.lift_coefficient(alpha, qhat, de);
-        let cd = ac.cd0 + ac.k * cl * cl;
+        // 4) Coefficients puis forces aérodynamiques (volets inclus).
+        let cl = ac.lift_coefficient(alpha, qhat, de, c.flaps);
+        let cd = ac.cd0 + ac.flap_cd * c.flaps + ac.k * cl * cl;
         let cy = ac.cy_beta * beta + ac.cy_dr * c.rudder;
 
         let lift = qbar * ac.wing_area * cl;
@@ -341,22 +385,56 @@ impl Simulation {
 
         // Somme des forces aéro + poussée, dans le repère avion.
         let f_body = Vec3::new(fx + thrust, side, fz);
-        // Vers le repère monde, + la gravité (vers +Z en NED).
-        let f_world = st.orientation * f_body + Vec3::new(0.0, 0.0, ac.mass * G);
-        let accel = f_world / ac.mass;
 
         // 6) Moments aérodynamiques (roulis l, tangage m, lacet n) repère avion.
         let l = qbar * ac.wing_area * ac.wing_span * (ac.clb * beta + ac.clp * phat + ac.cl_da * c.aileron);
         let m = qbar * ac.wing_area * ac.chord * (ac.cm0 + ac.cm_alpha * alpha + ac.cm_q * qhat + ac.cm_de * de);
         let n = qbar * ac.wing_area * ac.wing_span * (ac.cnb * beta + ac.cnr * rhat + ac.cn_dr * c.rudder + ac.cn_da * c.aileron);
 
+        // Accumulateurs : forces en repère monde, moments en repère avion.
+        let mut force_world = st.orientation * f_body + Vec3::new(0.0, 0.0, ac.mass * G);
+        let mut moment_body = Vec3::new(l, m, n);
+
+        // 6 bis) Réaction du sol. Pour chaque roue passée sous le sol (z monde > 0) :
+        //   - une force normale verticale (ressort + amortisseur),
+        //   - un frottement horizontal faible le long de l'axe (roulement) et
+        //     fort latéralement (les roues ne glissent pas de côté).
+        // Chaque force appliquée à la roue crée aussi un moment autour du CG.
+        let world_ang = st.orientation * st.ang_vel;
+        let mut on_ground = false;
+        for &gp in &ac.gear {
+            let lever = st.orientation * gp; // bras de levier roue→CG (monde)
+            let contact = st.position + lever;
+            let pen = contact.z; // enfoncement sous le sol
+            if pen > 0.0 {
+                on_ground = true;
+                let v_wheel = st.velocity + world_ang.cross(lever);
+                let normal = (ac.gear_k * pen + ac.gear_c * v_wheel.z).max(0.0);
+                let mut fwd = st.orientation * Vec3::X;
+                fwd.z = 0.0;
+                let fwd = fwd.normalize_or_zero();
+                let mut right = st.orientation * Vec3::Y;
+                right.z = 0.0;
+                let right = right.normalize_or_zero();
+                let slip = Vec3::new(v_wheel.x, v_wheel.y, 0.0);
+                let mu_long = ac.mu_roll + ac.mu_brake * c.brake;
+                let f_long = -mu_long * normal * (slip.dot(fwd) / 2.0).tanh();
+                let f_lat = -ac.mu_side * normal * slip.dot(right).tanh();
+                let f_gear = fwd * f_long + right * f_lat + Vec3::new(0.0, 0.0, -normal);
+                force_world += f_gear;
+                moment_body += st.orientation.inverse() * lever.cross(f_gear);
+            }
+        }
+
+        let accel = force_world / ac.mass;
+
         // 7) Équation d'Euler pour la rotation : I·ω̇ = M − ω × (I·ω).
         let iw = Vec3::new(ac.ixx * p, ac.iyy * q, ac.izz * r);
         let gyro = st.ang_vel.cross(iw);
         let ang_acc = Vec3::new(
-            (l - gyro.x) / ac.ixx,
-            (m - gyro.y) / ac.iyy,
-            (n - gyro.z) / ac.izz,
+            (moment_body.x - gyro.x) / ac.ixx,
+            (moment_body.y - gyro.y) / ac.iyy,
+            (moment_body.z - gyro.z) / ac.izz,
         );
 
         // 8) Intégration (Euler semi-implicite).
@@ -387,6 +465,7 @@ impl Simulation {
             drag,
             thrust,
             stalled: alpha.abs() > ac.alpha_stall && v > 1.0,
+            on_ground,
         };
     }
 }
@@ -404,11 +483,61 @@ mod tests {
     #[test]
     fn decrochage_fait_chuter_la_portance() {
         let ac = Aircraft::cessna_172();
-        let cl_normal = ac.lift_coefficient(0.09, 0.0, 0.0); // ~5°
-        let cl_pre_stall = ac.lift_coefficient(0.26, 0.0, 0.0); // ~15°, proche du max
-        let cl_post_stall = ac.lift_coefficient(0.45, 0.0, 0.0); // ~26°, décroché
+        let cl_normal = ac.lift_coefficient(0.09, 0.0, 0.0, 0.0); // ~5°
+        let cl_pre_stall = ac.lift_coefficient(0.26, 0.0, 0.0, 0.0); // ~15°, proche du max
+        let cl_post_stall = ac.lift_coefficient(0.45, 0.0, 0.0, 0.0); // ~26°, décroché
         assert!(cl_pre_stall > cl_normal, "la portance monte avant le décrochage");
         assert!(cl_post_stall < cl_pre_stall, "la portance s'effondre après le décrochage");
+    }
+
+    #[test]
+    fn volets_augmentent_la_portance() {
+        let ac = Aircraft::cessna_172();
+        let sans = ac.lift_coefficient(0.09, 0.0, 0.0, 0.0);
+        let avec = ac.lift_coefficient(0.09, 0.0, 0.0, 1.0);
+        assert!(avec > sans, "les volets doivent augmenter la portance");
+    }
+
+    #[test]
+    fn au_sol_l_avion_reste_pose() {
+        // Moteur coupé, roues au sol : l'avion doit rester posé (ni s'enfoncer,
+        // ni décoller tout seul, ni se renverser) sur 8 s.
+        let ac = Aircraft::cessna_172();
+        let mut sim = Simulation::new(ac, State::on_ground());
+        let c = Controls::default(); // tout à zéro
+        for _ in 0..(8 * 120) {
+            sim.step(1.0 / 120.0, c);
+        }
+        let alt = sim.state.altitude();
+        assert!(alt > 1.2 && alt < 1.8, "le CG devrait rester ~1.5 m : {alt}");
+        assert!(sim.state.airspeed() < 2.0, "l'avion ne devrait pas rouler tout seul");
+        assert!(sim.telemetry.on_ground, "les roues devraient toucher le sol");
+        assert!(sim.state.pitch_deg().abs() < 5.0, "l'avion ne devrait pas basculer");
+    }
+
+    #[test]
+    fn decollage_depuis_la_piste() {
+        // Plein gaz depuis l'arrêt, puis rotation : l'avion doit quitter le sol.
+        let ac = Aircraft::cessna_172();
+        let mut sim = Simulation::new(ac, State::on_ground());
+        let mut airborne = false;
+        for i in 0..(35 * 120) {
+            let t = i as f32 / 120.0;
+            // Volets de décollage, et rotation (manche tiré) une fois lancé.
+            let elevator = if t > 14.0 { 0.5 } else { 0.0 };
+            let c = Controls { throttle: 1.0, elevator, flaps: 0.3, ..Default::default() };
+            sim.step(1.0 / 120.0, c);
+            if sim.state.altitude() > 8.0 {
+                airborne = true;
+                break;
+            }
+        }
+        assert!(
+            airborne,
+            "l'avion aurait dû décoller ; vitesse finale = {:.1} m/s, alt = {:.1} m",
+            sim.state.airspeed(),
+            sim.state.altitude()
+        );
     }
 
     #[test]
@@ -417,7 +546,7 @@ mod tests {
         // partir en vrille ni tomber comme une pierre en 5 s.
         let ac = Aircraft::cessna_172();
         let mut sim = Simulation::new(ac, State::level_flight(1000.0, 52.0));
-        let c = Controls { elevator: 0.0, aileron: 0.0, rudder: 0.0, throttle: 0.6 };
+        let c = Controls { throttle: 0.6, ..Default::default() };
         for _ in 0..(5 * 60) {
             sim.step(1.0 / 60.0, c);
         }

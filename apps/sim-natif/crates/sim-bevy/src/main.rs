@@ -299,6 +299,7 @@ fn main() {
         .insert_resource(FlightInput::default())
         .insert_resource(GameClock::default())
         .insert_resource(Landing::default())
+        .insert_resource(Ils::default())
         .add_audio_source::<EngineAudio>()
         .add_systems(
             Startup,
@@ -315,6 +316,7 @@ fn main() {
                 update_daynight,
                 update_engine_audio,
                 update_instruments,
+                update_papi,
                 update_hud,
             )
                 .chain(),
@@ -449,6 +451,24 @@ fn setup_world(
         MeshMaterial3d(sock_mat.clone()),
         Transform::from_xyz(19.2, 4.6, -250.0),
     ));
+
+    // Feux PAPI : rampe de 4 feux à gauche de la piste, abeam la zone de
+    // toucher. La couleur (blanc/rouge) est mise à jour par `update_papi`
+    // selon la pente d'approche vue par l'avion.
+    let papi_light = meshes.add(Cuboid::new(1.1, 0.5, 1.1));
+    for (i, ang) in [2.5_f32, 2.83, 3.17, 3.5].into_iter().enumerate() {
+        let mat = materials.add(StandardMaterial {
+            base_color: Color::WHITE,
+            emissive: LinearRgba::rgb(6.0, 6.0, 6.0),
+            ..default()
+        });
+        commands.spawn((
+            Mesh3d(papi_light.clone()),
+            MeshMaterial3d(mat),
+            Transform::from_xyz(-14.0 - i as f32 * 3.0, 0.8, RWY_TD_NORTH),
+            Papi { angle: ang },
+        ));
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -761,6 +781,13 @@ const DIAL_R: f32 = 68.0;
 /// Hauteur (px, depuis le centre écran) du bandeau d'instruments en bas.
 const STRIP_Y: f32 = -284.0;
 
+// --- ILS / approche (piste au cap Nord, on se pose en venant du Sud). ---
+/// Zone de toucher visée (nord, m) ; la piste est centrée sur l'origine, on
+/// atterrit vers le Nord au-dessus du seuil Sud (barres à nord ≈ -287).
+const RWY_TD_NORTH: f32 = -260.0;
+/// Pente de descente nominale (degrés).
+const GS_DEG: f32 = 3.0;
+
 /// Repère l'aiguille (ou la carte) à animer, selon la grandeur affichée.
 #[derive(Component, Clone, Copy)]
 enum Needle {
@@ -770,6 +797,26 @@ enum Needle {
     Vsi,
     Heading,
     AttitudeBar,
+    /// Barre verticale de localizer (déviation latérale).
+    Localizer,
+    /// Barre horizontale de glide (déviation verticale).
+    Glideslope,
+}
+
+/// Déviations ILS calculées par `update_instruments`, lues par le HUD.
+#[derive(Resource, Default)]
+struct Ils {
+    active: bool,
+    dev_loc: f32, // >0 = avion à droite de l'axe
+    dev_gs: f32,  // >0 = avion au-dessus du plan
+    dist_m: f32,
+}
+
+/// Feu PAPI : blanc si l'angle de descente vu de l'avion dépasse `angle`,
+/// rouge sinon. Deux blancs + deux rouges = sur le bon plan.
+#[derive(Component)]
+struct Papi {
+    angle: f32,
 }
 
 /// Angle (rad) d'une aiguille de cadran : f∈[0,1] balaie ~300° dans le sens
@@ -887,6 +934,9 @@ fn setup_instruments(
     let m_wing = meshes.add(Rectangle::new(46.0, 4.0));
     let m_dot = meshes.add(Rectangle::new(7.0, 7.0));
     let m_rollptr = meshes.add(Rectangle::new(4.0, 10.0));
+    let magenta = mats.add(Color::srgb(0.85, 0.20, 0.85));
+    let m_loc = meshes.add(Rectangle::new(3.0, 2.0 * (DIAL_R - 24.0)));
+    let m_gs = meshes.add(Rectangle::new(2.0 * (DIAL_R - 24.0), 3.0));
     commands
         .spawn((Transform::from_xyz(xs[1], STRIP_Y, 1.0), Visibility::default(), layer.clone()))
         .with_children(|p| {
@@ -907,7 +957,11 @@ fn setup_instruments(
             p.spawn((Mesh2d(m_wing.clone()), MeshMaterial2d(orange.clone()), Transform::from_xyz(0.0, 0.0, 6.0), layer.clone()));
             p.spawn((Mesh2d(m_dot.clone()), MeshMaterial2d(orange.clone()), Transform::from_xyz(0.0, 0.0, 6.1), layer.clone()));
             p.spawn((Mesh2d(m_rollptr.clone()), MeshMaterial2d(yellow.clone()), Transform::from_xyz(0.0, DIAL_R - 6.0, 6.0), layer.clone()));
-            p.spawn((Text2d::new("ASSIETTE"), TextFont { font_size: 11.0, ..default() }, TextColor(label_col), Transform::from_xyz(0.0, -DIAL_R - 10.0, 8.0), layer.clone()));
+            // Croix ILS (magenta) : barres localizer (verticale) + glide
+            // (horizontale), masquées hors approche.
+            p.spawn((Mesh2d(m_loc.clone()), MeshMaterial2d(magenta.clone()), Transform::from_xyz(0.0, 0.0, 7.0), Visibility::Hidden, Needle::Localizer, layer.clone()));
+            p.spawn((Mesh2d(m_gs.clone()), MeshMaterial2d(magenta.clone()), Transform::from_xyz(0.0, 0.0, 7.0), Visibility::Hidden, Needle::Glideslope, layer.clone()));
+            p.spawn((Text2d::new("ASSIETTE / ILS"), TextFont { font_size: 11.0, ..default() }, TextColor(label_col), Transform::from_xyz(0.0, -DIAL_R - 10.0, 8.0), layer.clone()));
         });
 
     // ---- Altimètre (position 2) : grande aiguille (centaines) + petite (milliers). ----
@@ -964,8 +1018,13 @@ fn setup_instruments(
     });
 }
 
-/// Convertit l'état de vol en angles d'aiguilles (et attitude de la carte).
-fn update_instruments(sim: Res<Sim>, mut q: Query<(&Needle, &mut Transform)>) {
+/// Convertit l'état de vol en angles d'aiguilles (et attitude de la carte),
+/// et calcule le guidage ILS (localizer + glide) affiché sur l'horizon.
+fn update_instruments(
+    sim: Res<Sim>,
+    mut ils: ResMut<Ils>,
+    mut q: Query<(&Needle, &mut Transform, &mut Visibility)>,
+) {
     use std::f32::consts::TAU;
     let s = &sim.0.state;
     let t = &sim.0.telemetry;
@@ -976,7 +1035,29 @@ fn update_instruments(sim: Res<Sim>, mut q: Query<(&Needle, &mut Transform)>) {
     let roll = s.roll_deg();
     let pitch = s.pitch_deg();
 
-    for (needle, mut tr) in &mut q {
+    // --- Géométrie ILS (approche cap Nord depuis le Sud). ---
+    let pos = s.position_arr(); // [nord, est, bas]
+    let (north, east) = (pos[0], pos[1]);
+    let along = RWY_TD_NORTH - north; // >0 quand l'avion est au Sud du seuil
+    let d = along.max(1.0);
+    let height = s.altitude(); // m au-dessus de la zone de toucher (élévation ≈ 0)
+    // Déviation verticale : angle réel - pente nominale, pleine échelle ±0,7°.
+    let dev_gs = ((height.atan2(d).to_degrees() - GS_DEG) / 0.7).clamp(-1.0, 1.0);
+    // Déviation latérale : angle par rapport à l'axe, pleine échelle ±2,5°.
+    let dev_loc = (east.atan2(d).to_degrees() / 2.5).clamp(-1.0, 1.0);
+    // Établi : au Sud du seuil, cap ~Nord, en vol, dans la portée.
+    let north_bound = hdg < 70.0 || hdg > 290.0;
+    let on_app = along > 40.0 && along < 9000.0 && !t.on_ground && north_bound;
+
+    ils.active = on_app;
+    ils.dev_loc = dev_loc;
+    ils.dev_gs = dev_gs;
+    ils.dist_m = d;
+
+    let scale = DIAL_R - 20.0;
+    let vis = if on_app { Visibility::Visible } else { Visibility::Hidden };
+
+    for (needle, mut tr, mut v) in &mut q {
         match needle {
             Needle::Airspeed => {
                 tr.rotation = Quat::from_rotation_z(gauge_angle((kt / 160.0).clamp(0.0, 1.0)));
@@ -999,6 +1080,37 @@ fn update_instruments(sim: Res<Sim>, mut q: Query<(&Needle, &mut Transform)>) {
             Needle::AttitudeBar => {
                 tr.rotation = Quat::from_rotation_z(-roll.to_radians());
                 tr.translation.y = (-pitch * 2.0).clamp(-42.0, 42.0);
+            }
+            // La barre va vers où piloter : à droite de l'axe → barre à gauche.
+            Needle::Localizer => {
+                *v = vis;
+                tr.translation.x = -dev_loc * scale;
+            }
+            Needle::Glideslope => {
+                *v = vis;
+                tr.translation.y = -dev_gs * scale;
+            }
+        }
+    }
+}
+
+/// Met à jour la couleur des feux PAPI selon la pente d'approche vue de l'avion.
+fn update_papi(
+    sim: Res<Sim>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    q: Query<(&Papi, &MeshMaterial3d<StandardMaterial>)>,
+) {
+    let pos = sim.0.state.position_arr();
+    let along = (RWY_TD_NORTH - pos[0]).max(1.0);
+    let gs = sim.0.state.altitude().atan2(along).to_degrees();
+    for (papi, mat) in &q {
+        if let Some(m) = materials.get_mut(&mat.0) {
+            if gs >= papi.angle {
+                m.base_color = Color::WHITE;
+                m.emissive = LinearRgba::rgb(6.0, 6.0, 6.0);
+            } else {
+                m.base_color = Color::srgb(1.0, 0.12, 0.10);
+                m.emissive = LinearRgba::rgb(6.0, 0.3, 0.2);
             }
         }
     }
@@ -1027,6 +1139,7 @@ fn update_hud(
     input: Res<FlightInput>,
     clock: Res<GameClock>,
     landing: Res<Landing>,
+    ils: Res<Ils>,
     mut q: Query<&mut Text, With<HudText>>,
 ) {
     const MS_TO_KT: f32 = 1.943_84;
@@ -1059,8 +1172,19 @@ fn update_hud(
         None => "—".to_string(),
     };
 
+    let ils_line = if ils.active {
+        format!(
+            "\nILS       LOC {:+.1}  GS {:+.1}  dist {:.1} km",
+            ils.dev_loc,
+            ils.dev_gs,
+            ils.dist_m / 1000.0
+        )
+    } else {
+        String::new()
+    };
+
     let txt = format!(
-        "Heure     {:02.0}:{:02.0}\nVitesse   {:>5.0} kt\nAltitude  {:>5.0} ft\nVario     {:>5.0} ft/min\nCap       {:>5.0} °\nAssiette  {:>5.1} °\nInclin.   {:>5.1} °\nGaz       {:>5.0} %\nVolets    {:>5.0} %\nTrain     {}\nFrein P.  {}\nPoser     {}\n{}\n\n↑/↓ tangage  ←/→ roulis  Q/E lacet  Z/X gaz\nF volets  G train  Espace frein P.  C/V vues  Échap pause\nManette : sticks + gâchettes supportés",
+        "Heure     {:02.0}:{:02.0}\nVitesse   {:>5.0} kt\nAltitude  {:>5.0} ft\nVario     {:>5.0} ft/min\nCap       {:>5.0} °\nAssiette  {:>5.1} °\nInclin.   {:>5.1} °\nGaz       {:>5.0} %\nVolets    {:>5.0} %\nTrain     {}\nFrein P.  {}\nPoser     {}\n{}{}\n\n↑/↓ tangage  ←/→ roulis  Q/E lacet  Z/X gaz\nF volets  G train  Espace frein P.  C/V vues  Échap pause\nManette : sticks + gâchettes supportés",
         hh,
         mm,
         t.airspeed * MS_TO_KT,
@@ -1075,6 +1199,7 @@ fn update_hud(
         if input.parking { "SERRÉ" } else { "relâché" },
         poser,
         etat,
+        ils_line,
     );
 
     for mut text in &mut q {

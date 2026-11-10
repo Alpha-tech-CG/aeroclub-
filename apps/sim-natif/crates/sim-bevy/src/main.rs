@@ -334,6 +334,7 @@ fn main() {
                 read_input,
                 refuel_input,
                 engine_input,
+                ice_input,
                 step_flight,
                 detect_landing,
                 update_aircraft,
@@ -776,6 +777,17 @@ fn engine_input(keys: Res<ButtonInput<KeyCode>>, mut sim: ResMut<Sim>) {
         } else {
             sim.0.restart_engine();
         }
+    }
+}
+
+/// Touche I : entre/sort des conditions givrantes. Touche H : dégivre.
+fn ice_input(keys: Res<ButtonInput<KeyCode>>, mut sim: ResMut<Sim>) {
+    if keys.just_pressed(KeyCode::KeyI) {
+        let on = sim.0.icing_rate() > 0.0;
+        sim.0.set_icing(if on { 0.0 } else { 1.0 });
+    }
+    if keys.just_pressed(KeyCode::KeyH) {
+        sim.0.deice();
     }
 }
 
@@ -1456,8 +1468,18 @@ fn update_hud(
         String::new()
     };
 
+    let ice_line = if t.ice > 0.01 || sim.0.icing_rate() > 0.0 {
+        format!(
+            "\nGivre     {:>5.0} %{}",
+            t.ice * 100.0,
+            if sim.0.icing_rate() > 0.0 { "  conditions givrantes" } else { "" }
+        )
+    } else {
+        String::new()
+    };
+
     let txt = format!(
-        "Heure     {:02.0}:{:02.0}\nVitesse   {:>5.0} kt\nAltitude  {:>5.0} ft\nVario     {:>5.0} ft/min\nCap       {:>5.0} °\nAssiette  {:>5.1} °\nInclin.   {:>5.1} °\nGaz       {:>5.0} %\nVolets    {:>5.0} %\nTrain     {}\nFrein P.  {}\nPoser     {}\n{}{}{}{}{}{}{}\n\n↑/↓ tangage  ←/→ roulis  Q/E lacet  Z/X gaz\nF volets  G train  Espace frein P.  R plein  K moteur  C/V vues  Échap pause\nManette : sticks + gâchettes supportés",
+        "Heure     {:02.0}:{:02.0}\nVitesse   {:>5.0} kt\nAltitude  {:>5.0} ft\nVario     {:>5.0} ft/min\nCap       {:>5.0} °\nAssiette  {:>5.1} °\nInclin.   {:>5.1} °\nGaz       {:>5.0} %\nVolets    {:>5.0} %\nTrain     {}\nFrein P.  {}\nPoser     {}\n{}{}{}{}{}{}{}{}\n\n↑/↓ tangage  ←/→ roulis  Q/E lacet  Z/X gaz\nF volets  G train  Espace frein P.  R plein  K moteur  I givre  H dégivrer  C/V vues  Échap pause\nManette : sticks + gâchettes supportés",
         hh,
         mm,
         t.airspeed * MS_TO_KT,
@@ -1478,6 +1500,7 @@ fn update_hud(
         wind_line,
         fuel_line,
         moteur_line,
+        ice_line,
     );
 
     for mut text in &mut q {

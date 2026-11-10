@@ -39,6 +39,18 @@ pub const G: f32 = 9.80665;
 /// Masse volumique du carburant aviation (kg/L, ~essence avgas).
 pub const FUEL_DENSITY_KG_PER_L: f32 = 0.72;
 
+// Givrage : constantes du modèle (effets à givre maximal, ice = 1).
+/// Vitesse d'accumulation (par seconde) à intensité givrante 1 : ~2 min pour givrer.
+const ICE_RATE_PER_S: f32 = 1.0 / 120.0;
+/// Vitesse de sublimation (par seconde) hors conditions : ~3 min pour fondre.
+const ICE_MELT_PER_S: f32 = 1.0 / 180.0;
+/// Perte de portance à givre maximal (−40 %).
+const ICE_LIFT_LOSS: f32 = 0.40;
+/// Surcroît de traînée parasite (CD) à givre maximal.
+const ICE_DRAG: f32 = 0.05;
+/// Masse de glace ajoutée à givre maximal (kg).
+const ICE_MASS_KG: f32 = 30.0;
+
 /// Paramètres physiques et aérodynamiques d'un avion.
 ///
 /// Les valeurs par défaut (`Aircraft::cessna_172`) décrivent un Cessna 172
@@ -377,6 +389,8 @@ pub struct Telemetry {
     pub out_of_fuel: bool,
     /// Régime moteur disponible (0 = en panne, 1 = plein).
     pub engine_power: f32,
+    /// Givre accumulé sur la cellule (0..1).
+    pub ice: f32,
 }
 
 /// Le simulateur : un avion + son état courant + la dernière télémétrie.
@@ -395,6 +409,10 @@ pub struct Simulation {
     /// Régime moteur disponible (0 = panne totale, 1 = plein régime). Permet de
     /// simuler une panne mécanique indépendante du carburant.
     pub engine_power: f32,
+    /// Givre accumulé sur la cellule (0 = propre, 1 = fortement givré).
+    pub ice: f32,
+    /// Intensité des conditions givrantes de l'air (0 = aucune, 1 = fortes).
+    pub icing_rate: f32,
 }
 
 impl Simulation {
@@ -409,7 +427,35 @@ impl Simulation {
             time: 0.0,
             fuel_l,
             engine_power: 1.0,
+            ice: 0.0,
+            icing_rate: 0.0,
         }
+    }
+
+    /// Règle l'intensité des conditions givrantes de l'air (0..1). Au-dessus de 0,
+    /// le givre s'accumule ; à 0, il se sublime lentement.
+    pub fn set_icing(&mut self, intensity: f32) {
+        self.icing_rate = intensity.clamp(0.0, 1.0);
+    }
+
+    /// Enlève tout le givre (dégivreur / sol chaud).
+    pub fn deice(&mut self) {
+        self.ice = 0.0;
+    }
+
+    /// Fixe directement la quantité de givre (0..1) — scénarios, tests.
+    pub fn set_ice(&mut self, amount: f32) {
+        self.ice = amount.clamp(0.0, 1.0);
+    }
+
+    /// Givre accumulé (0..1).
+    pub fn ice(&self) -> f32 {
+        self.ice
+    }
+
+    /// Intensité des conditions givrantes courantes (0..1).
+    pub fn icing_rate(&self) -> f32 {
+        self.icing_rate
     }
 
     /// Coupe le moteur (panne mécanique) : plus de poussée malgré le carburant.
@@ -526,12 +572,22 @@ impl Simulation {
         let turbulence = self.turbulence;
         let mut fuel = self.fuel_l;
         let engine_power = self.engine_power;
+        let mut ice = self.ice;
+        let icing_rate = self.icing_rate;
 
         let ac = &self.aircraft;
         let st = &self.state;
 
-        // Masse totale = avion à vide + carburant : l'avion s'allège en volant.
-        let total_mass = ac.mass + fuel * FUEL_DENSITY_KG_PER_L;
+        // Givrage : s'accumule en conditions givrantes, se sublime sinon.
+        if icing_rate > 0.0 {
+            ice = (ice + icing_rate * ICE_RATE_PER_S * h).min(1.0);
+        } else {
+            ice = (ice - ICE_MELT_PER_S * h).max(0.0);
+        }
+
+        // Masse totale = avion à vide + carburant + glace : l'avion s'allège en
+        // brûlant du carburant, mais s'alourdit en givrant.
+        let total_mass = ac.mass + fuel * FUEL_DENSITY_KG_PER_L + ICE_MASS_KG * ice;
 
         let gust = if turbulence > 0.0 {
             let g = turbulence * 4.0; // amplitude max des rafales (m/s)
@@ -574,9 +630,10 @@ impl Simulation {
         // (plus intuitif), d'où l'inversion unique ici.
         let de = -c.elevator;
 
-        // 4) Coefficients puis forces aérodynamiques (volets inclus).
-        let cl = ac.lift_coefficient(alpha, qhat, de, c.flaps);
-        let cd = ac.cd0 + ac.flap_cd * c.flaps + ac.k * cl * cl;
+        // 4) Coefficients puis forces aérodynamiques (volets + givrage inclus).
+        //    Le givre ampute la portance et ajoute de la traînée parasite.
+        let cl = ac.lift_coefficient(alpha, qhat, de, c.flaps) * (1.0 - ICE_LIFT_LOSS * ice);
+        let cd = ac.cd0 + ac.flap_cd * c.flaps + ac.k * cl * cl + ICE_DRAG * ice;
         let cy = ac.cy_beta * beta + ac.cy_dr * c.rudder;
 
         let lift = qbar * ac.wing_area * cl;
@@ -681,6 +738,7 @@ impl Simulation {
 
         self.state = new;
         self.fuel_l = fuel;
+        self.ice = ice;
         self.telemetry = Telemetry {
             airspeed: v,
             alpha,
@@ -693,6 +751,7 @@ impl Simulation {
             fuel_l: fuel,
             out_of_fuel: fuel <= 0.0,
             engine_power,
+            ice,
         };
     }
 }
@@ -826,6 +885,46 @@ mod tests {
         let pa = cruise(Aircraft::piper_pa28());
         // Sim déterministe : l'écart (≈2 m/s) est stable d'un run à l'autre.
         assert!(da > pa + 1.0, "DA40 ({da:.1}) devrait croiser plus vite que PA28 ({pa:.1})");
+    }
+
+    #[test]
+    fn givre_degrade_portance_et_augmente_trainee() {
+        let step_once = |ice: f32| {
+            let mut sim = Simulation::new(Aircraft::cessna_172(), State::level_flight(1000.0, 55.0));
+            sim.set_ice(ice);
+            sim.step(1.0 / 120.0, Controls { throttle: 0.6, ..Default::default() });
+            (sim.telemetry.lift, sim.telemetry.drag)
+        };
+        let (l0, d0) = step_once(0.0);
+        let (l1, d1) = step_once(1.0);
+        assert!(l1 < l0, "le givre doit réduire la portance : {l1:.0} < {l0:.0}");
+        assert!(d1 > d0, "le givre doit augmenter la traînée : {d1:.0} > {d0:.0}");
+    }
+
+    #[test]
+    fn givre_s_accumule_puis_se_sublime() {
+        let c = Controls { throttle: 0.6, ..Default::default() };
+        let mut sim = Simulation::new(Aircraft::cessna_172(), State::level_flight(3000.0, 55.0));
+        sim.set_icing(1.0); // conditions givrantes fortes
+        for _ in 0..(60 * 120) {
+            sim.step(1.0 / 120.0, c); // 60 s
+        }
+        let givre = sim.ice();
+        assert!(givre > 0.1, "le givre doit s'accumuler en conditions givrantes : {givre}");
+        // On quitte les conditions givrantes : le givre doit diminuer.
+        sim.set_icing(0.0);
+        for _ in 0..(120 * 120) {
+            sim.step(1.0 / 120.0, c); // 120 s
+        }
+        assert!(sim.ice() < givre, "hors conditions, le givre doit se sublimer : {} < {}", sim.ice(), givre);
+    }
+
+    #[test]
+    fn degivrage_enleve_le_givre() {
+        let mut sim = Simulation::new(Aircraft::cessna_172(), State::on_ground());
+        sim.set_ice(0.8);
+        sim.deice();
+        assert!(sim.ice() < 0.01, "le dégivreur doit tout enlever : {}", sim.ice());
     }
 
     #[test]

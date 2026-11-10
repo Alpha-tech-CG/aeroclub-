@@ -48,6 +48,9 @@ toute seule (`cargo test -p fdm`, instantané, sans ouvrir de fenêtre).
 - **Pannes moteur** : régime moteur coupable (panne totale ou partielle),
   indépendant du carburant (testé) ; **K** pour couper/redémarrer et s'entraîner
   au plané.
+- **Givrage** : en conditions givrantes le givre s'accumule, **réduit la
+  portance**, **augmente la traînée** et alourdit l'avion ; réversible par
+  sublimation ou dégivreur (testé). **I** conditions givrantes, **H** dégivrer.
 
 ## Lancer
 
@@ -72,6 +75,8 @@ cargo run -p sim-app   # ancien client macroquad (léger, compile vite)
 | Vue cockpit / externe | C / V |
 | Refaire le plein | R |
 | Panne / redémarrage moteur | K |
+| Conditions givrantes (on/off) | I |
+| Dégivrer | H |
 | Pause | Échap |
 
 *(Démarrage à l'arrêt sur la piste, frein de parking serré : Z pour les gaz, puis ↓ pour cabrer.)*
@@ -117,8 +122,8 @@ ACADEMIE_BACKEND_URL=http://mon-serveur:8080 cargo run -p sim-bevy
   villes procédurales, météo dynamique, missions.
 
 Physique (`fdm`) : ✅ vent/turbulence, ✅ carburant (masse variable, panne sèche),
-✅ pannes moteur (totale/partielle). À approfondir : givrage, système électrique,
-instruments réalistes — cf. §6.3 « Phase 2 » de la spec.
+✅ pannes moteur (totale/partielle), ✅ givrage. À approfondir : système
+électrique, instruments réalistes, trim — cf. §6.3 « Phase 2 » de la spec.
 
 ## Pourquoi Rust + ce découpage ?
 

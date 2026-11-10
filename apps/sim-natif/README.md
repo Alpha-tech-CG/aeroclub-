@@ -38,6 +38,8 @@ toute seule (`cargo test -p fdm`, instantané, sans ouvrir de fenêtre).
 - **Vent & turbulence** : les forces se calculent sur la **vitesse-air**
   (vitesse sol − vent), pas sur le déplacement sol. Vent debout/arrière/travers
   et rafales déterministes (testés).
+- **Météo par zones** : le vent **forcit avec l'altitude** et le givrage n'existe
+  que dans une **couche** (ex. 1500–2800 m) — pas des valeurs globales (testé).
 - Hélice : poussée qui chute avec la vitesse.
 - **Trois avions** aux coefficients distincts : **Cessna 172**, **Piper PA-28**
   (plus traînant/lent) et **Diamond DA40** (plus lisse/rapide). Le choix au menu
@@ -132,8 +134,8 @@ ACADEMIE_BACKEND_URL=http://mon-serveur:8080 cargo run -p sim-bevy
 
 Physique (`fdm`) : ✅ vent/turbulence, ✅ carburant (masse variable, panne sèche),
 ✅ pannes moteur (totale/partielle), ✅ givrage, ✅ système électrique, ✅ trim,
-✅ effet de sol. À approfondir : météo par zones, instruments réalistes — cf.
-§6.3 « Phase 2 » de la spec.
+✅ effet de sol, ✅ météo par zones. À approfondir : instruments réalistes
+(QNH), effet de souffle hélice — cf. §6.3 « Phase 2 » de la spec.
 
 ## Pourquoi Rust + ce découpage ?
 

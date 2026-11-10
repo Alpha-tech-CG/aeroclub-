@@ -22,15 +22,17 @@ use bevy::render::mesh::{Indices, PrimitiveTopology};
 use bevy::render::render_asset::RenderAssetUsages;
 use bevy::render::view::RenderLayers;
 use bevy::ui::IsDefaultUiCamera;
-use fdm::{Aircraft, Controls, Simulation, State};
+use fdm::{Aircraft, Controls, Simulation, State, Weather};
 use std::time::Duration;
 
 mod net;
 
-// Vent léger du Sud-Ouest, partagé entre le démarrage et le rechargement d'avion.
-const WIND_FROM_DEG: f32 = 230.0;
-const WIND_SPEED: f32 = 3.0;
-const WIND_TURB: f32 = 0.12;
+/// Météo par défaut : vent du Sud-Ouest qui forcit avec l'altitude, turbulence
+/// douce, et une couche givrante vers 1500–2800 m. Partagée entre le démarrage
+/// et le rechargement d'avion depuis le menu.
+fn default_weather() -> Weather {
+    Weather::from_bearing(230.0, 3.0, 4.0, 0.12, 1500.0, 2800.0, 0.5)
+}
 
 // ---------------------------------------------------------------------------
 // Conversion de repère NED -> Bevy (Est = X, altitude = Y, Nord = Z).
@@ -303,11 +305,10 @@ fn main() {
         .add_plugins(net::NetPlugin)
         .insert_resource(ClearColor(Color::srgb(0.52, 0.70, 0.95)))
         .insert_resource(AmbientLight { color: Color::WHITE, brightness: 400.0 })
-        // Vent léger du Sud-Ouest avec une turbulence douce : assez pour sentir
-        // le travers à l'approche, sans déstabiliser au sol.
+        // Météo par zones : vent qui forcit avec l'altitude + couche givrante.
         .insert_resource(Sim(
             Simulation::new(Aircraft::cessna_172(), State::on_ground())
-                .with_wind(WIND_FROM_DEG, WIND_SPEED, WIND_TURB),
+                .with_weather(default_weather()),
         ))
         .insert_resource(FlightInput::default())
         .insert_resource(GameClock::default())
@@ -1363,7 +1364,7 @@ fn menu_input(
 
         // Charge l'avion choisi : le choix du menu change vraiment le vol.
         sim.0 = Simulation::new(Aircraft::from_code(&code), State::on_ground())
-            .with_wind(WIND_FROM_DEG, WIND_SPEED, WIND_TURB);
+            .with_weather(default_weather());
     }
 }
 

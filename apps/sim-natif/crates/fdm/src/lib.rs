@@ -419,6 +419,58 @@ pub struct Telemetry {
     pub ground_effect: f32,
 }
 
+/// Vecteur vent monde (NED) depuis sa provenance (deg, 0 = Nord) et sa force :
+/// le vent « vient de B » donc se déplace vers B + 180°.
+fn wind_vector(bearing_from_deg: f32, speed: f32) -> Vec3 {
+    let to = (bearing_from_deg + 180.0).to_radians();
+    Vec3::new(speed * to.cos(), speed * to.sin(), 0.0)
+}
+
+/// Météo par zones : le vent et le givrage dépendent de l'altitude.
+///
+/// Le vent croît linéairement avec l'altitude (couche limite), et le givrage
+/// n'existe qu'entre deux altitudes (une couche de nuages givrante).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Weather {
+    /// Vent au sol (NED, m/s).
+    pub surface_wind: Vec3,
+    /// Supplément de vent par km d'altitude (NED, m/s).
+    pub wind_per_km: Vec3,
+    /// Intensité de turbulence (0..1).
+    pub turbulence: f32,
+    /// Base de la couche givrante (m).
+    pub icing_base_m: f32,
+    /// Sommet de la couche givrante (m).
+    pub icing_top_m: f32,
+    /// Intensité givrante dans la couche (0..1).
+    pub icing_intensity: f32,
+}
+
+impl Weather {
+    /// Construit une météo à partir de la provenance du vent (deg), sa force au
+    /// sol (m/s), le gradient (m/s par km), la turbulence et une couche givrante.
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_bearing(
+        surface_from_deg: f32,
+        surface_speed: f32,
+        speed_per_km: f32,
+        turbulence: f32,
+        icing_base_m: f32,
+        icing_top_m: f32,
+        icing_intensity: f32,
+    ) -> Self {
+        let dir = wind_vector(surface_from_deg, 1.0); // direction unitaire
+        Self {
+            surface_wind: dir * surface_speed,
+            wind_per_km: dir * speed_per_km,
+            turbulence,
+            icing_base_m,
+            icing_top_m,
+            icing_intensity,
+        }
+    }
+}
+
 /// Le simulateur : un avion + son état courant + la dernière télémétrie.
 pub struct Simulation {
     pub aircraft: Aircraft,
@@ -446,6 +498,8 @@ pub struct Simulation {
     /// Compensateur de profondeur (-1 = piqueur, +1 = cabreur). S'ajoute à la
     /// commande de profondeur ; permet de tenir une assiette mains lâchées.
     pub trim: f32,
+    /// Météo par zones (si active, pilote le vent et le givrage selon l'altitude).
+    weather: Option<Weather>,
 }
 
 impl Simulation {
@@ -465,6 +519,7 @@ impl Simulation {
             battery: 1.0,
             master_on: true,
             trim: 0.0,
+            weather: None,
         }
     }
 
@@ -587,7 +642,7 @@ impl Simulation {
     /// (m/s) et intensité de turbulence (0 = calme). Convention météo : un
     /// « vent de 270° » souffle de l'Ouest vers l'Est.
     pub fn set_wind(&mut self, bearing_from_deg: f32, speed: f32, turbulence: f32) {
-        self.wind = Self::wind_vec(bearing_from_deg, speed);
+        self.wind = wind_vector(bearing_from_deg, speed);
         self.turbulence = turbulence.max(0.0);
     }
 
@@ -597,11 +652,20 @@ impl Simulation {
         self
     }
 
-    /// Vecteur vent monde (NED) depuis sa provenance et sa force : le vent
-    /// « vient de B » donc se déplace vers B + 180°.
-    fn wind_vec(bearing_from_deg: f32, speed: f32) -> Vec3 {
-        let to = (bearing_from_deg + 180.0).to_radians();
-        Vec3::new(speed * to.cos(), speed * to.sin(), 0.0)
+    /// Active une météo par zones (vent et givrage fonction de l'altitude).
+    pub fn set_weather(&mut self, weather: Weather) {
+        self.weather = Some(weather);
+    }
+
+    /// Variante chaînable de [`Self::set_weather`].
+    pub fn with_weather(mut self, weather: Weather) -> Self {
+        self.weather = Some(weather);
+        self
+    }
+
+    /// Désactive la météo par zones (retour au vent/givrage réglés à la main).
+    pub fn clear_weather(&mut self) {
+        self.weather = None;
     }
 
     /// Force du vent moyen horizontal (m/s).
@@ -642,6 +706,19 @@ impl Simulation {
     }
 
     fn substep(&mut self, h: f32, c: Controls, terrain: &dyn Fn(f32, f32) -> f32) {
+        // Météo par zones : le vent forcit avec l'altitude et le givrage
+        // n'existe qu'entre deux altitudes (couche de nuages givrante).
+        if let Some(w) = self.weather {
+            let alt = self.state.altitude();
+            self.wind = w.surface_wind + w.wind_per_km * (alt / 1000.0);
+            self.turbulence = w.turbulence;
+            self.icing_rate = if alt >= w.icing_base_m && alt <= w.icing_top_m {
+                w.icing_intensity
+            } else {
+                0.0
+            };
+        }
+
         // Vent effectif = vent moyen + rafales (turbulence déterministe, bornée).
         self.time += h;
         let t_turb = self.time;
@@ -1205,6 +1282,35 @@ mod tests {
         sim.refuel();
         assert!((sim.fuel_l() - Aircraft::cessna_172().fuel_capacity_l).abs() < 0.01);
         assert!((sim.fuel_fraction() - 1.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn meteo_le_vent_forcit_avec_altitude() {
+        let wind_at = |alt: f32| {
+            let mut sim = Simulation::new(Aircraft::cessna_172(), State::level_flight(alt, 50.0));
+            sim.set_weather(Weather::from_bearing(270.0, 2.0, 3.0, 0.0, 1500.0, 3000.0, 0.0));
+            sim.step(1.0 / 120.0, Controls::default());
+            sim.wind_speed()
+        };
+        assert!(
+            wind_at(3000.0) > wind_at(0.0) + 5.0,
+            "le vent doit forcir avec l'altitude : {} (3000 m) vs {} (sol)",
+            wind_at(3000.0),
+            wind_at(0.0)
+        );
+    }
+
+    #[test]
+    fn meteo_couche_givrante_bornee_en_altitude() {
+        let icing_at = |alt: f32| {
+            let mut sim = Simulation::new(Aircraft::cessna_172(), State::level_flight(alt, 50.0));
+            sim.set_weather(Weather::from_bearing(270.0, 2.0, 0.0, 0.0, 1500.0, 3000.0, 1.0));
+            sim.step(1.0 / 120.0, Controls::default());
+            sim.icing_rate()
+        };
+        assert!(icing_at(2000.0) > 0.5, "dans la couche : conditions givrantes");
+        assert_eq!(icing_at(500.0), 0.0, "sous la couche : pas de givrage");
+        assert_eq!(icing_at(4000.0), 0.0, "au-dessus de la couche : pas de givrage");
     }
 
     #[test]

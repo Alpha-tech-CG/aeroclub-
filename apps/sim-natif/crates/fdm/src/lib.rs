@@ -57,6 +57,11 @@ const BATTERY_DRAIN_PER_S: f32 = 1.0 / 300.0;
 /// Recharge batterie (par seconde) alternateur en marche : ~2 min pour refaire.
 const BATTERY_CHARGE_PER_S: f32 = 1.0 / 120.0;
 
+/// Décalage d'altitude indiquée par hPa de calage (≈ 27 ft près du sol).
+pub const METERS_PER_HPA: f32 = 8.23;
+/// Pression standard (hPa) au niveau de la mer (atmosphère ISA).
+pub const QNH_STANDARD: f32 = 1013.25;
+
 /// Paramètres physiques et aérodynamiques d'un avion.
 ///
 /// Les valeurs par défaut (`Aircraft::cessna_172`) décrivent un Cessna 172
@@ -417,6 +422,8 @@ pub struct Telemetry {
     pub alternator_on: bool,
     /// Facteur d'effet de sol (1 = aucun, < 1 = proche du sol).
     pub ground_effect: f32,
+    /// Altitude indiquée par l'altimètre (m), selon le calage QNH.
+    pub indicated_altitude: f32,
 }
 
 /// Vecteur vent monde (NED) depuis sa provenance (deg, 0 = Nord) et sa force :
@@ -500,6 +507,10 @@ pub struct Simulation {
     pub trim: f32,
     /// Météo par zones (si active, pilote le vent et le givrage selon l'altitude).
     weather: Option<Weather>,
+    /// Pression réelle au niveau de la mer (hPa) — « vraie » QNH du jour.
+    pub qnh_actual: f32,
+    /// Calage altimétrique réglé par le pilote (hPa).
+    pub qnh_set: f32,
 }
 
 impl Simulation {
@@ -520,7 +531,40 @@ impl Simulation {
             master_on: true,
             trim: 0.0,
             weather: None,
+            qnh_actual: QNH_STANDARD,
+            qnh_set: QNH_STANDARD,
         }
+    }
+
+    /// Règle le calage altimétrique du pilote (hPa, borné à une plage réaliste).
+    pub fn set_qnh(&mut self, hpa: f32) {
+        self.qnh_set = hpa.clamp(900.0, 1100.0);
+    }
+
+    /// Ajuste le calage d'un incrément (hPa).
+    pub fn adjust_qnh(&mut self, delta: f32) {
+        self.set_qnh(self.qnh_set + delta);
+    }
+
+    /// Calage altimétrique réglé (hPa).
+    pub fn qnh_set(&self) -> f32 {
+        self.qnh_set
+    }
+
+    /// Règle la pression réelle du jour (hPa).
+    pub fn set_qnh_actual(&mut self, hpa: f32) {
+        self.qnh_actual = hpa.clamp(900.0, 1100.0);
+    }
+
+    /// Pression réelle du jour (hPa).
+    pub fn qnh_actual(&self) -> f32 {
+        self.qnh_actual
+    }
+
+    /// Altitude INDIQUÉE par l'altimètre (m) : l'altitude vraie, décalée selon
+    /// l'écart entre le calage réglé et la pression réelle. Mal calé = erreur.
+    pub fn indicated_altitude(&self) -> f32 {
+        self.state.altitude() + (self.qnh_set - self.qnh_actual) * METERS_PER_HPA
     }
 
     /// Règle le compensateur de profondeur (-1..1).
@@ -931,6 +975,7 @@ impl Simulation {
             electrical_on,
             alternator_on,
             ground_effect: ge,
+            indicated_altitude: new.altitude() + (self.qnh_set - self.qnh_actual) * METERS_PER_HPA,
         };
     }
 }
@@ -1064,6 +1109,43 @@ mod tests {
         let pa = cruise(Aircraft::piper_pa28());
         // Sim déterministe : l'écart (≈2 m/s) est stable d'un run à l'autre.
         assert!(da > pa + 1.0, "DA40 ({da:.1}) devrait croiser plus vite que PA28 ({pa:.1})");
+    }
+
+    #[test]
+    fn qnh_bien_cale_pas_d_erreur() {
+        let mut sim = Simulation::new(Aircraft::cessna_172(), State::level_flight(1000.0, 50.0));
+        // Calage = pression réelle (toutes deux standard) : pas d'erreur.
+        sim.step(1.0 / 120.0, Controls::default());
+        assert!(
+            (sim.indicated_altitude() - sim.state.altitude()).abs() < 0.5,
+            "bien calé, l'altitude indiquée doit coller à la vraie"
+        );
+    }
+
+    #[test]
+    fn qnh_mal_cale_decale_l_altitude() {
+        let mut sim = Simulation::new(Aircraft::cessna_172(), State::level_flight(1000.0, 50.0));
+        // Calage trop bas d'environ 13 hPa : l'altimètre sous-lit (~107 m).
+        sim.set_qnh(1000.0); // réel reste 1013.25
+        sim.step(1.0 / 120.0, Controls::default());
+        let erreur = sim.indicated_altitude() - sim.state.altitude();
+        assert!(erreur < -50.0, "calage trop bas => altitude indiquée plus faible : {erreur:.0} m");
+        // Caler plus haut remonte l'altitude indiquée.
+        sim.set_qnh(1030.0);
+        sim.step(1.0 / 120.0, Controls::default());
+        assert!(
+            sim.indicated_altitude() > sim.state.altitude() + 50.0,
+            "calage trop haut => altitude indiquée plus forte"
+        );
+    }
+
+    #[test]
+    fn qnh_borne_dans_une_plage_realiste() {
+        let mut sim = Simulation::new(Aircraft::cessna_172(), State::on_ground());
+        sim.set_qnh(5000.0);
+        assert!(sim.qnh_set() <= 1100.0, "QNH borné en haut");
+        sim.set_qnh(0.0);
+        assert!(sim.qnh_set() >= 900.0, "QNH borné en bas");
     }
 
     #[test]

@@ -60,6 +60,8 @@ toute seule (`cargo test -p fdm`, instantané, sans ouvrir de fenêtre).
   assiette mains lâchées (testé). **[** piqueur, **]** cabreur.
 - **Effet de sol** : près du sol (modèle de McCormick selon hauteur/envergure),
   la traînée induite chute → l'avion « flotte » à l'arrondi (testé, automatique).
+- **Altimètre QNH** : calage altimétrique réglable ; l'altitude affichée dépend
+  du calage, avec une erreur si mal réglé (testé). **,** / **.** pour ajuster.
 
 ## Lancer
 
@@ -88,6 +90,7 @@ cargo run -p sim-app   # ancien client macroquad (léger, compile vite)
 | Dégivrer | H |
 | Interrupteur général (master) | M |
 | Trim (piqueur / cabreur) | [ / ] |
+| Calage altimétrique QNH | , / . |
 | Pause | Échap |
 
 *(Démarrage à l'arrêt sur la piste, frein de parking serré : Z pour les gaz, puis ↓ pour cabrer.)*
@@ -135,8 +138,8 @@ ACADEMIE_BACKEND_URL=http://mon-serveur:8080 cargo run -p sim-bevy
 
 Physique (`fdm`) : ✅ vent/turbulence, ✅ carburant (masse variable, panne sèche),
 ✅ pannes moteur (totale/partielle), ✅ givrage, ✅ système électrique, ✅ trim,
-✅ effet de sol, ✅ météo par zones. À approfondir : instruments réalistes
-(QNH), effet de souffle hélice — cf. §6.3 « Phase 2 » de la spec.
+✅ effet de sol, ✅ météo par zones, ✅ altimètre QNH. À approfondir : effet de
+souffle hélice, départ en vrille — cf. §6.3 « Phase 2 » de la spec.
 
 ## Pourquoi Rust + ce découpage ?
 

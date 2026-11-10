@@ -338,6 +338,7 @@ fn main() {
                 ice_input,
                 master_input,
                 trim_input,
+                qnh_input,
                 step_flight,
                 detect_landing,
                 update_aircraft,
@@ -814,6 +815,17 @@ fn trim_input(keys: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut sim: ResMut<
     }
 }
 
+/// Touches , et . : calage altimétrique (QNH), ajusté en continu (hPa).
+fn qnh_input(keys: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut sim: ResMut<Sim>) {
+    let rate = 8.0 * time.delta_secs();
+    if keys.pressed(KeyCode::Period) {
+        sim.0.adjust_qnh(rate); // . monte le calage
+    }
+    if keys.pressed(KeyCode::Comma) {
+        sim.0.adjust_qnh(-rate); // , baisse le calage
+    }
+}
+
 /// Éteint la caméra des instruments quand le bus électrique n'est pas alimenté.
 fn update_panel_power(sim: Res<Sim>, mut q: Query<&mut Camera, With<InstrumentCam>>) {
     let on = sim.0.telemetry.electrical_on;
@@ -1137,7 +1149,8 @@ fn update_instruments(
     let s = &sim.0.state;
     let t = &sim.0.telemetry;
     let kt = t.airspeed * 1.943_84;
-    let alt = (s.altitude() * 3.280_84).max(0.0);
+    // L'altimètre affiche l'altitude INDIQUÉE (selon le calage QNH).
+    let alt = (sim.0.indicated_altitude() * 3.280_84).max(0.0);
     let vs = s.vertical_speed() * 196.850_4;
     let hdg = s.heading_deg();
     let roll = s.roll_deg();
@@ -1544,11 +1557,12 @@ fn update_hud(
     };
 
     let txt = format!(
-        "Heure     {:02.0}:{:02.0}\nVitesse   {:>5.0} kt\nAltitude  {:>5.0} ft\nVario     {:>5.0} ft/min\nCap       {:>5.0} °\nAssiette  {:>5.1} °\nInclin.   {:>5.1} °\nGaz       {:>5.0} %\nVolets    {:>5.0} %\nTrain     {}\nFrein P.  {}\nPoser     {}\n{}{}{}{}{}{}{}{}{}{}{}\n\n↑/↓ tangage  ←/→ roulis  Q/E lacet  Z/X gaz  [ ] trim\nF volets  G train  Espace frein P.  R plein  K moteur  I givre  H dégivrer  M master  C/V vues  Échap pause\nManette : sticks + gâchettes supportés",
+        "Heure     {:02.0}:{:02.0}\nVitesse   {:>5.0} kt\nAltitude  {:>5.0} ft\nQNH       {:>5.0} hPa\nVario     {:>5.0} ft/min\nCap       {:>5.0} °\nAssiette  {:>5.1} °\nInclin.   {:>5.1} °\nGaz       {:>5.0} %\nVolets    {:>5.0} %\nTrain     {}\nFrein P.  {}\nPoser     {}\n{}{}{}{}{}{}{}{}{}{}{}\n\n↑/↓ tangage  ←/→ roulis  Q/E lacet  Z/X gaz  [ ] trim  , . QNH\nF volets  G train  Espace frein P.  R plein  K moteur  I givre  H dégivrer  M master  C/V vues  Échap pause\nManette : sticks + gâchettes supportés",
         hh,
         mm,
         t.airspeed * MS_TO_KT,
-        s.altitude() * M_TO_FT,
+        sim.0.indicated_altitude() * M_TO_FT,
+        sim.0.qnh_set(),
         s.vertical_speed() * MS_TO_FPM,
         s.heading_deg(),
         s.pitch_deg(),

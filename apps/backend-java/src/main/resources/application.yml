@@ -27,7 +27,8 @@ app:
     # À surcharger en prod via la variable d'environnement APP_JWT_SECRET
     # (au moins 32 octets). Ne jamais committer un vrai secret.
     secret: ${APP_JWT_SECRET:dev-secret-academie-pilotage-virtuelle-0123456789}
-    expiration-ms: 86400000                 # 24 h
+    expiration-ms: 86400000                 # jeton d'accès : 24 h
+    refresh-ms: 2592000000                  # jeton de rafraîchissement : 30 jours
 
 server:
   port: 8080

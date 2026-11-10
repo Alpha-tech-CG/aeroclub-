@@ -43,8 +43,10 @@ mvn spring-boot:run
 
 | Méthode | Route | Accès | Rôle |
 | --- | --- | --- | --- |
-| POST | `/api/auth/register` | public | crée un compte, renvoie un JWT |
-| POST | `/api/auth/login` | public | connexion, renvoie un JWT |
+| POST | `/api/auth/register` | public | crée un compte, renvoie jeton d'accès + refresh |
+| POST | `/api/auth/login` | public | connexion, renvoie jeton d'accès + refresh |
+| POST | `/api/auth/refresh` | public | échange un refresh token contre un nouveau jeton d'accès |
+| POST | `/api/auth/logout` | public | révoque un refresh token |
 | GET | `/api/me` | **JWT** | profil du compte connecté |
 | POST | `/api/me/flights` | **JWT** | enregistre un vol au carnet |
 | GET | `/api/me/flights` | **JWT** | carnet de vol du pilote |
@@ -123,7 +125,8 @@ apps/backend-java/
     │   ├── config/      SecurityConfig
     │   ├── security/    JwtService, JwtAuthFilter, CustomUserDetailsService
     │   ├── user/        User, Role, UserRepository, UserController (/api/me)
-    │   ├── auth/        AuthController (register/login)
+    │   ├── auth/        AuthController (register/login/refresh/logout),
+    │   │                RefreshToken (+ repo, RefreshTokenService)
     │   ├── catalog/     Aircraft, Scenario (+ repos, CatalogController)
     │   ├── updates/     AssetVersion (+ repo, UpdateController)
     │   ├── content/     Lesson, QuizQuestion (+ repos, LessonController)
@@ -138,7 +141,7 @@ apps/backend-java/
 ## À suivre (Jalon 3+)
 
 - Flyway pour les migrations (au lieu de `ddl-auto`).
-- Refresh tokens + révocation ; rôles/permissions plus fins.
+- ✅ Refresh tokens + révocation (reste : rôles/permissions plus fins).
 - ✅ Progression du joueur (carnet de vol : heures, scénarios, meilleur poser).
 - Client : enregistrer le vol au backend après l'atterrissage (nécessite l'auth
   côté client).

@@ -68,7 +68,10 @@ cargo run -p sim-app   # ancien client macroquad (léger, compile vite)
 - ✅ **Jalon 1 (en cours)** : vol au-dessus d'une région — fenêtre Bevy/wgpu, avion
   3D, terrain relief, caméras cockpit/externe, contrôles clavier, HUD. *(fait, à
   enrichir : manette, ciel atmosphérique, cycle jour/nuit, chunks + LOD)*
-- 🟡 **Jalon 2** : aéroport & atterrissage — taxiways, terminal, feux, son moteur.
+- 🟡 **Jalon 2 (en cours)** : aéroport & atterrissage — taxiways, terminal,
+  feux de piste, détection du toucher (taux de chute noté), **son moteur
+  synthétisé** (régime et volume suivent les gaz/la vitesse ; aucun fichier
+  audio externe → zéro problème de licence). *(reste : ILS/approche, instruments)*
 - ⬜ **Jalon 3** : backend **Java** (Spring Boot, JWT, catalogue, updates
   différentielles, PostgreSQL).
 - ⬜ **Jalon 4** : monde étendu — plusieurs régions, packs régionaux, LOD avancé,

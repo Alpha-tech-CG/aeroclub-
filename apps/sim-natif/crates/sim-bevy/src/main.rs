@@ -15,10 +15,12 @@
 //! Repères : `fdm` travaille en NED (X Nord, Y Est, Z Bas). Bevi est en Y-haut,
 //! avant = -Z. La conversion se fait dans `ned_to_bevy`.
 
+use bevy::audio::{AddAudioSource, Decodable, PlaybackMode, Source, Volume};
 use bevy::prelude::*;
 use bevy::render::mesh::{Indices, PrimitiveTopology};
 use bevy::render::render_asset::RenderAssetUsages;
 use fdm::{Aircraft, Controls, Simulation, State};
+use std::time::Duration;
 
 // ---------------------------------------------------------------------------
 // Conversion de repère NED -> Bevy (Est = X, altitude = Y, Nord = Z).
@@ -191,6 +193,91 @@ fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> Color {
 }
 
 // ---------------------------------------------------------------------------
+// Son moteur (engine/audio) : synthétisé en temps réel, AUCUN fichier externe.
+//
+// Contrainte de licence de la spec : jamais de son non libre. On génère donc
+// le bruit moteur échantillon par échantillon — un timbre d'harmoniques (proche
+// d'une dent de scie, « bourdon » du moteur) pulsé à la fréquence d'allumage,
+// plus un léger souffle. `update_engine_audio` règle ensuite la HAUTEUR (régime)
+// via la vitesse de lecture et le VOLUME selon les gaz et la vitesse air.
+// ---------------------------------------------------------------------------
+const ENGINE_SR: u32 = 44_100;
+/// Fréquence de référence (Hz) ; la vitesse de lecture la décale selon le régime.
+const ENGINE_FUND: f32 = 52.0;
+
+/// Source audio « moteur » enregistrée comme asset Bevy.
+#[derive(Asset, TypePath)]
+struct EngineAudio;
+
+/// Décodeur infini : produit le flux d'échantillons du moteur.
+struct EngineDecoder {
+    sample_rate: u32,
+    phase: f32,
+    rng: u32,
+}
+
+impl EngineDecoder {
+    fn new() -> Self {
+        Self { sample_rate: ENGINE_SR, phase: 0.0, rng: 0x1234_5678 }
+    }
+
+    /// Bruit blanc léger (générateur congruentiel linéaire), dans [-1, 1].
+    #[inline]
+    fn noise(&mut self) -> f32 {
+        self.rng = self.rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (self.rng >> 8) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0
+    }
+}
+
+impl Iterator for EngineDecoder {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<f32> {
+        self.phase = (self.phase + ENGINE_FUND / self.sample_rate as f32).fract();
+        let p = self.phase * std::f32::consts::TAU;
+
+        // Timbre moteur : harmoniques décroissantes (forme ~ dent de scie).
+        let mut tone = 0.0;
+        for k in 1..=7 {
+            tone += (p * k as f32).sin() / k as f32;
+        }
+        tone *= 0.32;
+
+        // Pulsation à la fréquence d'allumage + souffle d'admission.
+        let pulse = 0.55 + 0.45 * p.sin().abs();
+        let breath = self.noise() * 0.12 * pulse;
+        Some((tone * pulse + breath).clamp(-1.0, 1.0))
+    }
+}
+
+impl Source for EngineDecoder {
+    fn current_frame_len(&self) -> Option<usize> {
+        None
+    }
+    fn channels(&self) -> u16 {
+        1
+    }
+    fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+    fn total_duration(&self) -> Option<Duration> {
+        None // flux infini
+    }
+}
+
+impl Decodable for EngineAudio {
+    type DecoderItem = f32;
+    type Decoder = EngineDecoder;
+    fn decoder(&self) -> Self::Decoder {
+        EngineDecoder::new()
+    }
+}
+
+/// Marque l'entité qui joue le son moteur.
+#[derive(Component)]
+struct EngineSound;
+
+// ---------------------------------------------------------------------------
 // Application.
 // ---------------------------------------------------------------------------
 fn main() {
@@ -209,7 +296,11 @@ fn main() {
         .insert_resource(FlightInput::default())
         .insert_resource(GameClock::default())
         .insert_resource(Landing::default())
-        .add_systems(Startup, (setup_world, setup_aircraft, setup_camera, setup_hud))
+        .add_audio_source::<EngineAudio>()
+        .add_systems(
+            Startup,
+            (setup_world, setup_aircraft, setup_camera, setup_hud, setup_engine_audio),
+        )
         .add_systems(
             Update,
             (
@@ -219,6 +310,7 @@ fn main() {
                 update_aircraft,
                 update_camera,
                 update_daynight,
+                update_engine_audio,
                 update_hud,
             )
                 .chain(),
@@ -611,6 +703,47 @@ fn detect_landing(sim: Res<Sim>, mut landing: ResMut<Landing>) {
         landing.last_sink_fpm = Some(sink);
     }
     landing.prev_ground = now;
+}
+
+// ---------------------------------------------------------------------------
+// Son moteur : lancement + modulation (régime via hauteur, volume via gaz).
+// ---------------------------------------------------------------------------
+fn setup_engine_audio(mut commands: Commands, mut sources: ResMut<Assets<EngineAudio>>) {
+    let handle = sources.add(EngineAudio);
+    commands.spawn((
+        AudioPlayer(handle),
+        // Source infinie : PlaybackMode::Once (pas de bufferisation d'un flux sans fin).
+        // On démarre à volume nul, update_engine_audio monte le son en douceur.
+        PlaybackSettings { mode: PlaybackMode::Once, volume: Volume::new(0.0), ..default() },
+        EngineSound,
+    ));
+}
+
+fn update_engine_audio(
+    sim: Res<Sim>,
+    input: Res<FlightInput>,
+    q: Query<&AudioSink, With<EngineSound>>,
+) {
+    // Le sink n'existe qu'une fois la lecture démarrée (une image après le spawn).
+    let Ok(sink) = q.get_single() else {
+        return;
+    };
+
+    // Régime perçu : gaz (dominant) + un peu de vitesse air (effet hélice en vol).
+    let airflow = (sim.0.telemetry.airspeed / 90.0).clamp(0.0, 1.0);
+    let rpm = (input.throttle * 0.85 + airflow * 0.15).clamp(0.0, 1.0);
+    // Même au ralenti le moteur tourne (0.18) ; plein régime = 1.0.
+    let idle = 0.18;
+    let level = idle + (1.0 - idle) * rpm;
+
+    let target_speed = 0.7 + 1.1 * level; // hauteur : ~0.7 (ralenti) → ~1.8 (plein gaz)
+    let target_vol = if input.paused { 0.0 } else { 0.12 + 0.5 * level };
+
+    // Lissage exponentiel : évite les sauts brusques de hauteur/volume.
+    let speed = sink.speed() + (target_speed - sink.speed()) * 0.08;
+    let vol = sink.volume() + (target_vol - sink.volume()) * 0.08;
+    sink.set_speed(speed.max(0.05));
+    sink.set_volume(vol.max(0.0));
 }
 
 // ---------------------------------------------------------------------------

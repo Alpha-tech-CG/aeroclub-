@@ -335,6 +335,7 @@ fn main() {
                 refuel_input,
                 engine_input,
                 ice_input,
+                master_input,
                 step_flight,
                 detect_landing,
                 update_aircraft,
@@ -342,6 +343,7 @@ fn main() {
                 update_daynight,
                 update_engine_audio,
                 update_instruments,
+                update_panel_power,
                 update_papi,
                 update_menu,
                 update_hud,
@@ -791,6 +793,24 @@ fn ice_input(keys: Res<ButtonInput<KeyCode>>, mut sim: ResMut<Sim>) {
     }
 }
 
+/// Touche M : interrupteur général (master). Bus coupé = instruments éteints.
+fn master_input(keys: Res<ButtonInput<KeyCode>>, mut sim: ResMut<Sim>) {
+    if keys.just_pressed(KeyCode::KeyM) {
+        let on = sim.0.master_on();
+        sim.0.set_master(!on);
+    }
+}
+
+/// Éteint la caméra des instruments quand le bus électrique n'est pas alimenté.
+fn update_panel_power(sim: Res<Sim>, mut q: Query<&mut Camera, With<InstrumentCam>>) {
+    let on = sim.0.telemetry.electrical_on;
+    for mut cam in &mut q {
+        if cam.is_active != on {
+            cam.is_active = on;
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Son moteur : lancement + modulation (régime via hauteur, volume via gaz).
 // ---------------------------------------------------------------------------
@@ -933,6 +953,10 @@ fn spawn_dial(
         .id()
 }
 
+/// Caméra 2D des instruments (désactivée quand le bus électrique est coupé).
+#[derive(Component)]
+struct InstrumentCam;
+
 fn setup_instruments(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -946,6 +970,7 @@ fn setup_instruments(
         Camera2d,
         Camera { order: 1, clear_color: ClearColorConfig::None, ..default() },
         RenderLayers::layer(1),
+        InstrumentCam,
     ));
     let layer = RenderLayers::layer(1);
     let label_col = Color::srgb(0.75, 0.75, 0.80);
@@ -1478,8 +1503,18 @@ fn update_hud(
         String::new()
     };
 
+    let elec_line = if !t.electrical_on {
+        "\nÉlec.     HORS TENSION (M master)".to_string()
+    } else {
+        format!(
+            "\nBatterie  {:>5.0} %{}",
+            t.battery * 100.0,
+            if t.alternator_on { "" } else { "  (sur batterie)" }
+        )
+    };
+
     let txt = format!(
-        "Heure     {:02.0}:{:02.0}\nVitesse   {:>5.0} kt\nAltitude  {:>5.0} ft\nVario     {:>5.0} ft/min\nCap       {:>5.0} °\nAssiette  {:>5.1} °\nInclin.   {:>5.1} °\nGaz       {:>5.0} %\nVolets    {:>5.0} %\nTrain     {}\nFrein P.  {}\nPoser     {}\n{}{}{}{}{}{}{}{}\n\n↑/↓ tangage  ←/→ roulis  Q/E lacet  Z/X gaz\nF volets  G train  Espace frein P.  R plein  K moteur  I givre  H dégivrer  C/V vues  Échap pause\nManette : sticks + gâchettes supportés",
+        "Heure     {:02.0}:{:02.0}\nVitesse   {:>5.0} kt\nAltitude  {:>5.0} ft\nVario     {:>5.0} ft/min\nCap       {:>5.0} °\nAssiette  {:>5.1} °\nInclin.   {:>5.1} °\nGaz       {:>5.0} %\nVolets    {:>5.0} %\nTrain     {}\nFrein P.  {}\nPoser     {}\n{}{}{}{}{}{}{}{}{}\n\n↑/↓ tangage  ←/→ roulis  Q/E lacet  Z/X gaz\nF volets  G train  Espace frein P.  R plein  K moteur  I givre  H dégivrer  M master  C/V vues  Échap pause\nManette : sticks + gâchettes supportés",
         hh,
         mm,
         t.airspeed * MS_TO_KT,
@@ -1501,6 +1536,7 @@ fn update_hud(
         fuel_line,
         moteur_line,
         ice_line,
+        elec_line,
     );
 
     for mut text in &mut q {

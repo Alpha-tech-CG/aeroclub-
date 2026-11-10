@@ -51,6 +51,12 @@ const ICE_DRAG: f32 = 0.05;
 /// Masse de glace ajoutée à givre maximal (kg).
 const ICE_MASS_KG: f32 = 30.0;
 
+// Système électrique.
+/// Décharge batterie (par seconde) sur batterie seule : ~5 min pour se vider.
+const BATTERY_DRAIN_PER_S: f32 = 1.0 / 300.0;
+/// Recharge batterie (par seconde) alternateur en marche : ~2 min pour refaire.
+const BATTERY_CHARGE_PER_S: f32 = 1.0 / 120.0;
+
 /// Paramètres physiques et aérodynamiques d'un avion.
 ///
 /// Les valeurs par défaut (`Aircraft::cessna_172`) décrivent un Cessna 172
@@ -391,6 +397,12 @@ pub struct Telemetry {
     pub engine_power: f32,
     /// Givre accumulé sur la cellule (0..1).
     pub ice: f32,
+    /// Charge de la batterie (0..1).
+    pub battery: f32,
+    /// Bus électrique alimenté (instruments/feux sous tension).
+    pub electrical_on: bool,
+    /// Alternateur en marche (moteur tournant).
+    pub alternator_on: bool,
 }
 
 /// Le simulateur : un avion + son état courant + la dernière télémétrie.
@@ -413,6 +425,10 @@ pub struct Simulation {
     pub ice: f32,
     /// Intensité des conditions givrantes de l'air (0 = aucune, 1 = fortes).
     pub icing_rate: f32,
+    /// Charge de la batterie (0..1).
+    pub battery: f32,
+    /// Interrupteur général (master) : alimente le bus électrique.
+    pub master_on: bool,
 }
 
 impl Simulation {
@@ -429,7 +445,35 @@ impl Simulation {
             engine_power: 1.0,
             ice: 0.0,
             icing_rate: 0.0,
+            battery: 1.0,
+            master_on: true,
         }
+    }
+
+    /// Active/coupe l'interrupteur général (master).
+    pub fn set_master(&mut self, on: bool) {
+        self.master_on = on;
+    }
+
+    /// État de l'interrupteur général.
+    pub fn master_on(&self) -> bool {
+        self.master_on
+    }
+
+    /// Charge de la batterie (0..1).
+    pub fn battery(&self) -> f32 {
+        self.battery
+    }
+
+    /// Fixe la charge de la batterie (0..1).
+    pub fn set_battery(&mut self, charge: f32) {
+        self.battery = charge.clamp(0.0, 1.0);
+    }
+
+    /// Bus électrique alimenté ? (master ON et alternateur ou batterie dispo.)
+    pub fn electrical_on(&self) -> bool {
+        let running = self.fuel_l > 0.0 && self.engine_power > 0.0;
+        self.master_on && (running || self.battery > 0.0)
     }
 
     /// Règle l'intensité des conditions givrantes de l'air (0..1). Au-dessus de 0,
@@ -574,6 +618,8 @@ impl Simulation {
         let engine_power = self.engine_power;
         let mut ice = self.ice;
         let icing_rate = self.icing_rate;
+        let mut battery = self.battery;
+        let master_on = self.master_on;
 
         let ac = &self.aircraft;
         let st = &self.state;
@@ -660,6 +706,19 @@ impl Simulation {
             fuel = (fuel - lph * h / 3600.0).max(0.0);
         }
 
+        // Système électrique : l'alternateur est entraîné par le moteur et
+        // recharge la batterie ; sinon la batterie alimente seule le bus et se
+        // décharge. Master coupé = bus isolé (batterie figée, pas d'électricité).
+        let alternator_on = running;
+        if master_on {
+            if alternator_on {
+                battery = (battery + BATTERY_CHARGE_PER_S * h).min(1.0);
+            } else {
+                battery = (battery - BATTERY_DRAIN_PER_S * h).max(0.0);
+            }
+        }
+        let electrical_on = master_on && (alternator_on || battery > 0.0);
+
         // Somme des forces aéro + poussée, dans le repère avion.
         let f_body = Vec3::new(fx + thrust, side, fz);
 
@@ -739,6 +798,7 @@ impl Simulation {
         self.state = new;
         self.fuel_l = fuel;
         self.ice = ice;
+        self.battery = battery;
         self.telemetry = Telemetry {
             airspeed: v,
             alpha,
@@ -752,6 +812,9 @@ impl Simulation {
             out_of_fuel: fuel <= 0.0,
             engine_power,
             ice,
+            battery,
+            electrical_on,
+            alternator_on,
         };
     }
 }
@@ -885,6 +948,45 @@ mod tests {
         let pa = cruise(Aircraft::piper_pa28());
         // Sim déterministe : l'écart (≈2 m/s) est stable d'un run à l'autre.
         assert!(da > pa + 1.0, "DA40 ({da:.1}) devrait croiser plus vite que PA28 ({pa:.1})");
+    }
+
+    #[test]
+    fn batterie_se_decharge_moteur_coupe() {
+        let mut sim = Simulation::new(Aircraft::cessna_172(), State::level_flight(1000.0, 55.0));
+        sim.fail_engine(); // alternateur à l'arrêt : on tire sur la batterie
+        let b0 = sim.battery();
+        let c = Controls::default();
+        for _ in 0..(60 * 120) {
+            sim.step(1.0 / 120.0, c);
+        }
+        assert!(sim.battery() < b0, "sans alternateur la batterie doit se vider : {} < {}", sim.battery(), b0);
+    }
+
+    #[test]
+    fn alternateur_recharge_la_batterie() {
+        let mut sim = Simulation::new(Aircraft::cessna_172(), State::level_flight(1000.0, 55.0));
+        sim.set_battery(0.3);
+        let c = Controls { throttle: 0.6, ..Default::default() };
+        for _ in 0..(30 * 120) {
+            sim.step(1.0 / 120.0, c);
+        }
+        assert!(sim.battery() > 0.3, "l'alternateur doit recharger : {}", sim.battery());
+        assert!(sim.telemetry.electrical_on, "le bus doit être alimenté moteur tournant");
+        assert!(sim.telemetry.alternator_on, "l'alternateur doit tourner");
+    }
+
+    #[test]
+    fn master_off_coupe_l_electricite_et_fige_la_batterie() {
+        let mut sim = Simulation::new(Aircraft::cessna_172(), State::level_flight(1000.0, 55.0));
+        sim.set_master(false);
+        let c = Controls { throttle: 0.6, ..Default::default() };
+        sim.step(1.0 / 120.0, c);
+        assert!(!sim.telemetry.electrical_on, "master coupé => pas d'électricité");
+        let b = sim.battery();
+        for _ in 0..(60 * 120) {
+            sim.step(1.0 / 120.0, c);
+        }
+        assert!((sim.battery() - b).abs() < 1e-3, "batterie figée master coupé : {} vs {}", sim.battery(), b);
     }
 
     #[test]

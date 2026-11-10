@@ -190,12 +190,14 @@ impl Default for GameClock {
 struct Landing {
     prev_ground: bool,
     last_sink_fpm: Option<f32>,
+    /// Temps écoulé en vol depuis le dernier décollage (s).
+    air_secs: f32,
 }
 
 impl Default for Landing {
     fn default() -> Self {
         // On démarre déjà au sol : pas de faux « poser » à l'image 1.
-        Self { prev_ground: true, last_sink_fpm: None }
+        Self { prev_ground: true, last_sink_fpm: None, air_secs: 0.0 }
     }
 }
 
@@ -324,6 +326,7 @@ fn main() {
         .insert_resource(Landing::default())
         .insert_resource(Ils::default())
         .insert_resource(Menu::default())
+        .insert_resource(Classroom::default())
         .add_audio_source::<EngineAudio>()
         .add_systems(
             Startup,
@@ -335,31 +338,42 @@ fn main() {
                 setup_engine_audio,
                 setup_instruments,
                 setup_menu,
+                setup_classroom,
             ),
         )
+        // Deux groupes chaînés (Bevy limite un tuple à 20 systèmes) ; l'ordre
+        // global reste strict : entrées + physique, puis mises à jour/rendu.
         .add_systems(
             Update,
             (
-                menu_input,
-                read_input,
-                refuel_input,
-                engine_input,
-                ice_input,
-                master_input,
-                trim_input,
-                qnh_input,
-                step_flight,
-                detect_landing,
-                update_aircraft,
-                update_camera,
-                update_daynight,
-                update_engine_audio,
-                update_instruments,
-                update_panel_power,
-                update_nav_lights,
-                update_papi,
-                update_menu,
-                update_hud,
+                (
+                    menu_input,
+                    classroom_input,
+                    read_input,
+                    refuel_input,
+                    engine_input,
+                    ice_input,
+                    master_input,
+                    trim_input,
+                    qnh_input,
+                    step_flight,
+                )
+                    .chain(),
+                (
+                    detect_landing,
+                    update_aircraft,
+                    update_camera,
+                    update_daynight,
+                    update_engine_audio,
+                    update_instruments,
+                    update_panel_power,
+                    update_nav_lights,
+                    update_papi,
+                    update_menu,
+                    update_classroom,
+                    update_hud,
+                )
+                    .chain(),
             )
                 .chain(),
         )
@@ -694,10 +708,11 @@ fn read_input(
     gamepads: Query<&Gamepad>,
     time: Res<Time>,
     menu: Res<Menu>,
+    classroom: Res<Classroom>,
     mut input: ResMut<FlightInput>,
 ) {
-    if menu.open {
-        return; // menu ouvert : les touches pilotent le menu, pas l'avion
+    if menu.open || classroom.open {
+        return; // menu ou salle de classe ouverts : les touches pilotent l'UI
     }
     let dt = time.delta_secs();
     let rate = 1.8 * dt;
@@ -790,8 +805,14 @@ fn read_input(
 // ---------------------------------------------------------------------------
 // Vol (engine/flight) : pont vers fdm.
 // ---------------------------------------------------------------------------
-fn step_flight(time: Res<Time>, input: Res<FlightInput>, menu: Res<Menu>, mut sim: ResMut<Sim>) {
-    if input.paused || menu.open {
+fn step_flight(
+    time: Res<Time>,
+    input: Res<FlightInput>,
+    menu: Res<Menu>,
+    classroom: Res<Classroom>,
+    mut sim: ResMut<Sim>,
+) {
+    if input.paused || menu.open || classroom.open {
         return;
     }
     let brake = if input.parking { 1.0 } else { 0.0 };
@@ -807,13 +828,38 @@ fn step_flight(time: Res<Time>, input: Res<FlightInput>, menu: Res<Menu>, mut si
     sim.0.step_with_terrain(dt, controls, terrain_height);
 }
 
-/// Détecte le toucher des roues et mémorise le taux de chute (ft/min).
-fn detect_landing(sim: Res<Sim>, mut landing: ResMut<Landing>) {
+/// Détecte le toucher des roues, mémorise le taux de chute (ft/min) et, si le
+/// vol a duré, l'enregistre au backend (carnet de vol / progression).
+fn detect_landing(
+    sim: Res<Sim>,
+    time: Res<Time>,
+    menu: Res<Menu>,
+    session: Res<net::Session>,
+    mut landing: ResMut<Landing>,
+) {
     let now = sim.0.telemetry.on_ground;
+    if !now {
+        landing.air_secs += time.delta_secs();
+    }
     if now && !landing.prev_ground {
         // vertical_speed() est positif vers le haut ; au poser il est négatif.
         let sink = (-sim.0.state.vertical_speed() * 196.850_4).max(0.0);
         landing.last_sink_fpm = Some(sink);
+        // On n'enregistre qu'un vrai vol (pas un rebond au roulage).
+        if landing.air_secs > 10.0 {
+            let code = if menu.chosen_aircraft_code.is_empty() {
+                "C172"
+            } else {
+                &menu.chosen_aircraft_code
+            };
+            session.record_flight(
+                code,
+                &menu.chosen_scenario,
+                (landing.air_secs / 60.0) as f64,
+                Some(sink as f64),
+            );
+        }
+        landing.air_secs = 0.0;
     }
     landing.prev_ground = now;
 }
@@ -1327,6 +1373,7 @@ struct Menu {
     aircraft_idx: usize,
     scenario_idx: usize,
     chosen_aircraft: String,
+    chosen_aircraft_code: String,
     chosen_scenario: String,
 }
 
@@ -1337,6 +1384,7 @@ impl Default for Menu {
             aircraft_idx: 0,
             scenario_idx: 0,
             chosen_aircraft: String::new(),
+            chosen_aircraft_code: String::new(),
             chosen_scenario: String::new(),
         }
     }
@@ -1460,6 +1508,7 @@ fn menu_input(
             .cloned()
             .unwrap_or_else(|| ("Cessna 172 (C172)".to_string(), "C172".to_string()));
         menu.chosen_aircraft = label;
+        menu.chosen_aircraft_code = code.clone();
         menu.chosen_scenario = scenarios.get(menu.scenario_idx.min(ns - 1)).cloned().unwrap_or_default();
         menu.open = false;
 
@@ -1500,6 +1549,332 @@ fn update_menu(
     for mut text in &mut list_q {
         text.0 = s.clone();
     }
+}
+
+// ---------------------------------------------------------------------------
+// Salle de classe (formation) — les cours s'affichent DANS LE JEU. On ouvre
+// l'écran avec T, on choisit une leçon (↑/↓), on lit le cours. Contenu servi
+// par le backend ; secours local hors ligne.
+// ---------------------------------------------------------------------------
+#[derive(Resource, Default)]
+struct Classroom {
+    open: bool,
+    index: usize,
+    // --- Quiz en cours ---
+    quiz_active: bool,
+    quiz_code: String,
+    questions: Vec<LocalQuestion>,
+    q_current: usize,
+    answers: Vec<usize>,
+    finished: bool,
+    score: u32,
+}
+
+/// Question de quiz locale (avec la bonne réponse) pour jouer hors ligne.
+#[derive(Clone)]
+struct LocalQuestion {
+    prompt: String,
+    choices: Vec<String>,
+    correct: usize,
+}
+
+/// Banque de quiz locale, par code de leçon (miroir du seed backend).
+fn quiz_for(code: &str) -> Vec<LocalQuestion> {
+    let q = |prompt: &str, choices: &[&str], correct: usize| LocalQuestion {
+        prompt: prompt.to_string(),
+        choices: choices.iter().map(|s| s.to_string()).collect(),
+        correct,
+    };
+    match code {
+        "aero-portance" => vec![
+            q(
+                "Que se passe-t-il au-delà de l'incidence critique ?",
+                &["La portance augmente encore", "La portance s'effondre (décrochage)", "La traînée disparaît", "Rien de particulier"],
+                1,
+            ),
+            q(
+                "De quoi dépend la pression dynamique ?",
+                &["De la couleur de l'avion", "Du carré de la vitesse-air", "De l'heure de la journée", "Du poids seul"],
+                1,
+            ),
+        ],
+        "meteo-vent" => vec![
+            q(
+                "Un vent debout rend la vitesse-air :",
+                &["Plus faible", "Identique", "Plus élevée", "Nulle"],
+                2,
+            ),
+            q(
+                "Un altimètre mal calé (QNH réglé trop bas) indique une altitude :",
+                &["Exacte", "Plus élevée que la réalité", "Plus faible que la réalité", "Négative"],
+                2,
+            ),
+        ],
+        "proc-ils" => vec![q(
+            "Sur les PAPI, « deux blancs, deux rouges » signifie :",
+            &["Trop haut", "Trop bas", "Sur le plan", "Hors service"],
+            2,
+        )],
+        _ => vec![],
+    }
+}
+
+#[derive(Component)]
+struct ClassroomRoot;
+
+#[derive(Component)]
+struct ClassroomText;
+
+/// Leçons locales de secours quand le backend est injoignable (résumé court).
+fn fallback_lessons() -> Vec<net::LessonDto> {
+    let l = |code: &str, module: &str, title: &str, content: &str, scn: Option<&str>| net::LessonDto {
+        code: code.to_string(),
+        module: module.to_string(),
+        title: title.to_string(),
+        summary: Some(content.to_string()),
+        content: Some(content.to_string()),
+        scenario_code: scn.map(|s| s.to_string()),
+    };
+    vec![
+        l("aero-portance", "AERODYNAMIQUE", "Portance et décrochage",
+          "La portance dépend de la pression dynamique (½·ρ·V²), de la surface alaire et du coefficient de portance, qui croît avec l'incidence jusqu'à une valeur critique. Au-delà, l'écoulement décolle : la portance s'effondre (décrochage). On le repousse en abaissant l'incidence.",
+          Some("FIRST_SOLO")),
+        l("meteo-vent", "METEO", "Vent, QNH et vitesse-air",
+          "Les forces dépendent de la vitesse-air (par rapport à l'air), pas de la vitesse sol : un vent debout l'augmente, un vent arrière la diminue. L'altimètre se cale sur une pression (QNH) ; mal calé, il indique une altitude fausse (~27 ft par hPa).",
+          None),
+        l("sys-moteur", "SYSTEMES", "Moteur, hélice et carburant",
+          "L'hélice transforme la puissance en poussée, qui chute avec la vitesse. Le carburant se consomme selon le régime et allège l'avion ; réservoir vide, c'est la panne sèche. Une panne moteur impose un plané à la finesse maximale.",
+          None),
+        l("proc-ils", "PROCEDURES", "Approche ILS",
+          "L'ILS guide vers la piste : le localizer donne l'alignement, le glide le plan de descente (~3°). On centre la croix de guidage ; les PAPI confirment le plan (deux blancs, deux rouges = sur le plan).",
+          Some("ILS_APPROACH")),
+    ]
+}
+
+/// Leçons à afficher : celles du backend si en ligne, sinon le secours local.
+fn classroom_lessons(backend: &net::Backend) -> Vec<net::LessonDto> {
+    match &backend.status {
+        net::BackendStatus::Online(d) if !d.lessons.is_empty() => d.lessons.clone(),
+        _ => fallback_lessons(),
+    }
+}
+
+fn setup_classroom(mut commands: Commands) {
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::FlexStart,
+                padding: UiRect::all(Val::Px(28.0)),
+                row_gap: Val::Px(14.0),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.04, 0.06, 0.10, 0.94)),
+            Visibility::Hidden,
+            ClassroomRoot,
+        ))
+        .with_children(|p| {
+            p.spawn((
+                Text::new("SALLE DE CLASSE — FORMATION"),
+                TextFont { font_size: 28.0, ..default() },
+                TextColor(Color::srgb(0.95, 0.95, 0.98)),
+            ));
+            p.spawn((
+                Text::new(""),
+                TextFont { font_size: 15.0, ..default() },
+                TextColor(Color::srgb(0.90, 0.92, 0.96)),
+                Node { width: Val::Px(1040.0), ..default() },
+                ClassroomText,
+            ));
+        });
+}
+
+fn classroom_input(
+    keys: Res<ButtonInput<KeyCode>>,
+    menu: Res<Menu>,
+    backend: Res<net::Backend>,
+    session: Res<net::Session>,
+    mut classroom: ResMut<Classroom>,
+) {
+    if menu.open {
+        return; // pas pendant le menu de sélection
+    }
+    if keys.just_pressed(KeyCode::KeyT) {
+        classroom.open = !classroom.open;
+        if !classroom.open {
+            classroom.quiz_active = false; // on quitte : on ferme un quiz en cours
+        }
+    }
+    if !classroom.open {
+        return;
+    }
+
+    let lessons = classroom_lessons(&backend);
+    let n = lessons.len().max(1);
+    let enter = keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter);
+
+    if !classroom.quiz_active {
+        // --- Mode lecture ---
+        if keys.just_pressed(KeyCode::ArrowDown) {
+            classroom.index = (classroom.index + 1) % n;
+        }
+        if keys.just_pressed(KeyCode::ArrowUp) {
+            classroom.index = (classroom.index + n - 1) % n;
+        }
+        if enter {
+            let idx = classroom.index.min(lessons.len().saturating_sub(1));
+            if let Some(l) = lessons.get(idx) {
+                let qs = quiz_for(&l.code);
+                if !qs.is_empty() {
+                    classroom.quiz_code = l.code.clone();
+                    classroom.questions = qs;
+                    classroom.q_current = 0;
+                    classroom.answers.clear();
+                    classroom.finished = false;
+                    classroom.score = 0;
+                    classroom.quiz_active = true;
+                }
+            }
+        }
+    } else if classroom.finished {
+        // --- Écran de résultat : Entrée pour revenir au cours ---
+        if enter {
+            classroom.quiz_active = false;
+        }
+    } else {
+        // --- Quiz en cours : touches 1 à 4 pour répondre ---
+        let pick = if keys.just_pressed(KeyCode::Digit1) {
+            Some(0)
+        } else if keys.just_pressed(KeyCode::Digit2) {
+            Some(1)
+        } else if keys.just_pressed(KeyCode::Digit3) {
+            Some(2)
+        } else if keys.just_pressed(KeyCode::Digit4) {
+            Some(3)
+        } else {
+            None
+        };
+        if let Some(p) = pick {
+            let cur = classroom.q_current;
+            let valid = classroom.questions.get(cur).is_some_and(|q| p < q.choices.len());
+            if valid {
+                classroom.answers.push(p);
+                classroom.q_current += 1;
+                if classroom.q_current >= classroom.questions.len() {
+                    let correct = classroom
+                        .answers
+                        .iter()
+                        .zip(classroom.questions.iter())
+                        .filter(|(a, q)| **a == q.correct)
+                        .count();
+                    let total = classroom.questions.len().max(1);
+                    classroom.score = (100 * correct / total) as u32;
+                    classroom.finished = true;
+                    // Envoi au backend : correction + progression côté serveur.
+                    let answers_i32: Vec<i32> = classroom.answers.iter().map(|&a| a as i32).collect();
+                    session.submit_quiz(&classroom.quiz_code, answers_i32);
+                }
+            }
+        }
+    }
+}
+
+fn update_classroom(
+    classroom: Res<Classroom>,
+    backend: Res<net::Backend>,
+    session: Res<net::Session>,
+    mut root_q: Query<&mut Visibility, With<ClassroomRoot>>,
+    mut text_q: Query<&mut Text, With<ClassroomText>>,
+) {
+    for mut v in &mut root_q {
+        *v = if classroom.open { Visibility::Visible } else { Visibility::Hidden };
+    }
+    if !classroom.open {
+        return;
+    }
+
+    let header = if session.is_authed() {
+        match session.syllabus_pct() {
+            Some(p) => format!("Élève : {} · progression {} %\n\n", session.username(), p),
+            None => format!("Élève : {}\n\n", session.username()),
+        }
+    } else {
+        "Non connecté — la progression n'est pas enregistrée\n\n".to_string()
+    };
+    let body = if classroom.quiz_active {
+        render_quiz(&classroom)
+    } else {
+        render_reading(&classroom, &backend)
+    };
+    let s = format!("{header}{body}");
+
+    for mut text in &mut text_q {
+        text.0 = s.clone();
+    }
+}
+
+/// Mode lecture : liste des leçons + contenu de la leçon sélectionnée.
+fn render_reading(classroom: &Classroom, backend: &net::Backend) -> String {
+    let lessons = classroom_lessons(backend);
+    let idx = classroom.index.min(lessons.len().saturating_sub(1));
+
+    let source = match &backend.status {
+        net::BackendStatus::Online(d) if !d.lessons.is_empty() => "backend",
+        _ => "hors ligne (local)",
+    };
+
+    let mut s = format!("Programme — {} leçon(s) · source : {}\n\n", lessons.len(), source);
+    for (i, l) in lessons.iter().enumerate() {
+        s.push_str(if i == idx { "  ▶ " } else { "     " });
+        s.push_str(&format!("[{}] {}\n", l.module, l.title));
+    }
+    s.push_str("\n──────────────────────────────\n\n");
+    if let Some(l) = lessons.get(idx) {
+        s.push_str(&format!("{}   ·   {}\n\n", l.title, l.module));
+        if let Some(c) = &l.content {
+            s.push_str(c);
+        } else if let Some(su) = &l.summary {
+            s.push_str(su);
+        }
+        if let Some(scn) = &l.scenario_code {
+            s.push_str(&format!("\n\n➤ Exercice pratique : scénario « {} »", scn));
+        }
+        let qn = quiz_for(&l.code).len();
+        if qn > 0 {
+            s.push_str(&format!("\n\n[Entrée] passer le quiz ({} questions)", qn));
+        }
+    }
+    s.push_str("\n\n↑/↓ choisir une leçon      T fermer");
+    s
+}
+
+/// Mode quiz : question courante + choix, ou écran de résultat.
+fn render_quiz(classroom: &Classroom) -> String {
+    if classroom.finished {
+        let passed = classroom.score >= 70;
+        return format!(
+            "QUIZ — {}\n\nRésultat : {} %\n{}\n\nEntrée : revenir au cours      T fermer",
+            classroom.quiz_code,
+            classroom.score,
+            if passed { "✔  Réussi (seuil 70 %)" } else { "✘  Échoué (seuil 70 %)" },
+        );
+    }
+    let total = classroom.questions.len();
+    let cur = classroom.q_current.min(total.saturating_sub(1));
+    let mut s = format!("QUIZ — {}\n\nQuestion {}/{}\n\n", classroom.quiz_code, cur + 1, total);
+    if let Some(q) = classroom.questions.get(cur) {
+        s.push_str(&q.prompt);
+        s.push_str("\n\n");
+        for (i, c) in q.choices.iter().enumerate() {
+            s.push_str(&format!("  {}) {}\n", i + 1, c));
+        }
+    }
+    s.push_str("\nTape le numéro de ta réponse (1-4)      T fermer");
+    s
 }
 
 // ---------------------------------------------------------------------------
@@ -1636,7 +2011,7 @@ fn update_hud(
     };
 
     let txt = format!(
-        "Heure     {:02.0}:{:02.0}\nVitesse   {:>5.0} kt\nAltitude  {:>5.0} ft\nQNH       {:>5.0} hPa\nVario     {:>5.0} ft/min\nCap       {:>5.0} °\nAssiette  {:>5.1} °\nInclin.   {:>5.1} °\nGaz       {:>5.0} %\nVolets    {:>5.0} %\nTrain     {}\nFrein P.  {}\nPoser     {}\n{}{}{}{}{}{}{}{}{}{}{}\n\n↑/↓ tangage  ←/→ roulis  Q/E lacet  Z/X gaz  [ ] trim  , . QNH\nF volets  G train  Espace frein P.  R plein  K moteur  I givre  H dégivrer  M master  C/V vues  Échap pause\nManette : sticks + gâchettes supportés",
+        "Heure     {:02.0}:{:02.0}\nVitesse   {:>5.0} kt\nAltitude  {:>5.0} ft\nQNH       {:>5.0} hPa\nVario     {:>5.0} ft/min\nCap       {:>5.0} °\nAssiette  {:>5.1} °\nInclin.   {:>5.1} °\nGaz       {:>5.0} %\nVolets    {:>5.0} %\nTrain     {}\nFrein P.  {}\nPoser     {}\n{}{}{}{}{}{}{}{}{}{}{}\n\n↑/↓ tangage  ←/→ roulis  Q/E lacet  Z/X gaz  [ ] trim  , . QNH\nF volets  G train  Espace frein P.  R plein  K moteur  I givre  H dégivrer  M master  T cours  C/V vues  Échap pause\nManette : sticks + gâchettes supportés",
         hh,
         mm,
         t.airspeed * MS_TO_KT,

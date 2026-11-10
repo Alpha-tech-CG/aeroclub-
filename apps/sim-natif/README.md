@@ -104,6 +104,20 @@ avec **↑/↓** (avion) et **←/→** (scénario), puis **Entrée** lance le v
 que le menu est ouvert, les commandes et la physique sont gelées ; l'avion et le
 scénario choisis s'affichent ensuite au HUD.
 
+## Salle de classe (formation, dans le jeu)
+
+La touche **T** ouvre la **salle de classe** : le programme (leçons par module,
+servies par le backend ou en secours local hors ligne), la lecture du cours avec
+l'exercice pratique lié, et un **quiz jouable** (**Entrée** pour le lancer,
+touches **1–4** pour répondre, correction et note immédiates, seuil 70 %).
+Objectif : apprendre la théorie et voler au même endroit — tout dans le jeu.
+
+**Progression enregistrée** : au lancement, le jeu s'authentifie auprès du
+backend (identifiants `ACADEMIE_USER`/`ACADEMIE_PASS`, sinon un compte de dev) ;
+chaque **vol** (à l'atterrissage) et chaque **quiz** sont envoyés au backend, et
+l'en-tête de la salle de classe affiche l'élève et son **% d'avancement**. Sans
+backend, le jeu reste jouable (progression non enregistrée).
+
 ## Liaison backend (optionnelle)
 
 Au lancement, `sim-bevy` interroge le backend Java ([`../backend-java`](../backend-java))

@@ -76,8 +76,10 @@ cargo run -p sim-app   # ancien client macroquad (léger, compile vite)
   rendu 2D en surimpression) et **guidage ILS** : approche cap Nord avec croix
   localizer/glide sur l'horizon, ligne LOC/GS au HUD, et **feux PAPI** (rouge/
   blanc selon la pente) près du seuil.
-- ⬜ **Jalon 3** : backend **Java** (Spring Boot, JWT, catalogue, updates
-  différentielles, PostgreSQL).
+- 🟡 **Jalon 3 (fondation posée)** : backend **Java** dans
+  [`../backend-java`](../backend-java) — Spring Boot, auth JWT, catalogue
+  (avions/scénarios), endpoint de mises à jour différentielles, H2 par défaut +
+  profil PostgreSQL. *(à compiler/étoffer : migrations Flyway, progression, CI)*
 - ⬜ **Jalon 4** : monde étendu — plusieurs régions, packs régionaux, LOD avancé,
   villes procédurales, météo dynamique, missions.
 

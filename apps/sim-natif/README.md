@@ -63,6 +63,14 @@ cargo run -p sim-app   # ancien client macroquad (léger, compile vite)
 
 *(Démarrage à l'arrêt sur la piste, frein de parking serré : Z pour les gaz, puis ↓ pour cabrer.)*
 
+## Écran de sélection (au lancement)
+
+Au démarrage, un menu liste les **avions** et **scénarios** du catalogue
+(récupérés du backend, ou liste locale par défaut en mode hors ligne). On choisit
+avec **↑/↓** (avion) et **←/→** (scénario), puis **Entrée** lance le vol. Tant
+que le menu est ouvert, les commandes et la physique sont gelées ; l'avion et le
+scénario choisis s'affichent ensuite au HUD.
+
 ## Liaison backend (optionnelle)
 
 Au lancement, `sim-bevy` interroge le backend Java ([`../backend-java`](../backend-java))

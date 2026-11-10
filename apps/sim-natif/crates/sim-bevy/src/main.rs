@@ -303,14 +303,24 @@ fn main() {
         .insert_resource(GameClock::default())
         .insert_resource(Landing::default())
         .insert_resource(Ils::default())
+        .insert_resource(Menu::default())
         .add_audio_source::<EngineAudio>()
         .add_systems(
             Startup,
-            (setup_world, setup_aircraft, setup_camera, setup_hud, setup_engine_audio, setup_instruments),
+            (
+                setup_world,
+                setup_aircraft,
+                setup_camera,
+                setup_hud,
+                setup_engine_audio,
+                setup_instruments,
+                setup_menu,
+            ),
         )
         .add_systems(
             Update,
             (
+                menu_input,
                 read_input,
                 step_flight,
                 detect_landing,
@@ -320,6 +330,7 @@ fn main() {
                 update_engine_audio,
                 update_instruments,
                 update_papi,
+                update_menu,
                 update_hud,
             )
                 .chain(),
@@ -612,8 +623,12 @@ fn read_input(
     keys: Res<ButtonInput<KeyCode>>,
     gamepads: Query<&Gamepad>,
     time: Res<Time>,
+    menu: Res<Menu>,
     mut input: ResMut<FlightInput>,
 ) {
+    if menu.open {
+        return; // menu ouvert : les touches pilotent le menu, pas l'avion
+    }
     let dt = time.delta_secs();
     let rate = 1.8 * dt;
     let approach = |v: f32, target: f32| -> f32 {
@@ -705,8 +720,8 @@ fn read_input(
 // ---------------------------------------------------------------------------
 // Vol (engine/flight) : pont vers fdm.
 // ---------------------------------------------------------------------------
-fn step_flight(time: Res<Time>, input: Res<FlightInput>, mut sim: ResMut<Sim>) {
-    if input.paused {
+fn step_flight(time: Res<Time>, input: Res<FlightInput>, menu: Res<Menu>, mut sim: ResMut<Sim>) {
+    if input.paused || menu.open {
         return;
     }
     let brake = if input.parking { 1.0 } else { 0.0 };
@@ -1120,6 +1135,178 @@ fn update_papi(
 }
 
 // ---------------------------------------------------------------------------
+// Menu de sélection (au lancement) : liste le catalogue (backend ou local),
+// on choisit un avion + un scénario, Entrée lance le vol. Tant que le menu est
+// ouvert, les commandes et la physique sont gelées (voir read_input/step_flight).
+// ---------------------------------------------------------------------------
+#[derive(Resource)]
+struct Menu {
+    open: bool,
+    aircraft_idx: usize,
+    scenario_idx: usize,
+    chosen_aircraft: String,
+    chosen_scenario: String,
+}
+
+impl Default for Menu {
+    fn default() -> Self {
+        Self {
+            open: true,
+            aircraft_idx: 0,
+            scenario_idx: 0,
+            chosen_aircraft: String::new(),
+            chosen_scenario: String::new(),
+        }
+    }
+}
+
+#[derive(Component)]
+struct MenuRoot;
+
+#[derive(Component)]
+struct MenuList;
+
+fn default_aircraft() -> Vec<String> {
+    vec![
+        "Cessna 172 Skyhawk (C172)".to_string(),
+        "Piper PA-28 (PA28)".to_string(),
+        "Diamond DA40 (DA40)".to_string(),
+    ]
+}
+
+fn default_scenarios() -> Vec<String> {
+    vec![
+        "Tour de piste".to_string(),
+        "Approche ILS".to_string(),
+        "VFR de nuit".to_string(),
+    ]
+}
+
+/// Listes à afficher (avions, scénarios, ligne d'état), selon l'état backend.
+fn catalog_lists(backend: &net::Backend) -> (Vec<String>, Vec<String>, String) {
+    match &backend.status {
+        net::BackendStatus::Online(d) if !d.aircraft.is_empty() => {
+            let ac = d
+                .aircraft
+                .iter()
+                .map(|a| format!("{} ({})", a.name, a.code))
+                .collect();
+            let sc = if d.scenarios.is_empty() {
+                default_scenarios()
+            } else {
+                d.scenarios.iter().map(|s| s.title.clone()).collect()
+            };
+            (ac, sc, format!("backend en ligne — assets v{}", d.latest_asset_version))
+        }
+        net::BackendStatus::Connecting => {
+            (default_aircraft(), default_scenarios(), "connexion au backend…".to_string())
+        }
+        _ => (default_aircraft(), default_scenarios(), "hors ligne — catalogue local".to_string()),
+    }
+}
+
+fn setup_menu(mut commands: Commands) {
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                row_gap: Val::Px(12.0),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.03, 0.05, 0.09, 0.88)),
+            MenuRoot,
+        ))
+        .with_children(|p| {
+            p.spawn((
+                Text::new("ACADÉMIE DE PILOTAGE"),
+                TextFont { font_size: 34.0, ..default() },
+                TextColor(Color::srgb(0.95, 0.95, 0.98)),
+            ));
+            p.spawn((
+                Text::new("Sélection de vol"),
+                TextFont { font_size: 16.0, ..default() },
+                TextColor(Color::srgb(0.70, 0.72, 0.80)),
+            ));
+            p.spawn((
+                Text::new(""),
+                TextFont { font_size: 18.0, ..default() },
+                TextColor(Color::srgb(0.92, 0.92, 0.96)),
+                MenuList,
+            ));
+            p.spawn((
+                Text::new("↑/↓ avion    ←/→ scénario    Entrée : commencer"),
+                TextFont { font_size: 14.0, ..default() },
+                TextColor(Color::srgb(0.70, 0.72, 0.80)),
+            ));
+        });
+}
+
+fn menu_input(keys: Res<ButtonInput<KeyCode>>, backend: Res<net::Backend>, mut menu: ResMut<Menu>) {
+    if !menu.open {
+        return;
+    }
+    let (aircraft, scenarios, _) = catalog_lists(&backend);
+    let (na, ns) = (aircraft.len().max(1), scenarios.len().max(1));
+
+    if keys.just_pressed(KeyCode::ArrowDown) {
+        menu.aircraft_idx = (menu.aircraft_idx + 1) % na;
+    }
+    if keys.just_pressed(KeyCode::ArrowUp) {
+        menu.aircraft_idx = (menu.aircraft_idx + na - 1) % na;
+    }
+    if keys.just_pressed(KeyCode::ArrowRight) {
+        menu.scenario_idx = (menu.scenario_idx + 1) % ns;
+    }
+    if keys.just_pressed(KeyCode::ArrowLeft) {
+        menu.scenario_idx = (menu.scenario_idx + ns - 1) % ns;
+    }
+
+    if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter) {
+        menu.chosen_aircraft = aircraft.get(menu.aircraft_idx.min(na - 1)).cloned().unwrap_or_default();
+        menu.chosen_scenario = scenarios.get(menu.scenario_idx.min(ns - 1)).cloned().unwrap_or_default();
+        menu.open = false;
+    }
+}
+
+fn update_menu(
+    menu: Res<Menu>,
+    backend: Res<net::Backend>,
+    mut root_q: Query<&mut Visibility, With<MenuRoot>>,
+    mut list_q: Query<&mut Text, With<MenuList>>,
+) {
+    for mut v in &mut root_q {
+        *v = if menu.open { Visibility::Visible } else { Visibility::Hidden };
+    }
+    if !menu.open {
+        return;
+    }
+
+    let (aircraft, scenarios, status) = catalog_lists(&backend);
+    let mut s = String::from("AVIONS\n");
+    for (i, name) in aircraft.iter().enumerate() {
+        s.push_str(if i == menu.aircraft_idx { "  ▶ " } else { "     " });
+        s.push_str(name);
+        s.push('\n');
+    }
+    s.push_str("\nSCÉNARIOS\n");
+    for (i, name) in scenarios.iter().enumerate() {
+        s.push_str(if i == menu.scenario_idx { "  ▶ " } else { "     " });
+        s.push_str(name);
+        s.push('\n');
+    }
+    s.push_str(&format!("\n{status}"));
+
+    for mut text in &mut list_q {
+        text.0 = s.clone();
+    }
+}
+
+// ---------------------------------------------------------------------------
 // HUD (engine/ui).
 // ---------------------------------------------------------------------------
 fn setup_hud(mut commands: Commands) {
@@ -1144,6 +1331,7 @@ fn update_hud(
     landing: Res<Landing>,
     ils: Res<Ils>,
     backend: Res<net::Backend>,
+    menu: Res<Menu>,
     mut q: Query<&mut Text, With<HudText>>,
 ) {
     const MS_TO_KT: f32 = 1.943_84;
@@ -1198,8 +1386,14 @@ fn update_hud(
         net::BackendStatus::Offline(_) => "\nBackend   hors ligne (jeu jouable)".to_string(),
     };
 
+    let vol_line = if !menu.open && !menu.chosen_aircraft.is_empty() {
+        format!("\nVol       {} · {}", menu.chosen_aircraft, menu.chosen_scenario)
+    } else {
+        String::new()
+    };
+
     let txt = format!(
-        "Heure     {:02.0}:{:02.0}\nVitesse   {:>5.0} kt\nAltitude  {:>5.0} ft\nVario     {:>5.0} ft/min\nCap       {:>5.0} °\nAssiette  {:>5.1} °\nInclin.   {:>5.1} °\nGaz       {:>5.0} %\nVolets    {:>5.0} %\nTrain     {}\nFrein P.  {}\nPoser     {}\n{}{}{}\n\n↑/↓ tangage  ←/→ roulis  Q/E lacet  Z/X gaz\nF volets  G train  Espace frein P.  C/V vues  Échap pause\nManette : sticks + gâchettes supportés",
+        "Heure     {:02.0}:{:02.0}\nVitesse   {:>5.0} kt\nAltitude  {:>5.0} ft\nVario     {:>5.0} ft/min\nCap       {:>5.0} °\nAssiette  {:>5.1} °\nInclin.   {:>5.1} °\nGaz       {:>5.0} %\nVolets    {:>5.0} %\nTrain     {}\nFrein P.  {}\nPoser     {}\n{}{}{}{}\n\n↑/↓ tangage  ←/→ roulis  Q/E lacet  Z/X gaz\nF volets  G train  Espace frein P.  C/V vues  Échap pause\nManette : sticks + gâchettes supportés",
         hh,
         mm,
         t.airspeed * MS_TO_KT,
@@ -1216,6 +1410,7 @@ fn update_hud(
         etat,
         ils_line,
         backend_line,
+        vol_line,
     );
 
     for mut text in &mut q {

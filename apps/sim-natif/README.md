@@ -118,9 +118,10 @@ ACADEMIE_BACKEND_URL=http://mon-serveur:8080 cargo run -p sim-bevy
   3D, terrain relief, caméras cockpit/externe, contrôles clavier, HUD. *(fait, à
   enrichir : manette, ciel atmosphérique, cycle jour/nuit, chunks + LOD)*
 - ✅ **Jalon 2** : aéroport & atterrissage — taxiways, terminal, feux de piste,
-  détection du toucher (taux de chute noté), **son moteur synthétisé** (régime
-  et volume suivent les gaz/la vitesse ; aucun fichier audio externe → zéro
-  problème de licence), **instruments de cockpit** (le « six-pack » :
+  détection du toucher (taux de chute noté), **son moteur synthétisé** (suit le
+  régime réel : se coupe en panne moteur / panne sèche, moulinet hélice en
+  plané ; aucun fichier audio externe → zéro problème de licence), **instruments
+  de cockpit** (le « six-pack » :
   anémomètre, horizon artificiel, altimètre 2 aiguilles, variomètre, compas —
   rendu 2D en surimpression) et **guidage ILS** : approche cap Nord avec croix
   localizer/glide sur l'horizon, ligne LOC/GS au HUD, et **feux PAPI** (rouge/

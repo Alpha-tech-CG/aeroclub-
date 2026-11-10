@@ -848,15 +848,24 @@ fn update_engine_audio(
         return;
     };
 
-    // Régime perçu : gaz (dominant) + un peu de vitesse air (effet hélice en vol).
-    let airflow = (sim.0.telemetry.airspeed / 90.0).clamp(0.0, 1.0);
-    let rpm = (input.throttle * 0.85 + airflow * 0.15).clamp(0.0, 1.0);
-    // Même au ralenti le moteur tourne (0.18) ; plein régime = 1.0.
-    let idle = 0.18;
-    let level = idle + (1.0 - idle) * rpm;
+    let t = &sim.0.telemetry;
+    let airflow = (t.airspeed / 90.0).clamp(0.0, 1.0);
 
-    let target_speed = 0.7 + 1.1 * level; // hauteur : ~0.7 (ralenti) → ~1.8 (plein gaz)
-    let target_vol = if input.paused { 0.0 } else { 0.12 + 0.5 * level };
+    // Régime moteur AUDIBLE = régime disponible (0 en panne / panne sèche) × gaz.
+    // Même au ralenti (gaz 0) un moteur qui tourne fait du bruit (0.25).
+    let power = if t.out_of_fuel { 0.0 } else { sim.0.engine_power() };
+    let engine_rpm = power * (0.25 + 0.75 * input.throttle);
+    // Hélice en moulinet : léger souffle encore audible moteur coupé, en vol.
+    let windmill = 0.10 * airflow * (1.0 - power);
+    let level = (engine_rpm + windmill).clamp(0.0, 1.0);
+
+    let target_speed = 0.6 + 1.2 * level; // hauteur : ~0.6 (coupé) → ~1.8 (plein gaz)
+    // Silence total à l'arrêt moteur coupé ; sinon volume proportionnel.
+    let target_vol = if input.paused || level < 0.01 {
+        0.0
+    } else {
+        0.08 + 0.55 * level
+    };
 
     // Lissage exponentiel : évite les sauts brusques de hauteur/volume.
     let speed = sink.speed() + (target_speed - sink.speed()) * 0.08;

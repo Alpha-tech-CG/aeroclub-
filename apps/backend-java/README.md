@@ -49,6 +49,12 @@ mvn spring-boot:run
 | POST | `/api/me/flights` | **JWT** | enregistre un vol au carnet |
 | GET | `/api/me/flights` | **JWT** | carnet de vol du pilote |
 | GET | `/api/me/flights/stats` | **JWT** | synthèse (heures, scénarios, meilleur poser) |
+| GET | `/api/catalog/lessons` | public | programme : liste des leçons |
+| GET | `/api/catalog/lessons/{code}` | public | détail d'une leçon |
+| GET | `/api/catalog/lessons/{code}/quiz` | public | questions du quiz (sans réponses) |
+| POST | `/api/me/lessons/{code}/complete` | **JWT** | valide une leçon |
+| POST | `/api/me/lessons/{code}/quiz` | **JWT** | passe le quiz (corrige + note) |
+| GET | `/api/me/syllabus` | **JWT** | cursus de l'élève + % d'avancement |
 | GET | `/api/catalog/aircraft` | public | liste des avions |
 | GET | `/api/catalog/scenarios` | public | liste des scénarios |
 | GET | `/api/updates/manifest?sinceVersion=N` | public | delta d'assets depuis la version N |
@@ -77,6 +83,14 @@ curl -s -X POST http://localhost:8080/api/me/flights \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"aircraftCode":"C172","scenarioCode":"FIRST_SOLO","durationMinutes":18.5,"landingSinkFpm":140}'
 curl -s http://localhost:8080/api/me/flights/stats -H "Authorization: Bearer $TOKEN"
+
+# Programme (public) puis cursus et quiz (connecté)
+curl -s http://localhost:8080/api/catalog/lessons
+curl -s http://localhost:8080/api/catalog/lessons/aero-portance/quiz
+curl -s -X POST http://localhost:8080/api/me/lessons/aero-portance/quiz \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"answers":[1,1]}'
+curl -s http://localhost:8080/api/me/syllabus -H "Authorization: Bearer $TOKEN"
 ```
 
 ## Mises à jour différentielles
@@ -112,7 +126,9 @@ apps/backend-java/
     │   ├── auth/        AuthController (register/login)
     │   ├── catalog/     Aircraft, Scenario (+ repos, CatalogController)
     │   ├── updates/     AssetVersion (+ repo, UpdateController)
-    │   ├── progression/ FlightLog (+ repo, ProgressionController /api/me/flights)
+    │   ├── content/     Lesson, QuizQuestion (+ repos, LessonController)
+    │   ├── progression/ FlightLog, LessonProgress (+ repos, ProgressionController,
+    │   │                SyllabusController : /api/me/flights, /api/me/syllabus)
     │   └── common/      ApiExceptionHandler
     └── resources/
         ├── application.yml   (H2 par défaut, profil postgres)

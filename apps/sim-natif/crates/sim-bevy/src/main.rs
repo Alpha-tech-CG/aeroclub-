@@ -1,0 +1,437 @@
+//! sim-bevy — client de jeu Bevy (rendu wgpu) par-dessus le coeur de vol `fdm`.
+//!
+//! Migration du prototype macroquad vers **Bevy + wgpu**, comme demandé par la
+//! spécification. La physique reste dans le crate `fdm` (aucune logique de vol
+//! ici) ; ce binaire ne fait que : lire les entrées → faire avancer `fdm` →
+//! afficher le monde, l'avion et le HUD.
+//!
+//! Sections (correspondance avec les modules de la spec) :
+//!   - monde / rendu   → `engine/world` + `engine/renderer`
+//!   - vol             → `engine/flight` (pont vers `fdm`)
+//!   - entrées         → `engine/input`
+//!   - caméra          → `engine/renderer`
+//!   - HUD             → `engine/ui`
+//!
+//! Repères : `fdm` travaille en NED (X Nord, Y Est, Z Bas). Bevi est en Y-haut,
+//! avant = -Z. La conversion se fait dans `ned_to_bevy`.
+
+use bevy::prelude::*;
+use bevy::render::mesh::{Indices, PrimitiveTopology};
+use bevy::render::render_asset::RenderAssetUsages;
+use fdm::{Aircraft, Controls, Simulation, State};
+
+// ---------------------------------------------------------------------------
+// Conversion de repère NED -> Bevy (Est = X, altitude = Y, Nord = Z).
+// ---------------------------------------------------------------------------
+fn ned_to_bevy(v: [f32; 3]) -> Vec3 {
+    Vec3::new(v[1], -v[2], v[0])
+}
+
+// ---------------------------------------------------------------------------
+// Terrain (engine/world) : relief procédural, MÊME fonction que la physique.
+// ---------------------------------------------------------------------------
+fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Altitude du sol (m) à une position horizontale (nord, est).
+fn terrain_height(north: f32, east: f32) -> f32 {
+    let h = 28.0 * (north * 0.0016).sin() * (east * 0.0013).cos()
+        + 12.0 * ((north + east) * 0.0032).sin()
+        + 6.0 * (north * 0.006).cos() * (east * 0.005).sin();
+    let d = (north * north + east * east).sqrt();
+    let flat = smoothstep(300.0, 700.0, d); // aéroport plat autour de l'origine
+    (h * flat).max(0.0)
+}
+
+fn terrain_color(elev: f32) -> [f32; 4] {
+    let t = (elev / 45.0).clamp(0.0, 1.0);
+    let (lo, hi, k) = if t < 0.5 {
+        ([0.26, 0.45, 0.24], [0.45, 0.38, 0.26], t * 2.0)
+    } else {
+        ([0.45, 0.38, 0.26], [0.78, 0.78, 0.80], (t - 0.5) * 2.0)
+    };
+    let c = |a: f32, b: f32| a + (b - a) * k;
+    [c(lo[0], hi[0]), c(lo[1], hi[1]), c(lo[2], hi[2]), 1.0]
+}
+
+/// Construit un pavé de terrain 4 km × 4 km centré sur l'origine (1 chunk).
+fn build_terrain_mesh() -> Mesh {
+    const N: usize = 200; // cellules par côté
+    const SPAN: f32 = 4000.0;
+    let cell = SPAN / N as f32;
+    let half = SPAN / 2.0;
+
+    let mut positions = Vec::with_capacity((N + 1) * (N + 1));
+    let mut normals = Vec::with_capacity((N + 1) * (N + 1));
+    let mut colors = Vec::with_capacity((N + 1) * (N + 1));
+
+    for j in 0..=N {
+        for i in 0..=N {
+            let east = -half + i as f32 * cell;
+            let north = -half + j as f32 * cell;
+            let elev = terrain_height(north, east);
+            positions.push([east, elev, north]);
+            colors.push(terrain_color(elev));
+            // Normale par gradient du relief (différences finies).
+            let d = 2.0;
+            let dh_de = (terrain_height(north, east + d) - terrain_height(north, east - d)) / (2.0 * d);
+            let dh_dn = (terrain_height(north + d, east) - terrain_height(north - d, east)) / (2.0 * d);
+            let n = Vec3::new(-dh_de, 1.0, -dh_dn).normalize();
+            normals.push([n.x, n.y, n.z]);
+        }
+    }
+
+    let mut indices = Vec::with_capacity(N * N * 6);
+    let w = (N + 1) as u32;
+    for j in 0..N as u32 {
+        for i in 0..N as u32 {
+            let a = j * w + i;
+            let (b, c, d) = (a + 1, a + w, a + w + 1);
+            indices.extend_from_slice(&[a, c, b, b, c, d]);
+        }
+    }
+
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
+}
+
+// ---------------------------------------------------------------------------
+// Ressources & composants.
+// ---------------------------------------------------------------------------
+#[derive(Resource)]
+struct Sim(Simulation);
+
+/// État des commandes + options (train, frein de parking, caméra, pause).
+#[derive(Resource)]
+struct FlightInput {
+    elevator: f32,
+    aileron: f32,
+    rudder: f32,
+    throttle: f32,
+    flaps: f32,
+    parking: bool,
+    gear_down: bool,
+    cockpit_view: bool,
+    paused: bool,
+}
+
+impl Default for FlightInput {
+    fn default() -> Self {
+        Self {
+            elevator: 0.0,
+            aileron: 0.0,
+            rudder: 0.0,
+            throttle: 0.0,
+            flaps: 0.0,
+            parking: true, // on démarre frein de parking serré
+            gear_down: true,
+            cockpit_view: false,
+            paused: false,
+        }
+    }
+}
+
+#[derive(Component)]
+struct AircraftRoot;
+
+#[derive(Component)]
+struct ChaseCam;
+
+#[derive(Component)]
+struct HudText;
+
+// ---------------------------------------------------------------------------
+// Application.
+// ---------------------------------------------------------------------------
+fn main() {
+    App::new()
+        .add_plugins(DefaultPlugins.set(WindowPlugin {
+            primary_window: Some(Window {
+                title: "Académie de Pilotage — Simulateur (Bevy/wgpu)".into(),
+                resolution: (1280.0_f32, 760.0_f32).into(),
+                ..default()
+            }),
+            ..default()
+        }))
+        .insert_resource(ClearColor(Color::srgb(0.52, 0.70, 0.95)))
+        .insert_resource(AmbientLight { color: Color::WHITE, brightness: 400.0 })
+        .insert_resource(Sim(Simulation::new(Aircraft::cessna_172(), State::on_ground())))
+        .insert_resource(FlightInput::default())
+        .add_systems(Startup, (setup_world, setup_aircraft, setup_camera, setup_hud))
+        .add_systems(
+            Update,
+            (read_input, step_flight, update_aircraft, update_camera, update_hud).chain(),
+        )
+        .run();
+}
+
+// ---------------------------------------------------------------------------
+// Monde (engine/world + renderer).
+// ---------------------------------------------------------------------------
+fn setup_world(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    // Soleil.
+    commands.spawn((
+        DirectionalLight { illuminance: 11000.0, shadows_enabled: true, ..default() },
+        Transform::from_rotation(Quat::from_euler(EulerRot::XYZ, -0.9, 0.6, 0.0)),
+    ));
+
+    // Terrain en relief (couleurs par sommet → matériau blanc qui les laisse passer).
+    let terrain_mat = materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        perceptual_roughness: 0.95,
+        ..default()
+    });
+    commands.spawn((
+        Mesh3d(meshes.add(build_terrain_mesh())),
+        MeshMaterial3d(terrain_mat),
+        Transform::default(),
+    ));
+
+    // Piste (bande sombre Nord-Sud à l'origine).
+    let runway_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.16, 0.16, 0.18),
+        perceptual_roughness: 1.0,
+        ..default()
+    });
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(15.0, 0.2, 600.0))),
+        MeshMaterial3d(runway_mat),
+        Transform::from_xyz(0.0, 0.1, 0.0),
+    ));
+}
+
+// ---------------------------------------------------------------------------
+// Avion (rendu) : un petit modèle 3D en primitives, nez vers -Z (avant Bevy).
+// ---------------------------------------------------------------------------
+fn setup_aircraft(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let body = materials.add(Color::srgb(0.92, 0.86, 0.20));
+    let wing = materials.add(Color::srgb(0.30, 0.55, 0.85));
+    let tail = materials.add(Color::srgb(0.85, 0.45, 0.20));
+
+    commands
+        .spawn((Transform::from_xyz(0.0, 1.5, 0.0), Visibility::default(), AircraftRoot))
+        .with_children(|p| {
+            // Fuselage (longueur le long de Z, nez vers -Z).
+            p.spawn((
+                Mesh3d(meshes.add(Cuboid::new(1.1, 1.1, 6.0))),
+                MeshMaterial3d(body.clone()),
+                Transform::default(),
+            ));
+            // Nez.
+            p.spawn((
+                Mesh3d(meshes.add(Cuboid::new(0.8, 0.8, 1.2))),
+                MeshMaterial3d(body.clone()),
+                Transform::from_xyz(0.0, 0.0, -3.2),
+            ));
+            // Ailes.
+            p.spawn((
+                Mesh3d(meshes.add(Cuboid::new(11.0, 0.18, 1.6))),
+                MeshMaterial3d(wing.clone()),
+                Transform::from_xyz(0.0, 0.3, -0.3),
+            ));
+            // Stabilisateur horizontal (vers l'arrière = +Z).
+            p.spawn((
+                Mesh3d(meshes.add(Cuboid::new(4.0, 0.15, 1.0))),
+                MeshMaterial3d(tail.clone()),
+                Transform::from_xyz(0.0, 0.2, 2.7),
+            ));
+            // Dérive.
+            p.spawn((
+                Mesh3d(meshes.add(Cuboid::new(0.15, 1.8, 1.0))),
+                MeshMaterial3d(tail.clone()),
+                Transform::from_xyz(0.0, 1.0, 2.7),
+            ));
+        });
+}
+
+fn update_aircraft(sim: Res<Sim>, mut q: Query<&mut Transform, With<AircraftRoot>>) {
+    let st = &sim.0.state;
+    let pos = ned_to_bevy(st.position_arr());
+    let fwd = ned_to_bevy(st.forward());
+    let up = ned_to_bevy(st.up_dir());
+    for mut t in &mut q {
+        t.translation = pos;
+        t.look_to(fwd, up); // le nez (-Z) s'aligne sur l'axe avant de l'avion
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Caméra (poursuite externe ou cockpit).
+// ---------------------------------------------------------------------------
+fn setup_camera(mut commands: Commands) {
+    commands.spawn((
+        Camera3d::default(),
+        Transform::from_xyz(0.0, 8.0, 25.0).looking_at(Vec3::new(0.0, 1.5, 0.0), Vec3::Y),
+        ChaseCam,
+    ));
+}
+
+fn update_camera(
+    sim: Res<Sim>,
+    input: Res<FlightInput>,
+    mut q: Query<&mut Transform, With<ChaseCam>>,
+) {
+    let st = &sim.0.state;
+    let pos = ned_to_bevy(st.position_arr());
+    let fwd = ned_to_bevy(st.forward());
+    let up = ned_to_bevy(st.up_dir());
+    for mut t in &mut q {
+        if input.cockpit_view {
+            t.translation = pos + fwd * 1.2 + up * 1.0;
+            t.look_to(fwd, up);
+        } else {
+            t.translation = pos - fwd * 22.0 + up * 7.0;
+            t.look_at(pos + fwd * 6.0, up);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Entrées (engine/input). Mapping des contrôles de la spec.
+// ---------------------------------------------------------------------------
+fn read_input(keys: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut input: ResMut<FlightInput>) {
+    let dt = time.delta_secs();
+    let rate = 1.8 * dt;
+
+    let approach = |v: f32, target: f32| -> f32 {
+        if v < target {
+            (v + rate).min(target)
+        } else {
+            (v - rate).max(target)
+        }
+    };
+
+    // Tangage ↑/↓ (cabrer = ↓ = +), Roulis ←/→, Lacet Q/E.
+    let e_tgt = keys.pressed(KeyCode::ArrowDown) as i32 as f32 - keys.pressed(KeyCode::ArrowUp) as i32 as f32;
+    input.elevator = approach(input.elevator, e_tgt);
+    let a_tgt = keys.pressed(KeyCode::ArrowRight) as i32 as f32 - keys.pressed(KeyCode::ArrowLeft) as i32 as f32;
+    input.aileron = approach(input.aileron, a_tgt);
+    let r_tgt = keys.pressed(KeyCode::KeyE) as i32 as f32 - keys.pressed(KeyCode::KeyQ) as i32 as f32;
+    input.rudder = approach(input.rudder, r_tgt);
+
+    // Gaz Z/X.
+    if keys.pressed(KeyCode::KeyZ) {
+        input.throttle = (input.throttle + 0.5 * dt).min(1.0);
+    }
+    if keys.pressed(KeyCode::KeyX) {
+        input.throttle = (input.throttle - 0.5 * dt).max(0.0);
+    }
+
+    // Volets F (crantés 0 → 0.5 → 1 → 0).
+    if keys.just_pressed(KeyCode::KeyF) {
+        input.flaps = match input.flaps {
+            f if f < 0.25 => 0.5,
+            f if f < 0.75 => 1.0,
+            _ => 0.0,
+        };
+    }
+
+    // Train G, frein de parking Espace, vues C/V, pause Échap.
+    if keys.just_pressed(KeyCode::KeyG) {
+        input.gear_down = !input.gear_down;
+    }
+    if keys.just_pressed(KeyCode::Space) {
+        input.parking = !input.parking;
+    }
+    if keys.just_pressed(KeyCode::KeyC) {
+        input.cockpit_view = true;
+    }
+    if keys.just_pressed(KeyCode::KeyV) {
+        input.cockpit_view = false;
+    }
+    if keys.just_pressed(KeyCode::Escape) {
+        input.paused = !input.paused;
+    }
+
+    // Dès qu'on met les gaz, on relâche le frein de parking.
+    if input.throttle > 0.05 {
+        input.parking = false;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Vol (engine/flight) : pont vers fdm.
+// ---------------------------------------------------------------------------
+fn step_flight(time: Res<Time>, input: Res<FlightInput>, mut sim: ResMut<Sim>) {
+    if input.paused {
+        return;
+    }
+    let brake = if input.parking { 1.0 } else { 0.0 };
+    let controls = Controls {
+        elevator: input.elevator,
+        aileron: input.aileron,
+        rudder: input.rudder,
+        throttle: input.throttle,
+        flaps: input.flaps,
+        brake,
+    };
+    let dt = time.delta_secs().min(1.0 / 20.0);
+    sim.0.step_with_terrain(dt, controls, terrain_height);
+}
+
+// ---------------------------------------------------------------------------
+// HUD (engine/ui).
+// ---------------------------------------------------------------------------
+fn setup_hud(mut commands: Commands) {
+    commands.spawn((
+        Text::new("HUD"),
+        TextFont { font_size: 20.0, ..default() },
+        TextColor(Color::WHITE),
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(12.0),
+            left: Val::Px(12.0),
+            ..default()
+        },
+        HudText,
+    ));
+}
+
+fn update_hud(sim: Res<Sim>, input: Res<FlightInput>, mut q: Query<&mut Text, With<HudText>>) {
+    const MS_TO_KT: f32 = 1.943_84;
+    const M_TO_FT: f32 = 3.280_84;
+    const MS_TO_FPM: f32 = 196.850_4;
+    let s = &sim.0.state;
+    let t = &sim.0.telemetry;
+
+    let etat = if t.stalled {
+        "DÉCROCHAGE"
+    } else if t.on_ground {
+        "AU SOL"
+    } else {
+        "EN VOL"
+    };
+
+    let txt = format!(
+        "Vitesse   {:>5.0} kt\nAltitude  {:>5.0} ft\nVario     {:>5.0} ft/min\nCap       {:>5.0} °\nAssiette  {:>5.1} °\nInclin.   {:>5.1} °\nGaz       {:>5.0} %\nVolets    {:>5.0} %\nTrain     {}\nFrein P.  {}\n{}\n\n↑/↓ tangage  ←/→ roulis  Q/E lacet  Z/X gaz\nF volets  G train  Espace frein P.  C/V vues  Échap pause",
+        t.airspeed * MS_TO_KT,
+        s.altitude() * M_TO_FT,
+        s.vertical_speed() * MS_TO_FPM,
+        s.heading_deg(),
+        s.pitch_deg(),
+        s.roll_deg(),
+        input.throttle * 100.0,
+        input.flaps * 100.0,
+        if input.gear_down { "SORTI" } else { "RENTRÉ" },
+        if input.parking { "SERRÉ" } else { "relâché" },
+        etat,
+    );
+
+    for mut text in &mut q {
+        text.0 = txt.clone();
+    }
+}

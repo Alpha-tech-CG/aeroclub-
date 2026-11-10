@@ -1,0 +1,10 @@
+[package]
+name = "sim-bevy"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Client de jeu Bevy (rendu wgpu) par-dessus le coeur de vol fdm"
+
+[dependencies]
+fdm = { path = "../fdm" }
+bevy = "0.15"

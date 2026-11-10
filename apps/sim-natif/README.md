@@ -14,9 +14,14 @@ réellement**.
 apps/sim-natif/
 ├── crates/
 │   ├── fdm/        ← LE CŒUR : modèle de vol (physique), zéro rendu, testé
-│   └── sim-app/    ← fenêtre 3D + instruments (macroquad), par-dessus fdm
+│   ├── sim-bevy/   ← client Bevy + wgpu (cible spec) : terrain 3D, avion, caméras, HUD
+│   └── sim-app/    ← ancien prototype macroquad (conservé comme référence)
 └── Cargo.toml      ← workspace
 ```
+
+> La spécification (`nouvelle restructurtaion.txt`) vise un moteur **Bevy + wgpu**.
+> `sim-bevy` est le client aligné sur cette cible ; `sim-app` (macroquad) reste
+> comme première maquette. Les deux réutilisent le **même** crate `fdm`.
 
 La séparation est volontaire et reproduit celle d'un vrai simulateur : d'un côté
 le **moteur de vol** (forces, moments, intégration), de l'autre le **rendu**. On
@@ -37,34 +42,40 @@ toute seule (`cargo test -p fdm`, instantané, sans ouvrir de fenêtre).
 
 ```bash
 cd apps/sim-natif
-cargo test -p fdm     # vérifie la physique (rapide)
-cargo run -p sim-app  # ouvre la fenêtre 3D (1re compilation plus longue)
+cargo test -p fdm      # vérifie la physique (rapide)
+cargo run -p sim-bevy  # client Bevy/wgpu (1re compilation longue : ~15 min)
+cargo run -p sim-app   # ancien client macroquad (léger, compile vite)
 ```
 
-## Commandes (clavier)
+## Commandes — client Bevy (mapping de la spec)
 
 | Action | Touches |
 | --- | --- |
 | Tangage (piquer / cabrer) | ↑ / ↓ |
 | Roulis (gauche / droite) | ← / → |
-| Lacet (palonnier) | A / D |
-| Gaz (plus / moins) | W / S |
-| Pause | Espace |
-| Réinitialiser | R |
-| Quitter | Échap |
+| Lacet (palonnier) | Q / E |
+| Gaz (plus / moins) | Z / X |
+| Volets (crantés) | F |
+| Train (sorti/rentré) | G |
+| Frein de parking | Espace |
+| Vue cockpit / externe | C / V |
+| Pause | Échap |
 
-*(Positions type QWERTY ; le mappage est trivial à changer dans `sim-app/src/main.rs`.)*
+*(Démarrage à l'arrêt sur la piste, frein de parking serré : Z pour les gaz, puis ↓ pour cabrer.)*
 
-## Feuille de route (prochaines étapes)
+## Feuille de route (jalons de la spec)
 
-1. **Fidélité physique** : train d'atterrissage + effet de sol + roulage, volets,
-   vent/turbulence, compte-tours moteur réaliste, meilleure courbe d'hélice.
-2. **Rendu** : vrai modèle 3D d'avion, cockpit, terrain avec relief (tuiles),
-   horizon artificiel et instruments dessinés.
-3. **Moteur « sérieux »** : migrer `sim-app` vers **Bevy** (ECS, wgpu) pour viser
-   un vrai moteur de jeu, en gardant `fdm` intact.
-4. **Pont avec la plateforme** : rejouer la télémétrie `fdm` dans l'Académie
-   (débriefing IA), ou utiliser `fdm` comme modèle de repli du navigateur.
+- ✅ **Jalon 1 (en cours)** : vol au-dessus d'une région — fenêtre Bevy/wgpu, avion
+  3D, terrain relief, caméras cockpit/externe, contrôles clavier, HUD. *(fait, à
+  enrichir : manette, ciel atmosphérique, cycle jour/nuit, chunks + LOD)*
+- 🟡 **Jalon 2** : aéroport & atterrissage — taxiways, terminal, feux, son moteur.
+- ⬜ **Jalon 3** : backend **Java** (Spring Boot, JWT, catalogue, updates
+  différentielles, PostgreSQL).
+- ⬜ **Jalon 4** : monde étendu — plusieurs régions, packs régionaux, LOD avancé,
+  villes procédurales, météo dynamique, missions.
+
+Physique (`fdm`) à approfondir : vent/turbulence, givrage, pannes, systèmes
+(électrique, carburant), instruments réalistes — cf. §6.3 « Phase 2 » de la spec.
 
 ## Pourquoi Rust + ce découpage ?
 

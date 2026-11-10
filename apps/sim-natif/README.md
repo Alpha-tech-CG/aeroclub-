@@ -55,7 +55,8 @@ toute seule (`cargo test -p fdm`, instantané, sans ouvrir de fenêtre).
   sublimation ou dégivreur (testé). **I** conditions givrantes, **H** dégivrer.
 - **Système électrique** : batterie + alternateur (entraîné par le moteur) +
   master (**M**). Bus coupé (master off ou batterie vide moteur arrêté) → les
-  **instruments s'éteignent** côté client (testé).
+  **instruments s'éteignent** et les **feux de navigation** (rouge/vert/blanc +
+  balise clignotante) s'éteignent côté client (testé côté fdm).
 - **Trim** : compensateur de profondeur qui décale le neutre pour tenir une
   assiette mains lâchées (testé). **[** piqueur, **]** cabreur.
 - **Effet de sol** : près du sol (modèle de McCormick selon hauteur/envergure),

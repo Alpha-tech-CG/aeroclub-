@@ -154,6 +154,15 @@ impl Default for FlightInput {
 #[derive(Component)]
 struct AircraftRoot;
 
+/// Feu de navigation (fixe) : couleur émissive quand le bus électrique est sous
+/// tension, éteint sinon.
+#[derive(Component)]
+struct NavLight(LinearRgba);
+
+/// Balise anticollision (flash) sur le dos : clignote quand l'élec est active.
+#[derive(Component)]
+struct Beacon(LinearRgba);
+
 #[derive(Component)]
 struct ChaseCam;
 
@@ -347,6 +356,7 @@ fn main() {
                 update_engine_audio,
                 update_instruments,
                 update_panel_power,
+                update_nav_lights,
                 update_papi,
                 update_menu,
                 update_hud,
@@ -547,6 +557,48 @@ fn setup_aircraft(
                 Mesh3d(meshes.add(Cuboid::new(0.15, 1.8, 1.0))),
                 MeshMaterial3d(tail.clone()),
                 Transform::from_xyz(0.0, 1.0, 2.7),
+            ));
+
+            // --- Feux de navigation (allumés par le système électrique). ---
+            // Nez vers -Z : aile gauche = -X (rouge), aile droite = +X (vert),
+            // arrière = +Z (blanc), balise sur le dos (rouge clignotant).
+            let red = LinearRgba::rgb(6.0, 0.1, 0.1);
+            let green = LinearRgba::rgb(0.1, 6.0, 0.1);
+            let white = LinearRgba::rgb(5.0, 5.0, 5.0);
+            let beacon = LinearRgba::rgb(9.0, 0.3, 0.3);
+            let bulb = meshes.add(Cuboid::new(0.3, 0.3, 0.3));
+
+            let mut light = |emissive: LinearRgba| {
+                materials.add(StandardMaterial {
+                    base_color: Color::srgb(0.05, 0.05, 0.05),
+                    emissive,
+                    ..default()
+                })
+            };
+
+            p.spawn((
+                Mesh3d(bulb.clone()),
+                MeshMaterial3d(light(red)),
+                Transform::from_xyz(-5.5, 0.4, -0.3),
+                NavLight(red),
+            ));
+            p.spawn((
+                Mesh3d(bulb.clone()),
+                MeshMaterial3d(light(green)),
+                Transform::from_xyz(5.5, 0.4, -0.3),
+                NavLight(green),
+            ));
+            p.spawn((
+                Mesh3d(bulb.clone()),
+                MeshMaterial3d(light(white)),
+                Transform::from_xyz(0.0, 0.3, 2.9),
+                NavLight(white),
+            ));
+            p.spawn((
+                Mesh3d(bulb.clone()),
+                MeshMaterial3d(light(beacon)),
+                Transform::from_xyz(0.0, 0.8, 0.0),
+                Beacon(beacon),
             ));
         });
 }
@@ -832,6 +884,33 @@ fn update_panel_power(sim: Res<Sim>, mut q: Query<&mut Camera, With<InstrumentCa
     for mut cam in &mut q {
         if cam.is_active != on {
             cam.is_active = on;
+        }
+    }
+}
+
+/// Allume les feux de navigation si le bus électrique est sous tension ; la
+/// balise anticollision clignote (~1 Hz).
+fn update_nav_lights(
+    sim: Res<Sim>,
+    time: Res<Time>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    nav_q: Query<(&NavLight, &MeshMaterial3d<StandardMaterial>)>,
+    beacon_q: Query<(&Beacon, &MeshMaterial3d<StandardMaterial>)>,
+) {
+    let off = LinearRgba::rgb(0.0, 0.0, 0.0);
+    let powered = sim.0.telemetry.electrical_on;
+
+    for (nav, mat) in &nav_q {
+        if let Some(m) = materials.get_mut(&mat.0) {
+            m.emissive = if powered { nav.0 } else { off };
+        }
+    }
+
+    // Flash bref ~1 fois par seconde.
+    let flash = powered && (time.elapsed_secs() % 1.0) < 0.12;
+    for (beacon, mat) in &beacon_q {
+        if let Some(m) = materials.get_mut(&mat.0) {
+            m.emissive = if flash { beacon.0 } else { off };
         }
     }
 }

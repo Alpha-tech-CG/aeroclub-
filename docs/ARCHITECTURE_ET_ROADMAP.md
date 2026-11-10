@@ -216,7 +216,9 @@ et en activant matériaux/éclairage/post-traitement.
 - [ ] **Client : écran « salle de classe » DANS LE JEU** (liste des leçons,
       lecture du cours, quiz jouable), via le module `net` → backend, avec
       contenu local de secours hors ligne.
-- [ ] Client : authentification (login) + enregistrement du vol et des leçons.
+- [x] Client : authentification (compte de dev) + enregistrement des vols et des
+      quiz au backend ; en-tête salle de classe avec % d'avancement.
+- [ ] Client : écran de login (saisie identifiants) au lieu d'un compte de dev.
 - [ ] Backend : refresh tokens.
 - [ ] Client : lecture du manifeste de mise à jour (téléchargement différentiel).
 - [ ] Créer le dépôt GitHub et pousser, ajouter la CI (tests Rust + build Maven).

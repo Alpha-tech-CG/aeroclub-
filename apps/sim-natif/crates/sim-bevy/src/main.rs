@@ -298,7 +298,11 @@ fn main() {
         .add_plugins(net::NetPlugin)
         .insert_resource(ClearColor(Color::srgb(0.52, 0.70, 0.95)))
         .insert_resource(AmbientLight { color: Color::WHITE, brightness: 400.0 })
-        .insert_resource(Sim(Simulation::new(Aircraft::cessna_172(), State::on_ground())))
+        // Vent léger du Sud-Ouest (230°) à 3 m/s avec une turbulence douce :
+        // assez pour sentir le travers à l'approche, sans déstabiliser au sol.
+        .insert_resource(Sim(
+            Simulation::new(Aircraft::cessna_172(), State::on_ground()).with_wind(230.0, 3.0, 0.12),
+        ))
         .insert_resource(FlightInput::default())
         .insert_resource(GameClock::default())
         .insert_resource(Landing::default())
@@ -1392,8 +1396,14 @@ fn update_hud(
         String::new()
     };
 
+    let wind_line = format!(
+        "\nVent      {:03.0}° {:.0} kt",
+        sim.0.wind_bearing_from_deg(),
+        sim.0.wind_speed() * MS_TO_KT
+    );
+
     let txt = format!(
-        "Heure     {:02.0}:{:02.0}\nVitesse   {:>5.0} kt\nAltitude  {:>5.0} ft\nVario     {:>5.0} ft/min\nCap       {:>5.0} °\nAssiette  {:>5.1} °\nInclin.   {:>5.1} °\nGaz       {:>5.0} %\nVolets    {:>5.0} %\nTrain     {}\nFrein P.  {}\nPoser     {}\n{}{}{}{}\n\n↑/↓ tangage  ←/→ roulis  Q/E lacet  Z/X gaz\nF volets  G train  Espace frein P.  C/V vues  Échap pause\nManette : sticks + gâchettes supportés",
+        "Heure     {:02.0}:{:02.0}\nVitesse   {:>5.0} kt\nAltitude  {:>5.0} ft\nVario     {:>5.0} ft/min\nCap       {:>5.0} °\nAssiette  {:>5.1} °\nInclin.   {:>5.1} °\nGaz       {:>5.0} %\nVolets    {:>5.0} %\nTrain     {}\nFrein P.  {}\nPoser     {}\n{}{}{}{}{}\n\n↑/↓ tangage  ←/→ roulis  Q/E lacet  Z/X gaz\nF volets  G train  Espace frein P.  C/V vues  Échap pause\nManette : sticks + gâchettes supportés",
         hh,
         mm,
         t.airspeed * MS_TO_KT,
@@ -1411,6 +1421,7 @@ fn update_hud(
         ils_line,
         backend_line,
         vol_line,
+        wind_line,
     );
 
     for mut text in &mut q {

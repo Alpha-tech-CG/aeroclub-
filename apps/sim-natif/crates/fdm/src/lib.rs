@@ -201,7 +201,8 @@ impl State {
         -self.position.z
     }
 
-    /// Vitesse air vraie / sol (m/s) — ici pas de vent, donc les deux sont égales.
+    /// Vitesse SOL (m/s). Avec du vent, la vitesse-air (qui crée les forces) en
+    /// diffère : elle est exposée dans `Telemetry::airspeed`.
     pub fn airspeed(&self) -> f32 {
         self.velocity.length()
     }
@@ -311,11 +312,59 @@ pub struct Simulation {
     pub aircraft: Aircraft,
     pub state: State,
     pub telemetry: Telemetry,
+    /// Vent moyen (vitesse de la masse d'air, repère monde NED, m/s).
+    pub wind: Vec3,
+    /// Intensité de turbulence : 0 = air calme, 1 = bien secoué.
+    pub turbulence: f32,
+    /// Horloge interne (s) pour une turbulence déterministe.
+    time: f32,
 }
 
 impl Simulation {
     pub fn new(aircraft: Aircraft, state: State) -> Self {
-        Self { aircraft, state, telemetry: Telemetry::default() }
+        Self {
+            aircraft,
+            state,
+            telemetry: Telemetry::default(),
+            wind: Vec3::ZERO,
+            turbulence: 0.0,
+            time: 0.0,
+        }
+    }
+
+    /// Règle le vent : direction D'OÙ il vient (deg, 0 = Nord, 90 = Est), force
+    /// (m/s) et intensité de turbulence (0 = calme). Convention météo : un
+    /// « vent de 270° » souffle de l'Ouest vers l'Est.
+    pub fn set_wind(&mut self, bearing_from_deg: f32, speed: f32, turbulence: f32) {
+        self.wind = Self::wind_vec(bearing_from_deg, speed);
+        self.turbulence = turbulence.max(0.0);
+    }
+
+    /// Variante chaînable de [`Self::set_wind`].
+    pub fn with_wind(mut self, bearing_from_deg: f32, speed: f32, turbulence: f32) -> Self {
+        self.set_wind(bearing_from_deg, speed, turbulence);
+        self
+    }
+
+    /// Vecteur vent monde (NED) depuis sa provenance et sa force : le vent
+    /// « vient de B » donc se déplace vers B + 180°.
+    fn wind_vec(bearing_from_deg: f32, speed: f32) -> Vec3 {
+        let to = (bearing_from_deg + 180.0).to_radians();
+        Vec3::new(speed * to.cos(), speed * to.sin(), 0.0)
+    }
+
+    /// Force du vent moyen horizontal (m/s).
+    pub fn wind_speed(&self) -> f32 {
+        Vec3::new(self.wind.x, self.wind.y, 0.0).length()
+    }
+
+    /// Direction d'où vient le vent moyen (deg, 0 = Nord).
+    pub fn wind_bearing_from_deg(&self) -> f32 {
+        if self.wind_speed() < 1e-3 {
+            return 0.0;
+        }
+        let travel = self.wind.y.atan2(self.wind.x).to_degrees();
+        (travel + 180.0).rem_euclid(360.0)
     }
 
     /// Avance la simulation de `dt` secondes.
@@ -342,11 +391,30 @@ impl Simulation {
     }
 
     fn substep(&mut self, h: f32, c: Controls, terrain: &dyn Fn(f32, f32) -> f32) {
+        // Vent effectif = vent moyen + rafales (turbulence déterministe, bornée).
+        self.time += h;
+        let t_turb = self.time;
+        let mean_wind = self.wind;
+        let turbulence = self.turbulence;
+
         let ac = &self.aircraft;
         let st = &self.state;
 
-        // 1) Vitesse dans le repère avion (on "tourne" la vitesse monde vers l'avion).
-        let v_body = st.orientation.inverse() * st.velocity;
+        let gust = if turbulence > 0.0 {
+            let g = turbulence * 4.0; // amplitude max des rafales (m/s)
+            Vec3::new(
+                g * 0.5 * ((0.7 * t_turb).sin() + 0.5 * (1.9 * t_turb + 1.0).sin()),
+                g * 0.5 * ((0.9 * t_turb + 2.0).sin() + 0.5 * (2.3 * t_turb).sin()),
+                g * 0.4 * (1.3 * t_turb + 0.5).sin(), // rafales verticales plus faibles
+            )
+        } else {
+            Vec3::ZERO
+        };
+        let wind = mean_wind + gust;
+
+        // 1) Vitesse-AIR dans le repère avion : (vitesse sol − vent), tournée vers
+        //    l'avion. C'est l'air qui crée les forces, pas le déplacement/sol.
+        let v_body = st.orientation.inverse() * (st.velocity - wind);
         let v = v_body.length();
         let rho = air_density(st.altitude());
 
@@ -577,6 +645,61 @@ mod tests {
             sim.step(1.0 / 60.0, c);
         }
         assert!(sim.state.pitch_deg() > 2.0, "le nez devrait monter, tangage = {}", sim.state.pitch_deg());
+    }
+
+    #[test]
+    fn vent_debout_augmente_la_vitesse_air() {
+        // Cap Nord à 50 m/s sol, vent de 10 m/s venant du Nord (debout) :
+        // la vitesse-air doit grimper vers 60 m/s.
+        let mut sim = Simulation::new(Aircraft::cessna_172(), State::level_flight(1000.0, 50.0));
+        sim.set_wind(0.0, 10.0, 0.0);
+        let sol = sim.state.airspeed();
+        sim.step(1.0 / 120.0, Controls { throttle: 0.6, ..Default::default() });
+        assert!(
+            sim.telemetry.airspeed > sol + 5.0,
+            "vent debout : vitesse-air {} doit dépasser vitesse sol {}",
+            sim.telemetry.airspeed,
+            sol
+        );
+    }
+
+    #[test]
+    fn vent_arriere_reduit_la_vitesse_air() {
+        // Même cap, vent du Sud (arrière) : la vitesse-air chute vers 40 m/s.
+        let mut sim = Simulation::new(Aircraft::cessna_172(), State::level_flight(1000.0, 50.0));
+        sim.set_wind(180.0, 10.0, 0.0);
+        let sol = sim.state.airspeed();
+        sim.step(1.0 / 120.0, Controls { throttle: 0.6, ..Default::default() });
+        assert!(
+            sim.telemetry.airspeed < sol - 5.0,
+            "vent arrière : vitesse-air {} doit être sous la vitesse sol {}",
+            sim.telemetry.airspeed,
+            sol
+        );
+    }
+
+    #[test]
+    fn vent_de_travers_cree_du_derapage() {
+        // Vent de l'Est pur sur un cap Nord : dérapage (β) non nul.
+        let mut sim = Simulation::new(Aircraft::cessna_172(), State::level_flight(1000.0, 50.0));
+        sim.set_wind(90.0, 12.0, 0.0);
+        sim.step(1.0 / 120.0, Controls { throttle: 0.6, ..Default::default() });
+        assert!(
+            sim.telemetry.beta.abs() > 0.05,
+            "vent de travers : un dérapage est attendu, β = {}",
+            sim.telemetry.beta
+        );
+    }
+
+    #[test]
+    fn provenance_du_vent_coherente() {
+        // Un vent "de 270°" (Ouest) se déplace vers l'Est (+Y), et la provenance
+        // relue doit valoir 270°.
+        let mut sim = Simulation::new(Aircraft::cessna_172(), State::on_ground());
+        sim.set_wind(270.0, 8.0, 0.0);
+        assert!(sim.wind.y > 7.0, "un vent d'Ouest doit souffler vers l'Est (+Y) : {:?}", sim.wind);
+        assert!((sim.wind_speed() - 8.0).abs() < 0.01);
+        assert!((sim.wind_bearing_from_deg() - 270.0).abs() < 0.5);
     }
 
     #[test]

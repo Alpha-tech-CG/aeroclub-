@@ -35,6 +35,9 @@ toute seule (`cargo test -p fdm`, instantané, sans ouvrir de fenêtre).
   moments de roulis/tangage/lacet) — les mêmes grandeurs qu'un vrai FDM.
 - **Décrochage** modélisé (la portance s'effondre au-delà de l'incidence critique).
 - **Atmosphère ISA** (la densité de l'air baisse avec l'altitude).
+- **Vent & turbulence** : les forces se calculent sur la **vitesse-air**
+  (vitesse sol − vent), pas sur le déplacement sol. Vent debout/arrière/travers
+  et rafales déterministes (testés).
 - Hélice : poussée qui chute avec la vitesse.
 - Avion par défaut : **Cessna 172** (valeurs approchées).
 
@@ -103,7 +106,7 @@ ACADEMIE_BACKEND_URL=http://mon-serveur:8080 cargo run -p sim-bevy
 - ⬜ **Jalon 4** : monde étendu — plusieurs régions, packs régionaux, LOD avancé,
   villes procédurales, météo dynamique, missions.
 
-Physique (`fdm`) à approfondir : vent/turbulence, givrage, pannes, systèmes
+Physique (`fdm`) : ✅ vent/turbulence. À approfondir : givrage, pannes, systèmes
 (électrique, carburant), instruments réalistes — cf. §6.3 « Phase 2 » de la spec.
 
 ## Pourquoi Rust + ce découpage ?

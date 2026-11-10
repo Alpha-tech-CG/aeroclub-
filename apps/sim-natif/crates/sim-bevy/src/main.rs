@@ -333,6 +333,7 @@ fn main() {
                 menu_input,
                 read_input,
                 refuel_input,
+                engine_input,
                 step_flight,
                 detect_landing,
                 update_aircraft,
@@ -763,6 +764,18 @@ fn detect_landing(sim: Res<Sim>, mut landing: ResMut<Landing>) {
 fn refuel_input(keys: Res<ButtonInput<KeyCode>>, mut sim: ResMut<Sim>) {
     if keys.just_pressed(KeyCode::KeyR) {
         sim.0.refuel();
+    }
+}
+
+/// Touche K : coupe le moteur (panne) ou le redémarre — pour s'entraîner au
+/// plané et aux atterrissages moteur réduit.
+fn engine_input(keys: Res<ButtonInput<KeyCode>>, mut sim: ResMut<Sim>) {
+    if keys.just_pressed(KeyCode::KeyK) {
+        if sim.0.engine_power() > 0.0 {
+            sim.0.fail_engine();
+        } else {
+            sim.0.restart_engine();
+        }
     }
 }
 
@@ -1437,8 +1450,14 @@ fn update_hud(
         if t.out_of_fuel { "  PANNE SÈCHE" } else { "" }
     );
 
+    let moteur_line = if t.engine_power <= 0.0 && !t.out_of_fuel {
+        "\nMoteur    EN PANNE (K pour redémarrer)".to_string()
+    } else {
+        String::new()
+    };
+
     let txt = format!(
-        "Heure     {:02.0}:{:02.0}\nVitesse   {:>5.0} kt\nAltitude  {:>5.0} ft\nVario     {:>5.0} ft/min\nCap       {:>5.0} °\nAssiette  {:>5.1} °\nInclin.   {:>5.1} °\nGaz       {:>5.0} %\nVolets    {:>5.0} %\nTrain     {}\nFrein P.  {}\nPoser     {}\n{}{}{}{}{}{}\n\n↑/↓ tangage  ←/→ roulis  Q/E lacet  Z/X gaz\nF volets  G train  Espace frein P.  R plein  C/V vues  Échap pause\nManette : sticks + gâchettes supportés",
+        "Heure     {:02.0}:{:02.0}\nVitesse   {:>5.0} kt\nAltitude  {:>5.0} ft\nVario     {:>5.0} ft/min\nCap       {:>5.0} °\nAssiette  {:>5.1} °\nInclin.   {:>5.1} °\nGaz       {:>5.0} %\nVolets    {:>5.0} %\nTrain     {}\nFrein P.  {}\nPoser     {}\n{}{}{}{}{}{}{}\n\n↑/↓ tangage  ←/→ roulis  Q/E lacet  Z/X gaz\nF volets  G train  Espace frein P.  R plein  K moteur  C/V vues  Échap pause\nManette : sticks + gâchettes supportés",
         hh,
         mm,
         t.airspeed * MS_TO_KT,
@@ -1458,6 +1477,7 @@ fn update_hud(
         vol_line,
         wind_line,
         fuel_line,
+        moteur_line,
     );
 
     for mut text in &mut q {

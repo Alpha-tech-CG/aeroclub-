@@ -375,6 +375,8 @@ pub struct Telemetry {
     pub fuel_l: f32,
     /// Réservoir vide : moteur coupé (panne sèche).
     pub out_of_fuel: bool,
+    /// Régime moteur disponible (0 = en panne, 1 = plein).
+    pub engine_power: f32,
 }
 
 /// Le simulateur : un avion + son état courant + la dernière télémétrie.
@@ -390,6 +392,9 @@ pub struct Simulation {
     time: f32,
     /// Carburant restant (L). Alimente la poussée et alourdit l'avion.
     pub fuel_l: f32,
+    /// Régime moteur disponible (0 = panne totale, 1 = plein régime). Permet de
+    /// simuler une panne mécanique indépendante du carburant.
+    pub engine_power: f32,
 }
 
 impl Simulation {
@@ -403,7 +408,28 @@ impl Simulation {
             turbulence: 0.0,
             time: 0.0,
             fuel_l,
+            engine_power: 1.0,
         }
+    }
+
+    /// Coupe le moteur (panne mécanique) : plus de poussée malgré le carburant.
+    pub fn fail_engine(&mut self) {
+        self.engine_power = 0.0;
+    }
+
+    /// Redémarre le moteur à plein régime.
+    pub fn restart_engine(&mut self) {
+        self.engine_power = 1.0;
+    }
+
+    /// Règle le régime moteur disponible (0..1) : utile pour une panne partielle.
+    pub fn set_engine_power(&mut self, power: f32) {
+        self.engine_power = power.clamp(0.0, 1.0);
+    }
+
+    /// Régime moteur disponible (0..1).
+    pub fn engine_power(&self) -> f32 {
+        self.engine_power
     }
 
     /// Carburant restant (L).
@@ -499,6 +525,7 @@ impl Simulation {
         let mean_wind = self.wind;
         let turbulence = self.turbulence;
         let mut fuel = self.fuel_l;
+        let engine_power = self.engine_power;
 
         let ac = &self.aircraft;
         let st = &self.state;
@@ -562,15 +589,15 @@ impl Simulation {
         let fx = -drag * ca + lift * sa;
         let fz = -drag * sa - lift * ca;
 
-        // 5) Poussée hélice : nulle sans carburant (panne sèche), sinon elle
-        //    chute avec la vitesse. On brûle du carburant selon le régime.
-        let engine_on = fuel > 0.0;
-        let thrust = if engine_on {
-            c.throttle * ac.thrust_max * (1.0 - (v / ac.thrust_v0)).clamp(0.0, 1.0)
+        // 5) Poussée hélice : coupée par une panne moteur (engine_power = 0) ou
+        //    une panne sèche (réservoir vide) ; sinon elle chute avec la vitesse.
+        let running = fuel > 0.0 && engine_power > 0.0;
+        let thrust = if running {
+            engine_power * c.throttle * ac.thrust_max * (1.0 - (v / ac.thrust_v0)).clamp(0.0, 1.0)
         } else {
             0.0
         };
-        if engine_on {
+        if running {
             // Consommation (L/h) : un peu au ralenti, maximale plein gaz.
             let lph = ac.fuel_burn_lph * (0.15 + 0.85 * c.throttle);
             fuel = (fuel - lph * h / 3600.0).max(0.0);
@@ -664,7 +691,8 @@ impl Simulation {
             stalled: alpha.abs() > ac.alpha_stall && v > 1.0,
             on_ground,
             fuel_l: fuel,
-            out_of_fuel: !engine_on,
+            out_of_fuel: fuel <= 0.0,
+            engine_power,
         };
     }
 }
@@ -798,6 +826,49 @@ mod tests {
         let pa = cruise(Aircraft::piper_pa28());
         // Sim déterministe : l'écart (≈2 m/s) est stable d'un run à l'autre.
         assert!(da > pa + 1.0, "DA40 ({da:.1}) devrait croiser plus vite que PA28 ({pa:.1})");
+    }
+
+    #[test]
+    fn panne_moteur_coupe_la_poussee_sans_consommer() {
+        let mut sim = Simulation::new(Aircraft::cessna_172(), State::level_flight(1000.0, 55.0));
+        sim.fail_engine();
+        let c = Controls { throttle: 1.0, ..Default::default() };
+        sim.step(1.0 / 120.0, c);
+        assert!(sim.telemetry.thrust.abs() < 1.0, "poussée nulle en panne : {}", sim.telemetry.thrust);
+        // Un moteur arrêté ne brûle pas de carburant.
+        let fuel0 = sim.fuel_l();
+        for _ in 0..(20 * 120) {
+            sim.step(1.0 / 120.0, c);
+        }
+        assert!((sim.fuel_l() - fuel0).abs() < 1e-3, "un moteur en panne ne consomme pas");
+        assert!(sim.state.orientation.is_finite(), "l'avion devrait planer proprement");
+        assert!(sim.telemetry.engine_power <= 0.0 && !sim.telemetry.out_of_fuel, "panne moteur, pas panne sèche");
+    }
+
+    #[test]
+    fn redemarrage_retablit_la_poussee() {
+        let mut sim = Simulation::new(Aircraft::cessna_172(), State::level_flight(1000.0, 55.0));
+        let c = Controls { throttle: 1.0, ..Default::default() };
+        sim.fail_engine();
+        sim.step(1.0 / 120.0, c);
+        assert!(sim.telemetry.thrust.abs() < 1.0);
+        sim.restart_engine();
+        sim.step(1.0 / 120.0, c);
+        assert!(sim.telemetry.thrust > 100.0, "la poussée doit revenir : {}", sim.telemetry.thrust);
+    }
+
+    #[test]
+    fn panne_partielle_reduit_la_poussee_de_moitie() {
+        let thrust_at = |power: f32| {
+            let mut sim = Simulation::new(Aircraft::cessna_172(), State::level_flight(1000.0, 55.0));
+            sim.set_engine_power(power);
+            sim.step(1.0 / 120.0, Controls { throttle: 1.0, ..Default::default() });
+            sim.telemetry.thrust
+        };
+        let full = thrust_at(1.0);
+        let half = thrust_at(0.5);
+        assert!(full > 100.0);
+        assert!((half - full * 0.5).abs() < full * 0.05, "mi-régime ≈ mi-poussée : {half} vs {full}");
     }
 
     #[test]

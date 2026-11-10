@@ -45,6 +45,9 @@ toute seule (`cargo test -p fdm`, instantané, sans ouvrir de fenêtre).
 - **Carburant** : réservoir qui se vide selon le régime, masse qui diminue
   (l'avion s'allège), et **panne sèche** qui coupe le moteur (testé). Jauge au
   HUD, **R** pour refaire le plein.
+- **Pannes moteur** : régime moteur coupable (panne totale ou partielle),
+  indépendant du carburant (testé) ; **K** pour couper/redémarrer et s'entraîner
+  au plané.
 
 ## Lancer
 
@@ -68,6 +71,7 @@ cargo run -p sim-app   # ancien client macroquad (léger, compile vite)
 | Frein de parking | Espace |
 | Vue cockpit / externe | C / V |
 | Refaire le plein | R |
+| Panne / redémarrage moteur | K |
 | Pause | Échap |
 
 *(Démarrage à l'arrêt sur la piste, frein de parking serré : Z pour les gaz, puis ↓ pour cabrer.)*
@@ -112,9 +116,9 @@ ACADEMIE_BACKEND_URL=http://mon-serveur:8080 cargo run -p sim-bevy
 - ⬜ **Jalon 4** : monde étendu — plusieurs régions, packs régionaux, LOD avancé,
   villes procédurales, météo dynamique, missions.
 
-Physique (`fdm`) : ✅ vent/turbulence, ✅ carburant (masse variable, panne sèche).
-À approfondir : givrage, pannes moteur, système électrique — cf. §6.3 « Phase 2 »
-de la spec.
+Physique (`fdm`) : ✅ vent/turbulence, ✅ carburant (masse variable, panne sèche),
+✅ pannes moteur (totale/partielle). À approfondir : givrage, système électrique,
+instruments réalistes — cf. §6.3 « Phase 2 » de la spec.
 
 ## Pourquoi Rust + ce découpage ?
 

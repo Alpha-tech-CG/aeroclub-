@@ -36,6 +36,9 @@ use glam::{Quat, Vec3};
 /// Accélération de la pesanteur (m/s²).
 pub const G: f32 = 9.80665;
 
+/// Masse volumique du carburant aviation (kg/L, ~essence avgas).
+pub const FUEL_DENSITY_KG_PER_L: f32 = 0.72;
+
 /// Paramètres physiques et aérodynamiques d'un avion.
 ///
 /// Les valeurs par défaut (`Aircraft::cessna_172`) décrivent un Cessna 172
@@ -91,6 +94,9 @@ pub struct Aircraft {
     pub mu_roll: f32,   // frottement de roulement (longitudinal)
     pub mu_brake: f32,  // frottement additionnel au freinage
     pub mu_side: f32,   // frottement latéral (empêche de glisser de côté)
+    // Carburant : capacité utilisable (L) et consommation plein gaz (L/h).
+    pub fuel_capacity_l: f32,
+    pub fuel_burn_lph: f32,
 }
 
 impl Aircraft {
@@ -138,6 +144,8 @@ impl Aircraft {
             mu_roll: 0.04,
             mu_brake: 0.5,
             mu_side: 0.8,
+            fuel_capacity_l: 160.0,
+            fuel_burn_lph: 38.0,
         }
     }
 
@@ -158,6 +166,8 @@ impl Aircraft {
             thrust_v0: 140.0,
             flap_cl: 0.85,
             flap_cd: 0.09,
+            fuel_capacity_l: 170.0,
+            fuel_burn_lph: 42.0,
             ..Self::cessna_172()
         }
     }
@@ -182,6 +192,8 @@ impl Aircraft {
             thrust_v0: 210.0,
             flap_cl: 0.8,
             flap_cd: 0.07,
+            fuel_capacity_l: 148.0,
+            fuel_burn_lph: 30.0,
             ..Self::cessna_172()
         }
     }
@@ -359,6 +371,10 @@ pub struct Telemetry {
     pub stalled: bool,
     /// Au moins une roue touche le sol.
     pub on_ground: bool,
+    /// Carburant restant (L).
+    pub fuel_l: f32,
+    /// Réservoir vide : moteur coupé (panne sèche).
+    pub out_of_fuel: bool,
 }
 
 /// Le simulateur : un avion + son état courant + la dernière télémétrie.
@@ -372,10 +388,13 @@ pub struct Simulation {
     pub turbulence: f32,
     /// Horloge interne (s) pour une turbulence déterministe.
     time: f32,
+    /// Carburant restant (L). Alimente la poussée et alourdit l'avion.
+    pub fuel_l: f32,
 }
 
 impl Simulation {
     pub fn new(aircraft: Aircraft, state: State) -> Self {
+        let fuel_l = aircraft.fuel_capacity_l;
         Self {
             aircraft,
             state,
@@ -383,7 +402,36 @@ impl Simulation {
             wind: Vec3::ZERO,
             turbulence: 0.0,
             time: 0.0,
+            fuel_l,
         }
+    }
+
+    /// Carburant restant (L).
+    pub fn fuel_l(&self) -> f32 {
+        self.fuel_l
+    }
+
+    /// Fraction de carburant restante (0..1).
+    pub fn fuel_fraction(&self) -> f32 {
+        if self.aircraft.fuel_capacity_l <= 0.0 {
+            return 0.0;
+        }
+        (self.fuel_l / self.aircraft.fuel_capacity_l).clamp(0.0, 1.0)
+    }
+
+    /// Masse totale instantanée (avion à vide + carburant), en kg.
+    pub fn total_mass(&self) -> f32 {
+        self.aircraft.mass + self.fuel_l * FUEL_DENSITY_KG_PER_L
+    }
+
+    /// Refait le plein.
+    pub fn refuel(&mut self) {
+        self.fuel_l = self.aircraft.fuel_capacity_l;
+    }
+
+    /// Règle le carburant (L), borné à la capacité.
+    pub fn set_fuel(&mut self, liters: f32) {
+        self.fuel_l = liters.clamp(0.0, self.aircraft.fuel_capacity_l);
     }
 
     /// Règle le vent : direction D'OÙ il vient (deg, 0 = Nord, 90 = Est), force
@@ -450,9 +498,13 @@ impl Simulation {
         let t_turb = self.time;
         let mean_wind = self.wind;
         let turbulence = self.turbulence;
+        let mut fuel = self.fuel_l;
 
         let ac = &self.aircraft;
         let st = &self.state;
+
+        // Masse totale = avion à vide + carburant : l'avion s'allège en volant.
+        let total_mass = ac.mass + fuel * FUEL_DENSITY_KG_PER_L;
 
         let gust = if turbulence > 0.0 {
             let g = turbulence * 4.0; // amplitude max des rafales (m/s)
@@ -510,8 +562,19 @@ impl Simulation {
         let fx = -drag * ca + lift * sa;
         let fz = -drag * sa - lift * ca;
 
-        // 5) Poussée hélice (le long de l'axe avant), qui chute avec la vitesse.
-        let thrust = c.throttle * ac.thrust_max * (1.0 - (v / ac.thrust_v0)).clamp(0.0, 1.0);
+        // 5) Poussée hélice : nulle sans carburant (panne sèche), sinon elle
+        //    chute avec la vitesse. On brûle du carburant selon le régime.
+        let engine_on = fuel > 0.0;
+        let thrust = if engine_on {
+            c.throttle * ac.thrust_max * (1.0 - (v / ac.thrust_v0)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        if engine_on {
+            // Consommation (L/h) : un peu au ralenti, maximale plein gaz.
+            let lph = ac.fuel_burn_lph * (0.15 + 0.85 * c.throttle);
+            fuel = (fuel - lph * h / 3600.0).max(0.0);
+        }
 
         // Somme des forces aéro + poussée, dans le repère avion.
         let f_body = Vec3::new(fx + thrust, side, fz);
@@ -522,7 +585,7 @@ impl Simulation {
         let n = qbar * ac.wing_area * ac.wing_span * (ac.cnb * beta + ac.cnr * rhat + ac.cn_dr * c.rudder + ac.cn_da * c.aileron);
 
         // Accumulateurs : forces en repère monde, moments en repère avion.
-        let mut force_world = st.orientation * f_body + Vec3::new(0.0, 0.0, ac.mass * G);
+        let mut force_world = st.orientation * f_body + Vec3::new(0.0, 0.0, total_mass * G);
         let mut moment_body = Vec3::new(l, m, n);
 
         // 6 bis) Réaction du sol. Pour chaque roue passée sous le sol (z monde > 0) :
@@ -559,7 +622,7 @@ impl Simulation {
             }
         }
 
-        let accel = force_world / ac.mass;
+        let accel = force_world / total_mass;
 
         // 7) Équation d'Euler pour la rotation : I·ω̇ = M − ω × (I·ω).
         let iw = Vec3::new(ac.ixx * p, ac.iyy * q, ac.izz * r);
@@ -590,6 +653,7 @@ impl Simulation {
         .normalize();
 
         self.state = new;
+        self.fuel_l = fuel;
         self.telemetry = Telemetry {
             airspeed: v,
             alpha,
@@ -599,6 +663,8 @@ impl Simulation {
             thrust,
             stalled: alpha.abs() > ac.alpha_stall && v > 1.0,
             on_ground,
+            fuel_l: fuel,
+            out_of_fuel: !engine_on,
         };
     }
 }
@@ -732,6 +798,44 @@ mod tests {
         let pa = cruise(Aircraft::piper_pa28());
         // Sim déterministe : l'écart (≈2 m/s) est stable d'un run à l'autre.
         assert!(da > pa + 1.0, "DA40 ({da:.1}) devrait croiser plus vite que PA28 ({pa:.1})");
+    }
+
+    #[test]
+    fn le_carburant_se_consomme_et_allege_l_avion() {
+        let mut sim = Simulation::new(Aircraft::cessna_172(), State::level_flight(1000.0, 55.0));
+        let plein = sim.fuel_l();
+        let m0 = sim.total_mass();
+        let c = Controls { throttle: 1.0, ..Default::default() };
+        for _ in 0..(120 * 120) {
+            sim.step(1.0 / 120.0, c); // 120 s plein gaz
+        }
+        assert!(sim.fuel_l() < plein, "le carburant doit baisser : {} -> {}", plein, sim.fuel_l());
+        assert!(sim.total_mass() < m0, "l'avion doit s'alléger : {} -> {}", m0, sim.total_mass());
+        assert!((0.0..=1.0).contains(&sim.fuel_fraction()), "fraction hors bornes");
+    }
+
+    #[test]
+    fn panne_seche_coupe_le_moteur() {
+        // Réservoir presque vide : en quelques secondes plein gaz, panne sèche.
+        let mut sim = Simulation::new(Aircraft::cessna_172(), State::level_flight(1000.0, 55.0));
+        sim.set_fuel(0.05);
+        let c = Controls { throttle: 1.0, ..Default::default() };
+        for _ in 0..(30 * 120) {
+            sim.step(1.0 / 120.0, c);
+        }
+        assert!(sim.fuel_l() <= 0.0, "le réservoir devrait être vide");
+        assert!(sim.telemetry.out_of_fuel, "la panne sèche devrait être signalée");
+        assert!(sim.telemetry.thrust.abs() < 1.0, "plus de poussée sans carburant : {}", sim.telemetry.thrust);
+        assert!(sim.state.orientation.is_finite(), "l'état devrait rester valide (plané)");
+    }
+
+    #[test]
+    fn refaire_le_plein_remet_a_capacite() {
+        let mut sim = Simulation::new(Aircraft::cessna_172(), State::on_ground());
+        sim.set_fuel(10.0);
+        sim.refuel();
+        assert!((sim.fuel_l() - Aircraft::cessna_172().fuel_capacity_l).abs() < 0.01);
+        assert!((sim.fuel_fraction() - 1.0).abs() < 0.01);
     }
 
     #[test]

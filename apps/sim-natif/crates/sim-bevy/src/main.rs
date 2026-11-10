@@ -332,6 +332,7 @@ fn main() {
             (
                 menu_input,
                 read_input,
+                refuel_input,
                 step_flight,
                 detect_landing,
                 update_aircraft,
@@ -756,6 +757,13 @@ fn detect_landing(sim: Res<Sim>, mut landing: ResMut<Landing>) {
         landing.last_sink_fpm = Some(sink);
     }
     landing.prev_ground = now;
+}
+
+/// Touche R : refait le plein (pratique après une panne sèche).
+fn refuel_input(keys: Res<ButtonInput<KeyCode>>, mut sim: ResMut<Sim>) {
+    if keys.just_pressed(KeyCode::KeyR) {
+        sim.0.refuel();
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1422,8 +1430,15 @@ fn update_hud(
         sim.0.wind_speed() * MS_TO_KT
     );
 
+    let fuel_line = format!(
+        "\nCarburant {:>5.0} L ({:.0} %){}",
+        sim.0.fuel_l(),
+        sim.0.fuel_fraction() * 100.0,
+        if t.out_of_fuel { "  PANNE SÈCHE" } else { "" }
+    );
+
     let txt = format!(
-        "Heure     {:02.0}:{:02.0}\nVitesse   {:>5.0} kt\nAltitude  {:>5.0} ft\nVario     {:>5.0} ft/min\nCap       {:>5.0} °\nAssiette  {:>5.1} °\nInclin.   {:>5.1} °\nGaz       {:>5.0} %\nVolets    {:>5.0} %\nTrain     {}\nFrein P.  {}\nPoser     {}\n{}{}{}{}{}\n\n↑/↓ tangage  ←/→ roulis  Q/E lacet  Z/X gaz\nF volets  G train  Espace frein P.  C/V vues  Échap pause\nManette : sticks + gâchettes supportés",
+        "Heure     {:02.0}:{:02.0}\nVitesse   {:>5.0} kt\nAltitude  {:>5.0} ft\nVario     {:>5.0} ft/min\nCap       {:>5.0} °\nAssiette  {:>5.1} °\nInclin.   {:>5.1} °\nGaz       {:>5.0} %\nVolets    {:>5.0} %\nTrain     {}\nFrein P.  {}\nPoser     {}\n{}{}{}{}{}{}\n\n↑/↓ tangage  ←/→ roulis  Q/E lacet  Z/X gaz\nF volets  G train  Espace frein P.  R plein  C/V vues  Échap pause\nManette : sticks + gâchettes supportés",
         hh,
         mm,
         t.airspeed * MS_TO_KT,
@@ -1442,6 +1457,7 @@ fn update_hud(
         backend_line,
         vol_line,
         wind_line,
+        fuel_line,
     );
 
     for mut text in &mut q {

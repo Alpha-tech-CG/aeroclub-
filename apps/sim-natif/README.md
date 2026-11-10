@@ -42,6 +42,9 @@ toute seule (`cargo test -p fdm`, instantané, sans ouvrir de fenêtre).
 - **Trois avions** aux coefficients distincts : **Cessna 172**, **Piper PA-28**
   (plus traînant/lent) et **Diamond DA40** (plus lisse/rapide). Le choix au menu
   charge réellement l'avion → le comportement de vol change (testé).
+- **Carburant** : réservoir qui se vide selon le régime, masse qui diminue
+  (l'avion s'allège), et **panne sèche** qui coupe le moteur (testé). Jauge au
+  HUD, **R** pour refaire le plein.
 
 ## Lancer
 
@@ -64,6 +67,7 @@ cargo run -p sim-app   # ancien client macroquad (léger, compile vite)
 | Train (sorti/rentré) | G |
 | Frein de parking | Espace |
 | Vue cockpit / externe | C / V |
+| Refaire le plein | R |
 | Pause | Échap |
 
 *(Démarrage à l'arrêt sur la piste, frein de parking serré : Z pour les gaz, puis ↓ pour cabrer.)*
@@ -108,8 +112,9 @@ ACADEMIE_BACKEND_URL=http://mon-serveur:8080 cargo run -p sim-bevy
 - ⬜ **Jalon 4** : monde étendu — plusieurs régions, packs régionaux, LOD avancé,
   villes procédurales, météo dynamique, missions.
 
-Physique (`fdm`) : ✅ vent/turbulence. À approfondir : givrage, pannes, systèmes
-(électrique, carburant), instruments réalistes — cf. §6.3 « Phase 2 » de la spec.
+Physique (`fdm`) : ✅ vent/turbulence, ✅ carburant (masse variable, panne sèche).
+À approfondir : givrage, pannes moteur, système électrique — cf. §6.3 « Phase 2 »
+de la spec.
 
 ## Pourquoi Rust + ce découpage ?
 

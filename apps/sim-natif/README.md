@@ -71,7 +71,9 @@ cargo run -p sim-app   # ancien client macroquad (léger, compile vite)
 - 🟡 **Jalon 2 (en cours)** : aéroport & atterrissage — taxiways, terminal,
   feux de piste, détection du toucher (taux de chute noté), **son moteur
   synthétisé** (régime et volume suivent les gaz/la vitesse ; aucun fichier
-  audio externe → zéro problème de licence). *(reste : ILS/approche, instruments)*
+  audio externe → zéro problème de licence), **instruments de cockpit** (le
+  « six-pack » : anémomètre, horizon artificiel, altimètre 2 aiguilles,
+  variomètre, compas — rendu 2D en surimpression). *(reste : ILS/approche)*
 - ⬜ **Jalon 3** : backend **Java** (Spring Boot, JWT, catalogue, updates
   différentielles, PostgreSQL).
 - ⬜ **Jalon 4** : monde étendu — plusieurs régions, packs régionaux, LOD avancé,

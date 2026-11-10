@@ -17,8 +17,11 @@
 
 use bevy::audio::{AddAudioSource, Decodable, PlaybackMode, Source, Volume};
 use bevy::prelude::*;
+use bevy::render::camera::ClearColorConfig;
 use bevy::render::mesh::{Indices, PrimitiveTopology};
 use bevy::render::render_asset::RenderAssetUsages;
+use bevy::render::view::RenderLayers;
+use bevy::ui::IsDefaultUiCamera;
 use fdm::{Aircraft, Controls, Simulation, State};
 use std::time::Duration;
 
@@ -299,7 +302,7 @@ fn main() {
         .add_audio_source::<EngineAudio>()
         .add_systems(
             Startup,
-            (setup_world, setup_aircraft, setup_camera, setup_hud, setup_engine_audio),
+            (setup_world, setup_aircraft, setup_camera, setup_hud, setup_engine_audio, setup_instruments),
         )
         .add_systems(
             Update,
@@ -311,6 +314,7 @@ fn main() {
                 update_camera,
                 update_daynight,
                 update_engine_audio,
+                update_instruments,
                 update_hud,
             )
                 .chain(),
@@ -514,6 +518,7 @@ fn setup_camera(mut commands: Commands) {
         Camera3d::default(),
         Transform::from_xyz(0.0, 8.0, 25.0).looking_at(Vec3::new(0.0, 1.5, 0.0), Vec3::Y),
         ChaseCam,
+        IsDefaultUiCamera, // le HUD (UI) reste sur cette caméra malgré la caméra 2D des instruments
     ));
 }
 
@@ -744,6 +749,259 @@ fn update_engine_audio(
     let vol = sink.volume() + (target_vol - sink.volume()) * 0.08;
     sink.set_speed(speed.max(0.05));
     sink.set_volume(vol.max(0.0));
+}
+
+// ---------------------------------------------------------------------------
+// Instruments de cockpit (« six-pack ») — rendu 2D sur une caméra en
+// surimpression. Isolés sur le render layer 1 ; le HUD texte reste sur la
+// caméra 3D (marquée IsDefaultUiCamera). Chaque cadran = cercle + graduations
+// + bezel, et une aiguille pivotante dont update_instruments règle l'angle.
+// ---------------------------------------------------------------------------
+const DIAL_R: f32 = 68.0;
+/// Hauteur (px, depuis le centre écran) du bandeau d'instruments en bas.
+const STRIP_Y: f32 = -284.0;
+
+/// Repère l'aiguille (ou la carte) à animer, selon la grandeur affichée.
+#[derive(Component, Clone, Copy)]
+enum Needle {
+    Airspeed,
+    AltHundreds,
+    AltThousands,
+    Vsi,
+    Heading,
+    AttitudeBar,
+}
+
+/// Angle (rad) d'une aiguille de cadran : f∈[0,1] balaie ~300° dans le sens
+/// horaire, aiguille verticale (midi) à f=0.5.
+fn gauge_angle(f: f32) -> f32 {
+    (1.0 - 2.0 * f) * 150.0_f32.to_radians()
+}
+
+/// Spawne un cadran commun (fond + graduations + bezel) et renvoie sa racine,
+/// à laquelle l'appelant ajoute ensuite l'aiguille marquée.
+#[allow(clippy::too_many_arguments)]
+fn spawn_dial(
+    commands: &mut Commands,
+    layer: &RenderLayers,
+    pos: Vec2,
+    face: &Handle<ColorMaterial>,
+    bezel: &Handle<ColorMaterial>,
+    tick: &Handle<ColorMaterial>,
+    m_face: &Handle<Mesh>,
+    m_bezel: &Handle<Mesh>,
+    m_tick: &Handle<Mesh>,
+    ticks: usize,
+) -> Entity {
+    commands
+        .spawn((Transform::from_xyz(pos.x, pos.y, 1.0), Visibility::default(), layer.clone()))
+        .with_children(|p| {
+            p.spawn((
+                Mesh2d(m_face.clone()),
+                MeshMaterial2d(face.clone()),
+                Transform::from_xyz(0.0, 0.0, 0.0),
+                layer.clone(),
+            ));
+            for i in 0..ticks {
+                let a = i as f32 / ticks as f32 * std::f32::consts::TAU;
+                p.spawn((
+                    Mesh2d(m_tick.clone()),
+                    MeshMaterial2d(tick.clone()),
+                    Transform {
+                        translation: Vec3::new(a.cos() * (DIAL_R - 7.0), a.sin() * (DIAL_R - 7.0), 1.0),
+                        rotation: Quat::from_rotation_z(a - std::f32::consts::FRAC_PI_2),
+                        ..default()
+                    },
+                    layer.clone(),
+                ));
+            }
+            p.spawn((
+                Mesh2d(m_bezel.clone()),
+                MeshMaterial2d(bezel.clone()),
+                Transform::from_xyz(0.0, 0.0, 5.0),
+                layer.clone(),
+            ));
+        })
+        .id()
+}
+
+fn setup_instruments(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut mats: ResMut<Assets<ColorMaterial>>,
+) {
+    use std::f32::consts::{FRAC_PI_2, PI};
+
+    // Caméra 2D en surimpression : ne rend QUE la couche 1 (les instruments)
+    // et n'efface pas l'image 3D (ClearColorConfig::None).
+    commands.spawn((
+        Camera2d,
+        Camera { order: 1, clear_color: ClearColorConfig::None, ..default() },
+        RenderLayers::layer(1),
+    ));
+    let layer = RenderLayers::layer(1);
+    let label_col = Color::srgb(0.75, 0.75, 0.80);
+
+    // Matériaux.
+    let panel = mats.add(Color::srgb(0.08, 0.08, 0.09));
+    let bezel = mats.add(Color::srgb(0.03, 0.03, 0.04));
+    let face = mats.add(Color::srgb(0.11, 0.12, 0.14));
+    let tick = mats.add(Color::srgb(0.70, 0.72, 0.78));
+    let white = mats.add(Color::srgb(0.92, 0.92, 0.95));
+    let red = mats.add(Color::srgb(0.90, 0.22, 0.18));
+    let yellow = mats.add(Color::srgb(0.98, 0.80, 0.15));
+    let orange = mats.add(Color::srgb(0.98, 0.55, 0.12));
+    let sky = mats.add(Color::srgb(0.26, 0.52, 0.80));
+    let ground = mats.add(Color::srgb(0.46, 0.33, 0.19));
+
+    // Meshes partagés.
+    let m_face = meshes.add(Circle::new(DIAL_R));
+    let m_bezel = meshes.add(Annulus::new(DIAL_R, DIAL_R + 6.0));
+    let m_tick = meshes.add(Rectangle::new(2.5, 10.0));
+    let m_needle = meshes.add(Rectangle::new(3.5, DIAL_R - 8.0));
+    let m_needle_s = meshes.add(Rectangle::new(5.0, DIAL_R - 30.0));
+
+    // Bandeau de fond.
+    commands.spawn((
+        Mesh2d(meshes.add(Rectangle::new(1240.0, 176.0))),
+        MeshMaterial2d(panel.clone()),
+        Transform::from_xyz(0.0, STRIP_Y, 0.0),
+        layer.clone(),
+    ));
+
+    let xs = [-500.0_f32, -250.0, 0.0, 250.0, 500.0];
+
+    // ---- Anémomètre (position 0) : aiguille rouge. ----
+    let d = spawn_dial(&mut commands, &layer, Vec2::new(xs[0], STRIP_Y), &face, &bezel, &tick, &m_face, &m_bezel, &m_tick, 9);
+    commands.entity(d).with_children(|p| {
+        p.spawn((Transform::from_xyz(0.0, 0.0, 7.0), Visibility::default(), Needle::Airspeed, layer.clone()))
+            .with_children(|n| {
+                n.spawn((Mesh2d(m_needle.clone()), MeshMaterial2d(red.clone()), Transform::from_xyz(0.0, (DIAL_R - 8.0) / 2.0, 0.0), layer.clone()));
+            });
+        p.spawn((Text2d::new("VITESSE kt"), TextFont { font_size: 11.0, ..default() }, TextColor(label_col), Transform::from_xyz(0.0, -DIAL_R - 10.0, 8.0), layer.clone()));
+    });
+
+    // ---- Horizon artificiel (position 1) : carte ciel/sol mobile. ----
+    let m_card = meshes.add(CircularSector::from_radians(DIAL_R * 1.7, PI));
+    let m_mask = meshes.add(Annulus::new(DIAL_R, DIAL_R * 1.95));
+    let m_wing = meshes.add(Rectangle::new(46.0, 4.0));
+    let m_dot = meshes.add(Rectangle::new(7.0, 7.0));
+    let m_rollptr = meshes.add(Rectangle::new(4.0, 10.0));
+    commands
+        .spawn((Transform::from_xyz(xs[1], STRIP_Y, 1.0), Visibility::default(), layer.clone()))
+        .with_children(|p| {
+            // Carte ciel/sol : tourne (roulis) et se translate (tangage).
+            p.spawn((Transform::from_xyz(0.0, 0.0, 2.0), Visibility::default(), Needle::AttitudeBar, layer.clone()))
+                .with_children(|c| {
+                    c.spawn((Mesh2d(m_card.clone()), MeshMaterial2d(sky.clone()), Transform::from_xyz(0.0, 0.0, 0.0), layer.clone()));
+                    c.spawn((
+                        Mesh2d(m_card.clone()),
+                        MeshMaterial2d(ground.clone()),
+                        Transform { translation: Vec3::new(0.0, 0.0, 0.1), rotation: Quat::from_rotation_z(PI), ..default() },
+                        layer.clone(),
+                    ));
+                });
+            // Masque circulaire : cache le débord de la carte hors du cadran.
+            p.spawn((Mesh2d(m_mask.clone()), MeshMaterial2d(bezel.clone()), Transform::from_xyz(0.0, 0.0, 4.0), layer.clone()));
+            // Symbole avion fixe (ailes + point central) et index de roulis.
+            p.spawn((Mesh2d(m_wing.clone()), MeshMaterial2d(orange.clone()), Transform::from_xyz(0.0, 0.0, 6.0), layer.clone()));
+            p.spawn((Mesh2d(m_dot.clone()), MeshMaterial2d(orange.clone()), Transform::from_xyz(0.0, 0.0, 6.1), layer.clone()));
+            p.spawn((Mesh2d(m_rollptr.clone()), MeshMaterial2d(yellow.clone()), Transform::from_xyz(0.0, DIAL_R - 6.0, 6.0), layer.clone()));
+            p.spawn((Text2d::new("ASSIETTE"), TextFont { font_size: 11.0, ..default() }, TextColor(label_col), Transform::from_xyz(0.0, -DIAL_R - 10.0, 8.0), layer.clone()));
+        });
+
+    // ---- Altimètre (position 2) : grande aiguille (centaines) + petite (milliers). ----
+    let d = spawn_dial(&mut commands, &layer, Vec2::new(xs[2], STRIP_Y), &face, &bezel, &tick, &m_face, &m_bezel, &m_tick, 10);
+    commands.entity(d).with_children(|p| {
+        p.spawn((Transform::from_xyz(0.0, 0.0, 6.0), Visibility::default(), Needle::AltThousands, layer.clone()))
+            .with_children(|n| {
+                n.spawn((Mesh2d(m_needle_s.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, (DIAL_R - 30.0) / 2.0, 0.0), layer.clone()));
+            });
+        p.spawn((Transform::from_xyz(0.0, 0.0, 7.0), Visibility::default(), Needle::AltHundreds, layer.clone()))
+            .with_children(|n| {
+                n.spawn((Mesh2d(m_needle.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, (DIAL_R - 8.0) / 2.0, 0.0), layer.clone()));
+            });
+        p.spawn((Text2d::new("ALTITUDE ft"), TextFont { font_size: 11.0, ..default() }, TextColor(label_col), Transform::from_xyz(0.0, -DIAL_R - 10.0, 8.0), layer.clone()));
+    });
+
+    // ---- Variomètre (position 3). ----
+    let d = spawn_dial(&mut commands, &layer, Vec2::new(xs[3], STRIP_Y), &face, &bezel, &tick, &m_face, &m_bezel, &m_tick, 8);
+    commands.entity(d).with_children(|p| {
+        p.spawn((Transform::from_xyz(0.0, 0.0, 7.0), Visibility::default(), Needle::Vsi, layer.clone()))
+            .with_children(|n| {
+                n.spawn((Mesh2d(m_needle.clone()), MeshMaterial2d(yellow.clone()), Transform::from_xyz(0.0, (DIAL_R - 8.0) / 2.0, 0.0), layer.clone()));
+            });
+        p.spawn((Text2d::new("VARIO"), TextFont { font_size: 11.0, ..default() }, TextColor(label_col), Transform::from_xyz(0.0, -DIAL_R - 10.0, 8.0), layer.clone()));
+    });
+
+    // ---- Compas / cap (position 4) : carte tournante sous un index fixe. ----
+    let d = spawn_dial(&mut commands, &layer, Vec2::new(xs[4], STRIP_Y), &face, &bezel, &tick, &m_face, &m_bezel, &m_tick, 0);
+    let m_cmark = meshes.add(Rectangle::new(6.0, 16.0));
+    let m_index = meshes.add(Rectangle::new(4.0, 10.0));
+    commands.entity(d).with_children(|p| {
+        p.spawn((Transform::from_xyz(0.0, 0.0, 3.0), Visibility::default(), Needle::Heading, layer.clone()))
+            .with_children(|c| {
+                // N (rouge) en haut de la carte.
+                c.spawn((Mesh2d(m_cmark.clone()), MeshMaterial2d(red.clone()), Transform::from_xyz(0.0, DIAL_R - 14.0, 0.0), layer.clone()));
+                // E (droite), S (bas), W (gauche) en ticks blancs.
+                for a_deg in [0.0_f32, -90.0, 180.0] {
+                    let a = a_deg.to_radians();
+                    c.spawn((
+                        Mesh2d(m_tick.clone()),
+                        MeshMaterial2d(white.clone()),
+                        Transform {
+                            translation: Vec3::new(a.cos() * (DIAL_R - 12.0), a.sin() * (DIAL_R - 12.0), 0.0),
+                            rotation: Quat::from_rotation_z(a - FRAC_PI_2),
+                            ..default()
+                        },
+                        layer.clone(),
+                    ));
+                }
+            });
+        // Index fixe (jaune) au sommet.
+        p.spawn((Mesh2d(m_index.clone()), MeshMaterial2d(yellow.clone()), Transform::from_xyz(0.0, DIAL_R + 1.0, 8.0), layer.clone()));
+        p.spawn((Text2d::new("CAP"), TextFont { font_size: 11.0, ..default() }, TextColor(label_col), Transform::from_xyz(0.0, -DIAL_R - 10.0, 8.0), layer.clone()));
+    });
+}
+
+/// Convertit l'état de vol en angles d'aiguilles (et attitude de la carte).
+fn update_instruments(sim: Res<Sim>, mut q: Query<(&Needle, &mut Transform)>) {
+    use std::f32::consts::TAU;
+    let s = &sim.0.state;
+    let t = &sim.0.telemetry;
+    let kt = t.airspeed * 1.943_84;
+    let alt = (s.altitude() * 3.280_84).max(0.0);
+    let vs = s.vertical_speed() * 196.850_4;
+    let hdg = s.heading_deg();
+    let roll = s.roll_deg();
+    let pitch = s.pitch_deg();
+
+    for (needle, mut tr) in &mut q {
+        match needle {
+            Needle::Airspeed => {
+                tr.rotation = Quat::from_rotation_z(gauge_angle((kt / 160.0).clamp(0.0, 1.0)));
+            }
+            Needle::AltHundreds => {
+                let f = alt.rem_euclid(1000.0) / 1000.0;
+                tr.rotation = Quat::from_rotation_z(-f * TAU);
+            }
+            Needle::AltThousands => {
+                let f = alt.rem_euclid(10000.0) / 10000.0;
+                tr.rotation = Quat::from_rotation_z(-f * TAU);
+            }
+            Needle::Vsi => {
+                let f = (vs / 2000.0).clamp(-1.0, 1.0);
+                tr.rotation = Quat::from_rotation_z((90.0 - f * 160.0).to_radians());
+            }
+            Needle::Heading => {
+                tr.rotation = Quat::from_rotation_z(hdg.to_radians());
+            }
+            Needle::AttitudeBar => {
+                tr.rotation = Quat::from_rotation_z(-roll.to_radians());
+                tr.translation.y = (-pitch * 2.0).clamp(-42.0, 42.0);
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

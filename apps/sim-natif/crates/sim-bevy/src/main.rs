@@ -27,6 +27,11 @@ use std::time::Duration;
 
 mod net;
 
+// Vent léger du Sud-Ouest, partagé entre le démarrage et le rechargement d'avion.
+const WIND_FROM_DEG: f32 = 230.0;
+const WIND_SPEED: f32 = 3.0;
+const WIND_TURB: f32 = 0.12;
+
 // ---------------------------------------------------------------------------
 // Conversion de repère NED -> Bevy (Est = X, altitude = Y, Nord = Z).
 // ---------------------------------------------------------------------------
@@ -298,10 +303,11 @@ fn main() {
         .add_plugins(net::NetPlugin)
         .insert_resource(ClearColor(Color::srgb(0.52, 0.70, 0.95)))
         .insert_resource(AmbientLight { color: Color::WHITE, brightness: 400.0 })
-        // Vent léger du Sud-Ouest (230°) à 3 m/s avec une turbulence douce :
-        // assez pour sentir le travers à l'approche, sans déstabiliser au sol.
+        // Vent léger du Sud-Ouest avec une turbulence douce : assez pour sentir
+        // le travers à l'approche, sans déstabiliser au sol.
         .insert_resource(Sim(
-            Simulation::new(Aircraft::cessna_172(), State::on_ground()).with_wind(230.0, 3.0, 0.12),
+            Simulation::new(Aircraft::cessna_172(), State::on_ground())
+                .with_wind(WIND_FROM_DEG, WIND_SPEED, WIND_TURB),
         ))
         .insert_resource(FlightInput::default())
         .insert_resource(GameClock::default())
@@ -1170,11 +1176,12 @@ struct MenuRoot;
 #[derive(Component)]
 struct MenuList;
 
-fn default_aircraft() -> Vec<String> {
+/// Avions locaux par défaut : (libellé affiché, code catalogue).
+fn default_aircraft() -> Vec<(String, String)> {
     vec![
-        "Cessna 172 Skyhawk (C172)".to_string(),
-        "Piper PA-28 (PA28)".to_string(),
-        "Diamond DA40 (DA40)".to_string(),
+        ("Cessna 172 Skyhawk (C172)".to_string(), "C172".to_string()),
+        ("Piper PA-28 (PA28)".to_string(), "PA28".to_string()),
+        ("Diamond DA40 (DA40)".to_string(), "DA40".to_string()),
     ]
 }
 
@@ -1186,14 +1193,14 @@ fn default_scenarios() -> Vec<String> {
     ]
 }
 
-/// Listes à afficher (avions, scénarios, ligne d'état), selon l'état backend.
-fn catalog_lists(backend: &net::Backend) -> (Vec<String>, Vec<String>, String) {
+/// Listes à afficher : avions (libellé, code), scénarios, ligne d'état.
+fn catalog_lists(backend: &net::Backend) -> (Vec<(String, String)>, Vec<String>, String) {
     match &backend.status {
         net::BackendStatus::Online(d) if !d.aircraft.is_empty() => {
             let ac = d
                 .aircraft
                 .iter()
-                .map(|a| format!("{} ({})", a.name, a.code))
+                .map(|a| (format!("{} ({})", a.name, a.code), a.code.clone()))
                 .collect();
             let sc = if d.scenarios.is_empty() {
                 default_scenarios()
@@ -1250,7 +1257,12 @@ fn setup_menu(mut commands: Commands) {
         });
 }
 
-fn menu_input(keys: Res<ButtonInput<KeyCode>>, backend: Res<net::Backend>, mut menu: ResMut<Menu>) {
+fn menu_input(
+    keys: Res<ButtonInput<KeyCode>>,
+    backend: Res<net::Backend>,
+    mut menu: ResMut<Menu>,
+    mut sim: ResMut<Sim>,
+) {
     if !menu.open {
         return;
     }
@@ -1271,9 +1283,17 @@ fn menu_input(keys: Res<ButtonInput<KeyCode>>, backend: Res<net::Backend>, mut m
     }
 
     if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter) {
-        menu.chosen_aircraft = aircraft.get(menu.aircraft_idx.min(na - 1)).cloned().unwrap_or_default();
+        let (label, code) = aircraft
+            .get(menu.aircraft_idx.min(na - 1))
+            .cloned()
+            .unwrap_or_else(|| ("Cessna 172 (C172)".to_string(), "C172".to_string()));
+        menu.chosen_aircraft = label;
         menu.chosen_scenario = scenarios.get(menu.scenario_idx.min(ns - 1)).cloned().unwrap_or_default();
         menu.open = false;
+
+        // Charge l'avion choisi : le choix du menu change vraiment le vol.
+        sim.0 = Simulation::new(Aircraft::from_code(&code), State::on_ground())
+            .with_wind(WIND_FROM_DEG, WIND_SPEED, WIND_TURB);
     }
 }
 
@@ -1292,9 +1312,9 @@ fn update_menu(
 
     let (aircraft, scenarios, status) = catalog_lists(&backend);
     let mut s = String::from("AVIONS\n");
-    for (i, name) in aircraft.iter().enumerate() {
+    for (i, (label, _code)) in aircraft.iter().enumerate() {
         s.push_str(if i == menu.aircraft_idx { "  ▶ " } else { "     " });
-        s.push_str(name);
+        s.push_str(label);
         s.push('\n');
     }
     s.push_str("\nSCÉNARIOS\n");

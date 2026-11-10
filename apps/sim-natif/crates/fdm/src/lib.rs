@@ -141,6 +141,60 @@ impl Aircraft {
         }
     }
 
+    /// Piper PA-28 Cherokee : un peu plus lent et plus traînant que le C172
+    /// (aile plus courte, plus de traînée parasite).
+    pub fn piper_pa28() -> Self {
+        Self {
+            mass: 1000.0,
+            wing_area: 15.8,
+            wing_span: 9.1,
+            chord: 1.6,
+            cl0: 0.30,
+            cl_alpha: 4.9,
+            alpha_stall: 0.27,
+            cd0: 0.040,
+            k: 0.058,
+            thrust_max: 2500.0,
+            thrust_v0: 140.0,
+            flap_cl: 0.85,
+            flap_cd: 0.09,
+            ..Self::cessna_172()
+        }
+    }
+
+    /// Diamond DA40 : monomoteur composite moderne, plus « lisse » (faible
+    /// traînée) et plus rapide en croisière que le C172.
+    pub fn diamond_da40() -> Self {
+        Self {
+            mass: 1150.0,
+            wing_area: 13.5,
+            wing_span: 11.6,
+            chord: 1.16,
+            ixx: 1300.0,
+            iyy: 1800.0,
+            izz: 2600.0,
+            cl0: 0.25,
+            cl_alpha: 5.3,
+            alpha_stall: 0.30,
+            cd0: 0.022,
+            k: 0.045,
+            thrust_max: 2800.0,
+            thrust_v0: 210.0,
+            flap_cl: 0.8,
+            flap_cd: 0.07,
+            ..Self::cessna_172()
+        }
+    }
+
+    /// Renvoie le preset correspondant au code catalogue (défaut : C172).
+    pub fn from_code(code: &str) -> Self {
+        match code.to_ascii_uppercase().as_str() {
+            "PA28" => Self::piper_pa28(),
+            "DA40" => Self::diamond_da40(),
+            _ => Self::cessna_172(),
+        }
+    }
+
     /// Coefficient de portance pour une incidence donnée, avec décrochage.
     ///
     /// Avant le décrochage la portance croît linéairement avec l'incidence ;
@@ -645,6 +699,39 @@ mod tests {
             sim.step(1.0 / 60.0, c);
         }
         assert!(sim.state.pitch_deg() > 2.0, "le nez devrait monter, tangage = {}", sim.state.pitch_deg());
+    }
+
+    #[test]
+    fn presets_avion_distincts() {
+        let c = Aircraft::cessna_172();
+        let p = Aircraft::piper_pa28();
+        let d = Aircraft::diamond_da40();
+        // Traînée parasite croissante : DA40 (lisse) < C172 < PA28.
+        assert!(d.cd0 < c.cd0 && c.cd0 < p.cd0, "cd0 : DA40 < C172 < PA28");
+        // from_code renvoie le bon preset, insensible à la casse, défaut C172.
+        assert_eq!(Aircraft::from_code("DA40").mass, d.mass);
+        assert_eq!(Aircraft::from_code("pa28").wing_area, p.wing_area);
+        assert_eq!(Aircraft::from_code("inconnu").cd0, c.cd0);
+    }
+
+    #[test]
+    fn da40_plus_rapide_que_pa28_plein_gaz() {
+        // Même poussée plein gaz depuis le même palier : le DA40 (plus lisse,
+        // hélice efficace plus haut) atteint une vitesse-air supérieure au PA28.
+        let cruise = |ac: Aircraft| {
+            let mut sim = Simulation::new(ac, State::level_flight(1000.0, 60.0));
+            let c = Controls { throttle: 1.0, ..Default::default() };
+            let mut vmax = 0.0_f32;
+            for _ in 0..(40 * 120) {
+                sim.step(1.0 / 120.0, c);
+                vmax = vmax.max(sim.telemetry.airspeed);
+            }
+            vmax
+        };
+        let da = cruise(Aircraft::diamond_da40());
+        let pa = cruise(Aircraft::piper_pa28());
+        // Sim déterministe : l'écart (≈2 m/s) est stable d'un run à l'autre.
+        assert!(da > pa + 1.0, "DA40 ({da:.1}) devrait croiser plus vite que PA28 ({pa:.1})");
     }
 
     #[test]

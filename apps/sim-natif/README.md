@@ -39,7 +39,9 @@ toute seule (`cargo test -p fdm`, instantané, sans ouvrir de fenêtre).
   (vitesse sol − vent), pas sur le déplacement sol. Vent debout/arrière/travers
   et rafales déterministes (testés).
 - Hélice : poussée qui chute avec la vitesse.
-- Avion par défaut : **Cessna 172** (valeurs approchées).
+- **Trois avions** aux coefficients distincts : **Cessna 172**, **Piper PA-28**
+  (plus traînant/lent) et **Diamond DA40** (plus lisse/rapide). Le choix au menu
+  charge réellement l'avion → le comportement de vol change (testé).
 
 ## Lancer
 

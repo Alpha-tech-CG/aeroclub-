@@ -1527,8 +1527,14 @@ fn update_hud(
 
     let trim_line = format!("\nTrim      {:>+5.0} %", sim.0.trim() * 100.0);
 
+    let ge_line = if t.ground_effect < 0.90 && !t.on_ground {
+        "\nEffet de sol actif".to_string()
+    } else {
+        String::new()
+    };
+
     let txt = format!(
-        "Heure     {:02.0}:{:02.0}\nVitesse   {:>5.0} kt\nAltitude  {:>5.0} ft\nVario     {:>5.0} ft/min\nCap       {:>5.0} °\nAssiette  {:>5.1} °\nInclin.   {:>5.1} °\nGaz       {:>5.0} %\nVolets    {:>5.0} %\nTrain     {}\nFrein P.  {}\nPoser     {}\n{}{}{}{}{}{}{}{}{}{}\n\n↑/↓ tangage  ←/→ roulis  Q/E lacet  Z/X gaz  [ ] trim\nF volets  G train  Espace frein P.  R plein  K moteur  I givre  H dégivrer  M master  C/V vues  Échap pause\nManette : sticks + gâchettes supportés",
+        "Heure     {:02.0}:{:02.0}\nVitesse   {:>5.0} kt\nAltitude  {:>5.0} ft\nVario     {:>5.0} ft/min\nCap       {:>5.0} °\nAssiette  {:>5.1} °\nInclin.   {:>5.1} °\nGaz       {:>5.0} %\nVolets    {:>5.0} %\nTrain     {}\nFrein P.  {}\nPoser     {}\n{}{}{}{}{}{}{}{}{}{}{}\n\n↑/↓ tangage  ←/→ roulis  Q/E lacet  Z/X gaz  [ ] trim\nF volets  G train  Espace frein P.  R plein  K moteur  I givre  H dégivrer  M master  C/V vues  Échap pause\nManette : sticks + gâchettes supportés",
         hh,
         mm,
         t.airspeed * MS_TO_KT,
@@ -1552,6 +1558,7 @@ fn update_hud(
         ice_line,
         elec_line,
         trim_line,
+        ge_line,
     );
 
     for mut text in &mut q {

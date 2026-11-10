@@ -377,6 +377,18 @@ pub fn air_density(altitude_m: f32) -> f32 {
     rho0 * (t / t0).powf(4.256).max(0.0)
 }
 
+/// Effet de sol : fraction de traînée induite subsistant à une hauteur donnée.
+///
+/// Modèle de McCormick. Vaut ~1 loin du sol (aucun effet) et tend vers 0 au ras
+/// du sol (la traînée induite s'effondre quand h/b → 0), ce qui fait « flotter »
+/// l'avion à l'arrondi. `height_m` = hauteur de l'aile sol, `span_m` = envergure.
+pub fn ground_effect_factor(height_m: f32, span_m: f32) -> f32 {
+    let hb = (height_m / span_m.max(1e-3)).max(0.0);
+    let x = 16.0 * hb;
+    let x2 = x * x;
+    x2 / (1.0 + x2)
+}
+
 /// Grandeurs aérodynamiques instantanées, utiles pour l'affichage (HUD).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Telemetry {
@@ -403,6 +415,8 @@ pub struct Telemetry {
     pub electrical_on: bool,
     /// Alternateur en marche (moteur tournant).
     pub alternator_on: bool,
+    /// Facteur d'effet de sol (1 = aucun, < 1 = proche du sol).
+    pub ground_effect: f32,
 }
 
 /// Le simulateur : un avion + son état courant + la dernière télémétrie.
@@ -700,7 +714,10 @@ impl Simulation {
         // 4) Coefficients puis forces aérodynamiques (volets + givrage inclus).
         //    Le givre ampute la portance et ajoute de la traînée parasite.
         let cl = ac.lift_coefficient(alpha, qhat, de, c.flaps) * (1.0 - ICE_LIFT_LOSS * ice);
-        let cd = ac.cd0 + ac.flap_cd * c.flaps + ac.k * cl * cl + ICE_DRAG * ice;
+        // Effet de sol : près du sol, la traînée INDUITE (k·CL²) est réduite.
+        let agl = (-st.position.z - terrain(st.position.x, st.position.y)).max(0.0);
+        let ge = ground_effect_factor(agl, ac.wing_span);
+        let cd = ac.cd0 + ac.flap_cd * c.flaps + ac.k * cl * cl * ge + ICE_DRAG * ice;
         let cy = ac.cy_beta * beta + ac.cy_dr * c.rudder;
 
         let lift = qbar * ac.wing_area * cl;
@@ -836,6 +853,7 @@ impl Simulation {
             battery,
             electrical_on,
             alternator_on,
+            ground_effect: ge,
         };
     }
 }
@@ -969,6 +987,35 @@ mod tests {
         let pa = cruise(Aircraft::piper_pa28());
         // Sim déterministe : l'écart (≈2 m/s) est stable d'un run à l'autre.
         assert!(da > pa + 1.0, "DA40 ({da:.1}) devrait croiser plus vite que PA28 ({pa:.1})");
+    }
+
+    #[test]
+    fn effet_de_sol_facteur_coherent() {
+        let b = 10.9;
+        let bas = ground_effect_factor(1.0, b); // au ras du sol
+        let haut = ground_effect_factor(50.0, b); // loin du sol
+        assert!(bas < haut, "près du sol le facteur doit être plus faible : {bas} < {haut}");
+        assert!(haut > 0.95, "loin du sol, pas d'effet (facteur ~1) : {haut}");
+        assert!(bas < 0.8, "au ras du sol, réduction nette de traînée induite : {bas}");
+    }
+
+    #[test]
+    fn effet_de_sol_reduit_la_trainee_a_densite_egale() {
+        // Même altitude (donc même densité d'air) mais sol plus ou moins bas :
+        // en effet de sol, la traînée doit être plus faible.
+        let drag_avec_sol = |ground: f32| {
+            let sim_state = State::level_flight(2.0, 50.0); // 2 m d'altitude
+            let mut sim = Simulation::new(Aircraft::cessna_172(), sim_state);
+            let terrain = move |_n: f32, _e: f32| ground;
+            sim.step_with_terrain(1.0 / 120.0, Controls { throttle: 0.6, ..Default::default() }, terrain);
+            sim.telemetry.drag
+        };
+        let en_effet_sol = drag_avec_sol(0.0); // sol à 0 -> AGL 2 m (effet de sol marqué)
+        let hors_effet = drag_avec_sol(-300.0); // sol très bas -> AGL ~302 m (aucun effet)
+        assert!(
+            en_effet_sol < hors_effet,
+            "effet de sol : moins de traînée à densité égale ({en_effet_sol:.1} < {hors_effet:.1})"
+        );
     }
 
     #[test]

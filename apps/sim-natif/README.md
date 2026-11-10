@@ -56,6 +56,8 @@ toute seule (`cargo test -p fdm`, instantané, sans ouvrir de fenêtre).
   **instruments s'éteignent** côté client (testé).
 - **Trim** : compensateur de profondeur qui décale le neutre pour tenir une
   assiette mains lâchées (testé). **[** piqueur, **]** cabreur.
+- **Effet de sol** : près du sol (modèle de McCormick selon hauteur/envergure),
+  la traînée induite chute → l'avion « flotte » à l'arrondi (testé, automatique).
 
 ## Lancer
 
@@ -129,9 +131,9 @@ ACADEMIE_BACKEND_URL=http://mon-serveur:8080 cargo run -p sim-bevy
   villes procédurales, météo dynamique, missions.
 
 Physique (`fdm`) : ✅ vent/turbulence, ✅ carburant (masse variable, panne sèche),
-✅ pannes moteur (totale/partielle), ✅ givrage, ✅ système électrique, ✅ trim.
-À approfondir : météo par zones, instruments réalistes, effet de sol — cf. §6.3
-« Phase 2 » de la spec.
+✅ pannes moteur (totale/partielle), ✅ givrage, ✅ système électrique, ✅ trim,
+✅ effet de sol. À approfondir : météo par zones, instruments réalistes — cf.
+§6.3 « Phase 2 » de la spec.
 
 ## Pourquoi Rust + ce découpage ?
 

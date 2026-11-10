@@ -25,6 +25,8 @@ use bevy::ui::IsDefaultUiCamera;
 use fdm::{Aircraft, Controls, Simulation, State};
 use std::time::Duration;
 
+mod net;
+
 // ---------------------------------------------------------------------------
 // Conversion de repère NED -> Bevy (Est = X, altitude = Y, Nord = Z).
 // ---------------------------------------------------------------------------
@@ -293,6 +295,7 @@ fn main() {
             }),
             ..default()
         }))
+        .add_plugins(net::NetPlugin)
         .insert_resource(ClearColor(Color::srgb(0.52, 0.70, 0.95)))
         .insert_resource(AmbientLight { color: Color::WHITE, brightness: 400.0 })
         .insert_resource(Sim(Simulation::new(Aircraft::cessna_172(), State::on_ground())))
@@ -1140,6 +1143,7 @@ fn update_hud(
     clock: Res<GameClock>,
     landing: Res<Landing>,
     ils: Res<Ils>,
+    backend: Res<net::Backend>,
     mut q: Query<&mut Text, With<HudText>>,
 ) {
     const MS_TO_KT: f32 = 1.943_84;
@@ -1183,8 +1187,19 @@ fn update_hud(
         String::new()
     };
 
+    let backend_line = match &backend.status {
+        net::BackendStatus::Connecting => "\nBackend   connexion…".to_string(),
+        net::BackendStatus::Online(d) => format!(
+            "\nBackend   en ligne — {} avions, {} scénarios (assets v{})",
+            d.aircraft.len(),
+            d.scenarios.len(),
+            d.latest_asset_version
+        ),
+        net::BackendStatus::Offline(_) => "\nBackend   hors ligne (jeu jouable)".to_string(),
+    };
+
     let txt = format!(
-        "Heure     {:02.0}:{:02.0}\nVitesse   {:>5.0} kt\nAltitude  {:>5.0} ft\nVario     {:>5.0} ft/min\nCap       {:>5.0} °\nAssiette  {:>5.1} °\nInclin.   {:>5.1} °\nGaz       {:>5.0} %\nVolets    {:>5.0} %\nTrain     {}\nFrein P.  {}\nPoser     {}\n{}{}\n\n↑/↓ tangage  ←/→ roulis  Q/E lacet  Z/X gaz\nF volets  G train  Espace frein P.  C/V vues  Échap pause\nManette : sticks + gâchettes supportés",
+        "Heure     {:02.0}:{:02.0}\nVitesse   {:>5.0} kt\nAltitude  {:>5.0} ft\nVario     {:>5.0} ft/min\nCap       {:>5.0} °\nAssiette  {:>5.1} °\nInclin.   {:>5.1} °\nGaz       {:>5.0} %\nVolets    {:>5.0} %\nTrain     {}\nFrein P.  {}\nPoser     {}\n{}{}{}\n\n↑/↓ tangage  ←/→ roulis  Q/E lacet  Z/X gaz\nF volets  G train  Espace frein P.  C/V vues  Échap pause\nManette : sticks + gâchettes supportés",
         hh,
         mm,
         t.airspeed * MS_TO_KT,
@@ -1200,6 +1215,7 @@ fn update_hud(
         poser,
         etat,
         ils_line,
+        backend_line,
     );
 
     for mut text in &mut q {

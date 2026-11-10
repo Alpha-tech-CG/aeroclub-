@@ -63,6 +63,18 @@ cargo run -p sim-app   # ancien client macroquad (léger, compile vite)
 
 *(Démarrage à l'arrêt sur la piste, frein de parking serré : Z pour les gaz, puis ↓ pour cabrer.)*
 
+## Liaison backend (optionnelle)
+
+Au lancement, `sim-bevy` interroge le backend Java ([`../backend-java`](../backend-java))
+**sur un thread dédié** pour récupérer le catalogue (avions / scénarios) et la
+version d'assets. La boucle de jeu n'est jamais bloquée ; si le backend est
+injoignable, le jeu reste **jouable hors ligne** et le HUD l'indique. L'URL par
+défaut est `http://localhost:8080`, surchargable :
+
+```bash
+ACADEMIE_BACKEND_URL=http://mon-serveur:8080 cargo run -p sim-bevy
+```
+
 ## Feuille de route (jalons de la spec)
 
 - ✅ **Jalon 1 (en cours)** : vol au-dessus d'une région — fenêtre Bevy/wgpu, avion

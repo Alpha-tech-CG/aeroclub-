@@ -8,3 +8,7 @@ description = "Client de jeu Bevy (rendu wgpu) par-dessus le coeur de vol fdm"
 [dependencies]
 fdm = { path = "../fdm" }
 bevy = "0.15"
+# Client HTTP bloquant (sans tokio) : les appels backend tournent sur un thread
+# dédié, jamais dans la boucle de jeu.
+ureq = { version = "2.10", features = ["json"] }
+serde = { version = "1", features = ["derive"] }

@@ -146,6 +146,36 @@ struct ChaseCam;
 #[derive(Component)]
 struct HudText;
 
+/// Marque la lumière directionnelle qui joue le rôle du soleil.
+#[derive(Component)]
+struct Sun;
+
+/// Heure du jeu (0–24 h) pour le cycle jour/nuit.
+#[derive(Resource)]
+struct GameClock {
+    hours: f32,
+}
+
+impl Default for GameClock {
+    fn default() -> Self {
+        Self { hours: 9.0 } // on démarre en milieu de matinée
+    }
+}
+
+/// Fait passer les volets au cran suivant (0 → 0.5 → 1 → 0).
+fn cycle_flaps(flaps: f32) -> f32 {
+    match flaps {
+        f if f < 0.25 => 0.5,
+        f if f < 0.75 => 1.0,
+        _ => 0.0,
+    }
+}
+
+/// Interpolation linéaire entre deux couleurs sRGB.
+fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> Color {
+    Color::srgb(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t)
+}
+
 // ---------------------------------------------------------------------------
 // Application.
 // ---------------------------------------------------------------------------
@@ -163,10 +193,19 @@ fn main() {
         .insert_resource(AmbientLight { color: Color::WHITE, brightness: 400.0 })
         .insert_resource(Sim(Simulation::new(Aircraft::cessna_172(), State::on_ground())))
         .insert_resource(FlightInput::default())
+        .insert_resource(GameClock::default())
         .add_systems(Startup, (setup_world, setup_aircraft, setup_camera, setup_hud))
         .add_systems(
             Update,
-            (read_input, step_flight, update_aircraft, update_camera, update_hud).chain(),
+            (
+                read_input,
+                step_flight,
+                update_aircraft,
+                update_camera,
+                update_daynight,
+                update_hud,
+            )
+                .chain(),
         )
         .run();
 }
@@ -183,6 +222,7 @@ fn setup_world(
     commands.spawn((
         DirectionalLight { illuminance: 11000.0, shadows_enabled: true, ..default() },
         Transform::from_rotation(Quat::from_euler(EulerRot::XYZ, -0.9, 0.6, 0.0)),
+        Sun,
     ));
 
     // Terrain en relief (couleurs par sommet → matériau blanc qui les laisse passer).
@@ -301,12 +341,56 @@ fn update_camera(
 }
 
 // ---------------------------------------------------------------------------
+// Cycle jour/nuit : soleil animé, ciel et lumière selon l'heure (jour en 8 min).
+// ---------------------------------------------------------------------------
+fn update_daynight(
+    time: Res<Time>,
+    mut clock: ResMut<GameClock>,
+    mut clear: ResMut<ClearColor>,
+    mut ambient: ResMut<AmbientLight>,
+    mut q: Query<(&mut Transform, &mut DirectionalLight), With<Sun>>,
+) {
+    clock.hours = (clock.hours + time.delta_secs() * (24.0 / 480.0)) % 24.0;
+    let h = clock.hours;
+
+    // Progression du jour entre 6 h et 18 h ; élévation du soleil = sin.
+    let day = ((h - 6.0) / 12.0).clamp(0.0, 1.0);
+    let angle = day * std::f32::consts::PI;
+    let elev = if (6.0..=18.0).contains(&h) { angle.sin() } else { 0.0 };
+
+    // Direction vers le soleil (arc Est→Ouest dans le plan X-Y).
+    let toward_sun = Vec3::new(angle.cos(), angle.sin().max(0.02), 0.25).normalize();
+    for (mut t, mut light) in &mut q {
+        t.look_to(-toward_sun, Vec3::Y); // la lumière voyage à l'opposé du soleil
+        light.illuminance = 11000.0 * elev;
+        light.color = lerp3([1.0, 0.6, 0.35], [1.0, 0.98, 0.95], elev); // chaud → blanc
+    }
+
+    ambient.brightness = 60.0 + 480.0 * elev;
+
+    let night = [0.02, 0.03, 0.08];
+    let dawn = [0.95, 0.55, 0.35];
+    let day_sky = [0.52, 0.70, 0.95];
+    clear.0 = if elev <= 0.01 {
+        lerp3(night, night, 0.0)
+    } else if elev < 0.2 {
+        lerp3(night, dawn, elev / 0.2)
+    } else {
+        lerp3(dawn, day_sky, (elev - 0.2) / 0.8)
+    };
+}
+
+// ---------------------------------------------------------------------------
 // Entrées (engine/input). Mapping des contrôles de la spec.
 // ---------------------------------------------------------------------------
-fn read_input(keys: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut input: ResMut<FlightInput>) {
+fn read_input(
+    keys: Res<ButtonInput<KeyCode>>,
+    gamepads: Query<&Gamepad>,
+    time: Res<Time>,
+    mut input: ResMut<FlightInput>,
+) {
     let dt = time.delta_secs();
     let rate = 1.8 * dt;
-
     let approach = |v: f32, target: f32| -> f32 {
         if v < target {
             (v + rate).min(target)
@@ -315,32 +399,62 @@ fn read_input(keys: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut input: ResMu
         }
     };
 
-    // Tangage ↑/↓ (cabrer = ↓ = +), Roulis ←/→, Lacet Q/E.
-    let e_tgt = keys.pressed(KeyCode::ArrowDown) as i32 as f32 - keys.pressed(KeyCode::ArrowUp) as i32 as f32;
-    input.elevator = approach(input.elevator, e_tgt);
-    let a_tgt = keys.pressed(KeyCode::ArrowRight) as i32 as f32 - keys.pressed(KeyCode::ArrowLeft) as i32 as f32;
-    input.aileron = approach(input.aileron, a_tgt);
-    let r_tgt = keys.pressed(KeyCode::KeyE) as i32 as f32 - keys.pressed(KeyCode::KeyQ) as i32 as f32;
-    input.rudder = approach(input.rudder, r_tgt);
+    // --- Cibles clavier : Tangage ↑/↓ (cabrer = ↓), Roulis ←/→, Lacet Q/E. ---
+    let mut e_tgt = keys.pressed(KeyCode::ArrowDown) as i32 as f32 - keys.pressed(KeyCode::ArrowUp) as i32 as f32;
+    let mut a_tgt = keys.pressed(KeyCode::ArrowRight) as i32 as f32 - keys.pressed(KeyCode::ArrowLeft) as i32 as f32;
+    let mut r_tgt = keys.pressed(KeyCode::KeyE) as i32 as f32 - keys.pressed(KeyCode::KeyQ) as i32 as f32;
+    let mut throttle_up = keys.pressed(KeyCode::KeyZ);
+    let mut throttle_down = keys.pressed(KeyCode::KeyX);
 
-    // Gaz Z/X.
-    if keys.pressed(KeyCode::KeyZ) {
+    // --- Manette (prioritaire si un stick est dévié). ---
+    if let Some(gp) = gamepads.iter().next() {
+        let dz = |v: f32| if v.abs() < 0.12 { 0.0 } else { v };
+        let lx = dz(gp.get(GamepadAxis::LeftStickX).unwrap_or(0.0));
+        let ly = dz(gp.get(GamepadAxis::LeftStickY).unwrap_or(0.0));
+        let rx = dz(gp.get(GamepadAxis::RightStickX).unwrap_or(0.0));
+        if lx != 0.0 {
+            a_tgt = lx;
+        }
+        if ly != 0.0 {
+            e_tgt = -ly; // stick vers le haut = piquer
+        }
+        if rx != 0.0 {
+            r_tgt = rx;
+        }
+        throttle_up |= gp.pressed(GamepadButton::RightTrigger2);
+        throttle_down |= gp.pressed(GamepadButton::LeftTrigger2);
+        if gp.just_pressed(GamepadButton::East) {
+            input.flaps = cycle_flaps(input.flaps);
+        }
+        if gp.just_pressed(GamepadButton::West) {
+            input.gear_down = !input.gear_down;
+        }
+        if gp.just_pressed(GamepadButton::South) {
+            input.cockpit_view = !input.cockpit_view;
+        }
+        if gp.just_pressed(GamepadButton::Select) {
+            input.parking = !input.parking;
+        }
+        if gp.just_pressed(GamepadButton::Start) {
+            input.paused = !input.paused;
+        }
+    }
+
+    // --- Application (lissage vers la cible). ---
+    input.elevator = approach(input.elevator, e_tgt);
+    input.aileron = approach(input.aileron, a_tgt);
+    input.rudder = approach(input.rudder, r_tgt);
+    if throttle_up {
         input.throttle = (input.throttle + 0.5 * dt).min(1.0);
     }
-    if keys.pressed(KeyCode::KeyX) {
+    if throttle_down {
         input.throttle = (input.throttle - 0.5 * dt).max(0.0);
     }
 
-    // Volets F (crantés 0 → 0.5 → 1 → 0).
+    // --- Boutons clavier. ---
     if keys.just_pressed(KeyCode::KeyF) {
-        input.flaps = match input.flaps {
-            f if f < 0.25 => 0.5,
-            f if f < 0.75 => 1.0,
-            _ => 0.0,
-        };
+        input.flaps = cycle_flaps(input.flaps);
     }
-
-    // Train G, frein de parking Espace, vues C/V, pause Échap.
     if keys.just_pressed(KeyCode::KeyG) {
         input.gear_down = !input.gear_down;
     }
@@ -401,7 +515,12 @@ fn setup_hud(mut commands: Commands) {
     ));
 }
 
-fn update_hud(sim: Res<Sim>, input: Res<FlightInput>, mut q: Query<&mut Text, With<HudText>>) {
+fn update_hud(
+    sim: Res<Sim>,
+    input: Res<FlightInput>,
+    clock: Res<GameClock>,
+    mut q: Query<&mut Text, With<HudText>>,
+) {
     const MS_TO_KT: f32 = 1.943_84;
     const M_TO_FT: f32 = 3.280_84;
     const MS_TO_FPM: f32 = 196.850_4;
@@ -416,8 +535,13 @@ fn update_hud(sim: Res<Sim>, input: Res<FlightInput>, mut q: Query<&mut Text, Wi
         "EN VOL"
     };
 
+    let hh = clock.hours.floor();
+    let mm = (clock.hours - hh) * 60.0;
+
     let txt = format!(
-        "Vitesse   {:>5.0} kt\nAltitude  {:>5.0} ft\nVario     {:>5.0} ft/min\nCap       {:>5.0} °\nAssiette  {:>5.1} °\nInclin.   {:>5.1} °\nGaz       {:>5.0} %\nVolets    {:>5.0} %\nTrain     {}\nFrein P.  {}\n{}\n\n↑/↓ tangage  ←/→ roulis  Q/E lacet  Z/X gaz\nF volets  G train  Espace frein P.  C/V vues  Échap pause",
+        "Heure     {:02.0}:{:02.0}\nVitesse   {:>5.0} kt\nAltitude  {:>5.0} ft\nVario     {:>5.0} ft/min\nCap       {:>5.0} °\nAssiette  {:>5.1} °\nInclin.   {:>5.1} °\nGaz       {:>5.0} %\nVolets    {:>5.0} %\nTrain     {}\nFrein P.  {}\n{}\n\n↑/↓ tangage  ←/→ roulis  Q/E lacet  Z/X gaz\nF volets  G train  Espace frein P.  C/V vues  Échap pause\nManette : sticks + gâchettes supportés",
+        hh,
+        mm,
         t.airspeed * MS_TO_KT,
         s.altitude() * M_TO_FT,
         s.vertical_speed() * MS_TO_FPM,

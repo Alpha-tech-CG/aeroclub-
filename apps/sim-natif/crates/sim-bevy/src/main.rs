@@ -162,6 +162,20 @@ impl Default for GameClock {
     }
 }
 
+/// Suivi du dernier atterrissage (taux de chute au toucher des roues).
+#[derive(Resource)]
+struct Landing {
+    prev_ground: bool,
+    last_sink_fpm: Option<f32>,
+}
+
+impl Default for Landing {
+    fn default() -> Self {
+        // On démarre déjà au sol : pas de faux « poser » à l'image 1.
+        Self { prev_ground: true, last_sink_fpm: None }
+    }
+}
+
 /// Fait passer les volets au cran suivant (0 → 0.5 → 1 → 0).
 fn cycle_flaps(flaps: f32) -> f32 {
     match flaps {
@@ -194,12 +208,14 @@ fn main() {
         .insert_resource(Sim(Simulation::new(Aircraft::cessna_172(), State::on_ground())))
         .insert_resource(FlightInput::default())
         .insert_resource(GameClock::default())
+        .insert_resource(Landing::default())
         .add_systems(Startup, (setup_world, setup_aircraft, setup_camera, setup_hud))
         .add_systems(
             Update,
             (
                 read_input,
                 step_flight,
+                detect_landing,
                 update_aircraft,
                 update_camera,
                 update_daynight,
@@ -247,6 +263,95 @@ fn setup_world(
         Mesh3d(meshes.add(Cuboid::new(15.0, 0.2, 600.0))),
         MeshMaterial3d(runway_mat),
         Transform::from_xyz(0.0, 0.1, 0.0),
+    ));
+
+    // --- Marquages et aérodrome (Jalon 2). ---
+    let white = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.95, 0.95, 0.95),
+        perceptual_roughness: 1.0,
+        ..default()
+    });
+    let light_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(1.0, 1.0, 0.7),
+        emissive: LinearRgba::rgb(5.0, 5.0, 2.0), // émissif → brille la nuit
+        ..default()
+    });
+    let taxi_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.22, 0.22, 0.24),
+        perceptual_roughness: 1.0,
+        ..default()
+    });
+    let building_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.80, 0.78, 0.70),
+        ..default()
+    });
+    let sock_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.95, 0.45, 0.10),
+        ..default()
+    });
+
+    let dash = meshes.add(Cuboid::new(0.5, 0.02, 12.0));
+    let bar = meshes.add(Cuboid::new(1.0, 0.02, 6.0));
+    let light = meshes.add(Cuboid::new(0.4, 0.4, 0.4));
+
+    // Ligne d'axe (pointillés) + seuils.
+    for i in -5..=5 {
+        commands.spawn((
+            Mesh3d(dash.clone()),
+            MeshMaterial3d(white.clone()),
+            Transform::from_xyz(0.0, 0.22, i as f32 * 45.0),
+        ));
+    }
+    for end in [-287.0_f32, 287.0] {
+        for k in -3..=3 {
+            commands.spawn((
+                Mesh3d(bar.clone()),
+                MeshMaterial3d(white.clone()),
+                Transform::from_xyz(k as f32 * 2.0, 0.22, end),
+            ));
+        }
+    }
+
+    // Feux de bord de piste (émissifs, visibles la nuit).
+    for i in -6..=6 {
+        for side in [-8.2_f32, 8.2] {
+            commands.spawn((
+                Mesh3d(light.clone()),
+                MeshMaterial3d(light_mat.clone()),
+                Transform::from_xyz(side, 0.4, i as f32 * 48.0),
+            ));
+        }
+    }
+
+    // Taxiway + apron.
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(60.0, 0.15, 10.0))),
+        MeshMaterial3d(taxi_mat.clone()),
+        Transform::from_xyz(37.0, 0.08, -200.0),
+    ));
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(45.0, 0.15, 45.0))),
+        MeshMaterial3d(taxi_mat.clone()),
+        Transform::from_xyz(78.0, 0.08, -200.0),
+    ));
+
+    // Terminal.
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(22.0, 8.0, 12.0))),
+        MeshMaterial3d(building_mat.clone()),
+        Transform::from_xyz(92.0, 4.0, -182.0),
+    ));
+
+    // Manche à air (mât + manche orange).
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(0.3, 5.0, 0.3))),
+        MeshMaterial3d(building_mat.clone()),
+        Transform::from_xyz(18.0, 2.5, -250.0),
+    ));
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(1.6, 1.2, 0.8))),
+        MeshMaterial3d(sock_mat.clone()),
+        Transform::from_xyz(19.2, 4.6, -250.0),
     ));
 }
 
@@ -497,6 +602,17 @@ fn step_flight(time: Res<Time>, input: Res<FlightInput>, mut sim: ResMut<Sim>) {
     sim.0.step_with_terrain(dt, controls, terrain_height);
 }
 
+/// Détecte le toucher des roues et mémorise le taux de chute (ft/min).
+fn detect_landing(sim: Res<Sim>, mut landing: ResMut<Landing>) {
+    let now = sim.0.telemetry.on_ground;
+    if now && !landing.prev_ground {
+        // vertical_speed() est positif vers le haut ; au poser il est négatif.
+        let sink = (-sim.0.state.vertical_speed() * 196.850_4).max(0.0);
+        landing.last_sink_fpm = Some(sink);
+    }
+    landing.prev_ground = now;
+}
+
 // ---------------------------------------------------------------------------
 // HUD (engine/ui).
 // ---------------------------------------------------------------------------
@@ -519,6 +635,7 @@ fn update_hud(
     sim: Res<Sim>,
     input: Res<FlightInput>,
     clock: Res<GameClock>,
+    landing: Res<Landing>,
     mut q: Query<&mut Text, With<HudText>>,
 ) {
     const MS_TO_KT: f32 = 1.943_84;
@@ -537,9 +654,22 @@ fn update_hud(
 
     let hh = clock.hours.floor();
     let mm = (clock.hours - hh) * 60.0;
+    let poser = match landing.last_sink_fpm {
+        Some(f) => {
+            let q = if f < 200.0 {
+                "en douceur"
+            } else if f < 500.0 {
+                "correct"
+            } else {
+                "brutal !"
+            };
+            format!("{:.0} ft/min ({})", f, q)
+        }
+        None => "—".to_string(),
+    };
 
     let txt = format!(
-        "Heure     {:02.0}:{:02.0}\nVitesse   {:>5.0} kt\nAltitude  {:>5.0} ft\nVario     {:>5.0} ft/min\nCap       {:>5.0} °\nAssiette  {:>5.1} °\nInclin.   {:>5.1} °\nGaz       {:>5.0} %\nVolets    {:>5.0} %\nTrain     {}\nFrein P.  {}\n{}\n\n↑/↓ tangage  ←/→ roulis  Q/E lacet  Z/X gaz\nF volets  G train  Espace frein P.  C/V vues  Échap pause\nManette : sticks + gâchettes supportés",
+        "Heure     {:02.0}:{:02.0}\nVitesse   {:>5.0} kt\nAltitude  {:>5.0} ft\nVario     {:>5.0} ft/min\nCap       {:>5.0} °\nAssiette  {:>5.1} °\nInclin.   {:>5.1} °\nGaz       {:>5.0} %\nVolets    {:>5.0} %\nTrain     {}\nFrein P.  {}\nPoser     {}\n{}\n\n↑/↓ tangage  ←/→ roulis  Q/E lacet  Z/X gaz\nF volets  G train  Espace frein P.  C/V vues  Échap pause\nManette : sticks + gâchettes supportés",
         hh,
         mm,
         t.airspeed * MS_TO_KT,
@@ -552,6 +682,7 @@ fn update_hud(
         input.flaps * 100.0,
         if input.gear_down { "SORTI" } else { "RENTRÉ" },
         if input.parking { "SERRÉ" } else { "relâché" },
+        poser,
         etat,
     );
 

@@ -54,6 +54,8 @@ toute seule (`cargo test -p fdm`, instantané, sans ouvrir de fenêtre).
 - **Système électrique** : batterie + alternateur (entraîné par le moteur) +
   master (**M**). Bus coupé (master off ou batterie vide moteur arrêté) → les
   **instruments s'éteignent** côté client (testé).
+- **Trim** : compensateur de profondeur qui décale le neutre pour tenir une
+  assiette mains lâchées (testé). **[** piqueur, **]** cabreur.
 
 ## Lancer
 
@@ -81,6 +83,7 @@ cargo run -p sim-app   # ancien client macroquad (léger, compile vite)
 | Conditions givrantes (on/off) | I |
 | Dégivrer | H |
 | Interrupteur général (master) | M |
+| Trim (piqueur / cabreur) | [ / ] |
 | Pause | Échap |
 
 *(Démarrage à l'arrêt sur la piste, frein de parking serré : Z pour les gaz, puis ↓ pour cabrer.)*
@@ -126,9 +129,9 @@ ACADEMIE_BACKEND_URL=http://mon-serveur:8080 cargo run -p sim-bevy
   villes procédurales, météo dynamique, missions.
 
 Physique (`fdm`) : ✅ vent/turbulence, ✅ carburant (masse variable, panne sèche),
-✅ pannes moteur (totale/partielle), ✅ givrage, ✅ système électrique. À
-approfondir : trim, météo par zones, instruments réalistes — cf. §6.3 « Phase 2 »
-de la spec.
+✅ pannes moteur (totale/partielle), ✅ givrage, ✅ système électrique, ✅ trim.
+À approfondir : météo par zones, instruments réalistes, effet de sol — cf. §6.3
+« Phase 2 » de la spec.
 
 ## Pourquoi Rust + ce découpage ?
 

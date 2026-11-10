@@ -429,6 +429,9 @@ pub struct Simulation {
     pub battery: f32,
     /// Interrupteur général (master) : alimente le bus électrique.
     pub master_on: bool,
+    /// Compensateur de profondeur (-1 = piqueur, +1 = cabreur). S'ajoute à la
+    /// commande de profondeur ; permet de tenir une assiette mains lâchées.
+    pub trim: f32,
 }
 
 impl Simulation {
@@ -447,7 +450,23 @@ impl Simulation {
             icing_rate: 0.0,
             battery: 1.0,
             master_on: true,
+            trim: 0.0,
         }
+    }
+
+    /// Règle le compensateur de profondeur (-1..1).
+    pub fn set_trim(&mut self, value: f32) {
+        self.trim = value.clamp(-1.0, 1.0);
+    }
+
+    /// Ajuste le compensateur d'un incrément (borné à -1..1).
+    pub fn adjust_trim(&mut self, delta: f32) {
+        self.set_trim(self.trim + delta);
+    }
+
+    /// Position du compensateur de profondeur (-1..1).
+    pub fn trim(&self) -> f32 {
+        self.trim
     }
 
     /// Active/coupe l'interrupteur général (master).
@@ -620,6 +639,7 @@ impl Simulation {
         let icing_rate = self.icing_rate;
         let mut battery = self.battery;
         let master_on = self.master_on;
+        let trim = self.trim;
 
         let ac = &self.aircraft;
         let st = &self.state;
@@ -671,10 +691,11 @@ impl Simulation {
             (0.0, 0.0, 0.0)
         };
 
-        // Déflexion aéro de la profondeur. Convention standard : +δe = bord de
-        // fuite vers le bas = piquer. Côté pilote on veut « +elevator = cabrer »
-        // (plus intuitif), d'où l'inversion unique ici.
-        let de = -c.elevator;
+        // Profondeur effective = commande + compensateur (trim), bornée. Le trim
+        // décale le neutre : bien réglé, l'avion tient son assiette mains lâchées.
+        let elev = (c.elevator + trim).clamp(-1.0, 1.0);
+        // Convention : +δe = piquer ; côté pilote +elev = cabrer, d'où l'inversion.
+        let de = -elev;
 
         // 4) Coefficients puis forces aérodynamiques (volets + givrage inclus).
         //    Le givre ampute la portance et ajoute de la traînée parasite.
@@ -948,6 +969,35 @@ mod tests {
         let pa = cruise(Aircraft::piper_pa28());
         // Sim déterministe : l'écart (≈2 m/s) est stable d'un run à l'autre.
         assert!(da > pa + 1.0, "DA40 ({da:.1}) devrait croiser plus vite que PA28 ({pa:.1})");
+    }
+
+    #[test]
+    fn trim_oriente_le_nez_mains_lachees() {
+        // Mains lâchées (elevator = 0), le trim seul doit cabrer ou piquer.
+        let pitch_after = |trim: f32| {
+            let mut sim = Simulation::new(Aircraft::cessna_172(), State::level_flight(1000.0, 55.0));
+            sim.set_trim(trim);
+            let c = Controls { throttle: 0.6, ..Default::default() };
+            for _ in 0..(4 * 120) {
+                sim.step(1.0 / 120.0, c);
+            }
+            sim.state.pitch_deg()
+        };
+        let neutre = pitch_after(0.0);
+        assert!(pitch_after(0.5) > neutre + 1.0, "trim cabreur => nez plus haut");
+        assert!(pitch_after(-0.5) < neutre - 1.0, "trim piqueur => nez plus bas");
+    }
+
+    #[test]
+    fn trim_borne_et_ajustable() {
+        let mut sim = Simulation::new(Aircraft::cessna_172(), State::on_ground());
+        sim.set_trim(5.0);
+        assert!((sim.trim() - 1.0).abs() < 1e-6, "trim borné à +1");
+        sim.set_trim(0.0);
+        sim.adjust_trim(-0.3);
+        assert!((sim.trim() + 0.3).abs() < 1e-6, "ajustement relatif");
+        sim.adjust_trim(-5.0);
+        assert!((sim.trim() + 1.0).abs() < 1e-6, "trim borné à -1");
     }
 
     #[test]

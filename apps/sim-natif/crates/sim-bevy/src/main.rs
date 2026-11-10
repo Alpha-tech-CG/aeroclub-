@@ -336,6 +336,7 @@ fn main() {
                 engine_input,
                 ice_input,
                 master_input,
+                trim_input,
                 step_flight,
                 detect_landing,
                 update_aircraft,
@@ -798,6 +799,17 @@ fn master_input(keys: Res<ButtonInput<KeyCode>>, mut sim: ResMut<Sim>) {
     if keys.just_pressed(KeyCode::KeyM) {
         let on = sim.0.master_on();
         sim.0.set_master(!on);
+    }
+}
+
+/// Touches [ et ] : compensateur de profondeur (trim), ajusté en continu.
+fn trim_input(keys: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut sim: ResMut<Sim>) {
+    let rate = 0.5 * time.delta_secs();
+    if keys.pressed(KeyCode::BracketRight) {
+        sim.0.adjust_trim(rate); // ] = cabreur (nez haut)
+    }
+    if keys.pressed(KeyCode::BracketLeft) {
+        sim.0.adjust_trim(-rate); // [ = piqueur (nez bas)
     }
 }
 
@@ -1513,8 +1525,10 @@ fn update_hud(
         )
     };
 
+    let trim_line = format!("\nTrim      {:>+5.0} %", sim.0.trim() * 100.0);
+
     let txt = format!(
-        "Heure     {:02.0}:{:02.0}\nVitesse   {:>5.0} kt\nAltitude  {:>5.0} ft\nVario     {:>5.0} ft/min\nCap       {:>5.0} °\nAssiette  {:>5.1} °\nInclin.   {:>5.1} °\nGaz       {:>5.0} %\nVolets    {:>5.0} %\nTrain     {}\nFrein P.  {}\nPoser     {}\n{}{}{}{}{}{}{}{}{}\n\n↑/↓ tangage  ←/→ roulis  Q/E lacet  Z/X gaz\nF volets  G train  Espace frein P.  R plein  K moteur  I givre  H dégivrer  M master  C/V vues  Échap pause\nManette : sticks + gâchettes supportés",
+        "Heure     {:02.0}:{:02.0}\nVitesse   {:>5.0} kt\nAltitude  {:>5.0} ft\nVario     {:>5.0} ft/min\nCap       {:>5.0} °\nAssiette  {:>5.1} °\nInclin.   {:>5.1} °\nGaz       {:>5.0} %\nVolets    {:>5.0} %\nTrain     {}\nFrein P.  {}\nPoser     {}\n{}{}{}{}{}{}{}{}{}{}\n\n↑/↓ tangage  ←/→ roulis  Q/E lacet  Z/X gaz  [ ] trim\nF volets  G train  Espace frein P.  R plein  K moteur  I givre  H dégivrer  M master  C/V vues  Échap pause\nManette : sticks + gâchettes supportés",
         hh,
         mm,
         t.airspeed * MS_TO_KT,
@@ -1537,6 +1551,7 @@ fn update_hud(
         moteur_line,
         ice_line,
         elec_line,
+        trim_line,
     );
 
     for mut text in &mut q {

@@ -46,6 +46,9 @@ mvn spring-boot:run
 | POST | `/api/auth/register` | public | crée un compte, renvoie un JWT |
 | POST | `/api/auth/login` | public | connexion, renvoie un JWT |
 | GET | `/api/me` | **JWT** | profil du compte connecté |
+| POST | `/api/me/flights` | **JWT** | enregistre un vol au carnet |
+| GET | `/api/me/flights` | **JWT** | carnet de vol du pilote |
+| GET | `/api/me/flights/stats` | **JWT** | synthèse (heures, scénarios, meilleur poser) |
 | GET | `/api/catalog/aircraft` | public | liste des avions |
 | GET | `/api/catalog/scenarios` | public | liste des scénarios |
 | GET | `/api/updates/manifest?sinceVersion=N` | public | delta d'assets depuis la version N |
@@ -68,6 +71,12 @@ curl -s http://localhost:8080/api/me -H "Authorization: Bearer $TOKEN"
 
 # Mise à jour différentielle : le client possède la version 1
 curl -s "http://localhost:8080/api/updates/manifest?sinceVersion=1"
+
+# Enregistrer un vol au carnet, puis lire la synthèse
+curl -s -X POST http://localhost:8080/api/me/flights \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"aircraftCode":"C172","scenarioCode":"FIRST_SOLO","durationMinutes":18.5,"landingSinkFpm":140}'
+curl -s http://localhost:8080/api/me/flights/stats -H "Authorization: Bearer $TOKEN"
 ```
 
 ## Mises à jour différentielles
@@ -103,6 +112,7 @@ apps/backend-java/
     │   ├── auth/        AuthController (register/login)
     │   ├── catalog/     Aircraft, Scenario (+ repos, CatalogController)
     │   ├── updates/     AssetVersion (+ repo, UpdateController)
+    │   ├── progression/ FlightLog (+ repo, ProgressionController /api/me/flights)
     │   └── common/      ApiExceptionHandler
     └── resources/
         ├── application.yml   (H2 par défaut, profil postgres)
@@ -113,6 +123,9 @@ apps/backend-java/
 
 - Flyway pour les migrations (au lieu de `ddl-auto`).
 - Refresh tokens + révocation ; rôles/permissions plus fins.
-- Progression du joueur (heures de vol, scénarios réussis) avec consentement.
+- ✅ Progression du joueur (carnet de vol : heures, scénarios, meilleur poser).
+- Client : enregistrer le vol au backend après l'atterrissage (nécessite l'auth
+  côté client).
 - Upload/CDN des assets réels (licences vérifiées) servis par le manifeste.
 - Tests d'intégration (MockMvc) et pipeline CI.
+- **Non compilé ici** (pas de Maven sur la machine) : à builder avec Maven/IDE.

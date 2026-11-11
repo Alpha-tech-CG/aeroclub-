@@ -1,0 +1,1479 @@
+//! Pages du jeu sur le modèle du site Alpha Academy (alphalab-portal), avec le
+//! contenu de l'Académie de Pilotage Virtuelle :
+//!
+//! | Page du jeu        | Modèle Alpha    |
+//! |--------------------|-----------------|
+//! | Cours théoriques   | Curriculum      |
+//! | Leçon              | Module          |
+//! | Quiz               | Quiz            |
+//! | Vols encadrés      | Évaluations     |
+//! | Débriefing         | Résultat        |
+//! | Planifier un vol   | Calendrier      |
+//! | Carnet de vol      | Profil          |
+//! | Paramètres         | Paramètres      |
+//! | Vol libre          | (choix avion)   |
+//!
+//! Toutes utilisent la coque du tableau de bord (`dashboard::spawn_shell` :
+//! barre d'icônes, barre du haut, colonne défilante) et se pilotent à la
+//! souris ; Échap revient en arrière. Le contenu de la page est reconstruit à
+//! chaque action (`Act`), ce qui garde le code simple.
+
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
+
+use crate::career::{
+    format_day, missions, relative_day, today_epoch_day, ActiveMission, Career, FlightKind, LaunchRequest, ObjKind,
+    PlannedFlight,
+};
+use crate::dashboard::{
+    self, card, fonts, image, lesson_badge, pill_dot, section_header, spawn_shell, text, DashAction, DashArt, Fonts,
+    Hover, SearchState, UpcomingList, ACTIVE_BG, AMBER, AMBER_BG, FAINT, GOLD, GOLD_HOVER, GREEN, GREEN_BG, HOVER_BG,
+    INK, INPUT, LINE, MUTED, PANEL, PILL, RED, RED_BG, SOFT, TRACK, WHITE,
+};
+use crate::net;
+use crate::pages::{self, AppState, GameOptions, OpenLesson, Selection, UiFonts};
+use crate::render::Graphics;
+
+// ---------------------------------------------------------------------------
+// Actions des pages.
+// ---------------------------------------------------------------------------
+/// Action propre à une page, envoyée par un clic (`DashAction::Screen`).
+#[derive(Event, Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Act {
+    OuvrirLecon(usize),
+    RetourCours,
+    OuvrirQuiz(usize),
+    Repondre(usize, usize),
+    ValiderQuiz,
+    RecommencerQuiz,
+    OuvrirMission(usize),
+    RetourMissions,
+    DemarrerMission(usize),
+    PlanifierMission(usize),
+    PlanActivite(i8),
+    PlanAvion(i8),
+    PlanJour(i8),
+    PlanHeure(i8),
+    Planifier,
+    ChoisirAvion(usize),
+    ChoisirScenario(usize),
+    Decoller,
+    BasculerSon,
+    ChangerGraphismes,
+    Compte,
+    ActualiserCarnet,
+}
+
+fn act(a: Act) -> DashAction {
+    DashAction::Screen(a)
+}
+
+// ---------------------------------------------------------------------------
+// État des pages.
+// ---------------------------------------------------------------------------
+#[derive(Default, Clone, Copy, PartialEq)]
+enum VueCours {
+    #[default]
+    Liste,
+    Lecon(usize),
+    Quiz(usize),
+}
+
+#[derive(Default, Clone, Copy, PartialEq)]
+enum VueMissions {
+    #[default]
+    Liste,
+    Briefing(usize),
+}
+
+struct QuizEnCours {
+    reponses: Vec<Option<usize>>,
+    score: Option<u32>,
+}
+
+/// Formulaire « Nouveau vol » de la page Planifier.
+#[derive(Clone, Copy)]
+struct Plan {
+    activite: usize,
+    avion: usize,
+    /// Décalage en jours à partir d'aujourd'hui (0..=13).
+    jour: i64,
+    heure: u32,
+}
+
+impl Default for Plan {
+    fn default() -> Self {
+        Self { activite: 0, avion: 0, jour: 1, heure: 9 }
+    }
+}
+
+#[derive(Resource, Default)]
+struct Ecrans {
+    cours: VueCours,
+    missions: VueMissions,
+    quiz: Option<QuizEnCours>,
+    plan: Plan,
+    /// Incrémenté à chaque changement : déclenche la reconstruction de la page.
+    rev: u32,
+}
+
+/// Conteneur du contenu de la page (reconstruit).
+#[derive(Component)]
+struct Contenu;
+
+/// Données lues par les pages.
+#[derive(SystemParam)]
+struct Donnees<'w> {
+    career: Res<'w, Career>,
+    backend: Res<'w, net::Backend>,
+    session: Res<'w, net::Session>,
+    gfx: Res<'w, Graphics>,
+    opts: Res<'w, GameOptions>,
+    sel: Res<'w, Selection>,
+    am: Res<'w, ActiveMission>,
+}
+
+const ETATS: [AppState; 7] = [
+    AppState::Formation,
+    AppState::Mission,
+    AppState::Debrief,
+    AppState::Planner,
+    AppState::Carnet,
+    AppState::Options,
+    AppState::Selection,
+];
+
+pub(crate) struct ScreensPlugin;
+
+impl Plugin for ScreensPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Ecrans>().add_event::<Act>();
+        for s in ETATS {
+            app.add_systems(OnEnter(s), entrer);
+        }
+        app.add_systems(
+            Update,
+            (dev_actes, echap, traiter_actes, reconstruire).chain().run_if(|s: Res<State<AppState>>| ETATS.contains(s.get())),
+        );
+    }
+}
+
+/// En entrant sur une page : coque + conteneur vide, sous-vue de départ.
+fn entrer(
+    mut commands: Commands,
+    state: Res<State<AppState>>,
+    ui: Res<UiFonts>,
+    art: Res<DashArt>,
+    mut ecrans: ResMut<Ecrans>,
+    mut open: ResMut<OpenLesson>,
+    backend: Res<net::Backend>,
+    session: Res<net::Session>,
+    mut dev_lu: Local<bool>,
+) {
+    let s = *state.get();
+    // Outil de dev (lu une seule fois) : ACADEMIE_LECON=<code> [ACADEMIE_QUIZ=1],
+    // ACADEMIE_MISSION=<n> ouvrent directement une leçon, un quiz, un briefing.
+    let mut dev_mission = None;
+    if !*dev_lu {
+        *dev_lu = true;
+        if let Ok(code) = std::env::var("ACADEMIE_LECON") {
+            open.0 = Some((code, std::env::var("ACADEMIE_QUIZ").is_ok()));
+        }
+        dev_mission = std::env::var("ACADEMIE_MISSION").ok().and_then(|v| v.parse::<usize>().ok());
+    }
+    match s {
+        AppState::Formation => {
+            ecrans.cours = VueCours::Liste;
+            ecrans.quiz = None;
+            // Leçon (ou quiz) demandée depuis le tableau de bord ou la recherche.
+            if let Some((code, quiz)) = open.0.take() {
+                let lessons = pages::formation_lessons(&backend);
+                if let Some(i) = lessons.iter().position(|l| l.code == code) {
+                    if quiz && pages::quiz_len(&code) > 0 {
+                        ecrans.cours = VueCours::Quiz(i);
+                        ecrans.quiz = Some(QuizEnCours { reponses: vec![None; pages::quiz_len(&code)], score: None });
+                    } else {
+                        ecrans.cours = VueCours::Lecon(i);
+                    }
+                }
+            }
+        }
+        AppState::Mission => {
+            ecrans.missions = dev_mission.map(VueMissions::Briefing).unwrap_or(VueMissions::Liste);
+        }
+        AppState::Carnet => session.fetch_carnet(),
+        _ => {}
+    }
+    ecrans.rev += 1;
+    let f = fonts(&ui, &art);
+    spawn_shell(&mut commands, &f, &art, s, |c| {
+        c.spawn((Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(26.0), ..default() }, Contenu));
+    });
+}
+
+/// Échap : retour en arrière (sauf si la recherche a la main).
+fn echap(
+    keys: Res<ButtonInput<KeyCode>>,
+    search: Res<SearchState>,
+    state: Res<State<AppState>>,
+    mut ecrans: ResMut<Ecrans>,
+    mut next: ResMut<NextState<AppState>>,
+) {
+    if !keys.just_pressed(KeyCode::Escape) || search.focused {
+        return;
+    }
+    match (*state.get(), ecrans.cours, ecrans.missions) {
+        (AppState::Formation, VueCours::Quiz(i), _) => ecrans.cours = VueCours::Lecon(i),
+        (AppState::Formation, VueCours::Lecon(_), _) => ecrans.cours = VueCours::Liste,
+        (AppState::Mission, _, VueMissions::Briefing(_)) => ecrans.missions = VueMissions::Liste,
+        _ => {
+            next.set(AppState::MainMenu);
+            return;
+        }
+    }
+    ecrans.rev += 1;
+}
+
+/// Activités planifiables : (libellé, id de mission ou rien pour un vol libre).
+fn activites(backend: &net::Backend) -> Vec<(String, Option<String>)> {
+    let mut v: Vec<(String, Option<String>)> =
+        missions().into_iter().map(|m| (format!("Mission · {}", m.title), Some(m.id))).collect();
+    let (_, scenarios, _) = pages::catalog_lists(backend);
+    v.extend(scenarios.into_iter().map(|s| (s, None)));
+    v
+}
+
+fn wrap(v: usize, d: i8, n: usize) -> usize {
+    ((v as i64 + d as i64).rem_euclid(n.max(1) as i64)) as usize
+}
+
+#[allow(clippy::too_many_arguments)]
+fn traiter_actes(
+    mut events: EventReader<Act>,
+    mut ecrans: ResMut<Ecrans>,
+    mut next: ResMut<NextState<AppState>>,
+    mut career: ResMut<Career>,
+    backend: Res<net::Backend>,
+    session: Res<net::Session>,
+    mut opts: ResMut<GameOptions>,
+    mut gfx: ResMut<Graphics>,
+    mut sel: ResMut<Selection>,
+    mut launch: ResMut<LaunchRequest>,
+) {
+    for a in events.read() {
+        let lessons = pages::formation_lessons(&backend);
+        match *a {
+            Act::OuvrirLecon(i) => ecrans.cours = VueCours::Lecon(i),
+            Act::RetourCours => ecrans.cours = VueCours::Liste,
+            Act::OuvrirQuiz(i) => {
+                let n = lessons.get(i).map(|l| pages::quiz_len(&l.code)).unwrap_or(0);
+                ecrans.quiz = Some(QuizEnCours { reponses: vec![None; n], score: None });
+                ecrans.cours = VueCours::Quiz(i);
+            }
+            Act::Repondre(q, c) => {
+                if let Some(quiz) = ecrans.quiz.as_mut().filter(|z| z.score.is_none()) {
+                    if let Some(r) = quiz.reponses.get_mut(q) {
+                        *r = Some(c);
+                    }
+                }
+            }
+            Act::ValiderQuiz => {
+                let VueCours::Quiz(i) = ecrans.cours else { continue };
+                let Some(l) = lessons.get(i) else { continue };
+                let questions = pages::quiz_for(&l.code);
+                let Some(quiz) = ecrans.quiz.as_mut() else { continue };
+                if quiz.reponses.iter().any(Option::is_none) {
+                    continue;
+                }
+                let bonnes = quiz.reponses.iter().zip(&questions).filter(|(r, q)| **r == Some(q.correct)).count();
+                let score = (100 * bonnes / questions.len().max(1)) as u32;
+                quiz.score = Some(score);
+                // Correction officielle côté serveur (si connecté) + suivi local.
+                session.submit_quiz(&l.code, quiz.reponses.iter().map(|r| r.unwrap_or(0) as i32).collect());
+                career.record_quiz(&l.code, score);
+            }
+            Act::RecommencerQuiz => {
+                if let Some(quiz) = ecrans.quiz.as_mut() {
+                    quiz.reponses.iter_mut().for_each(|r| *r = None);
+                    quiz.score = None;
+                }
+            }
+            Act::OuvrirMission(i) => ecrans.missions = VueMissions::Briefing(i),
+            Act::RetourMissions => ecrans.missions = VueMissions::Liste,
+            Act::DemarrerMission(i) => {
+                if let Some(m) = missions().get(i) {
+                    launch.0 = Some(PlannedFlight { day: today_epoch_day(), hour: 9, kind: FlightKind::Mission(m.id.clone()) });
+                }
+            }
+            Act::PlanifierMission(i) => {
+                ecrans.plan.activite = i;
+                next.set(AppState::Planner);
+            }
+            Act::PlanActivite(d) => ecrans.plan.activite = wrap(ecrans.plan.activite, d, activites(&backend).len()),
+            Act::PlanAvion(d) => ecrans.plan.avion = wrap(ecrans.plan.avion, d, pages::catalog_lists(&backend).0.len()),
+            Act::PlanJour(d) => ecrans.plan.jour = (ecrans.plan.jour + d as i64).clamp(0, 13),
+            Act::PlanHeure(d) => ecrans.plan.heure = (ecrans.plan.heure as i64 + d as i64).clamp(6, 20) as u32,
+            Act::Planifier => {
+                let acts = activites(&backend);
+                let Some((label, id)) = acts.get(ecrans.plan.activite).cloned() else { continue };
+                let kind = match id {
+                    Some(id) => FlightKind::Mission(id),
+                    None => {
+                        let (al, ac) = pages::catalog_lists(&backend)
+                            .0
+                            .get(ecrans.plan.avion)
+                            .cloned()
+                            .unwrap_or_else(|| ("Cessna 172 Skyhawk".into(), "C172".into()));
+                        FlightKind::Free { aircraft_code: ac, aircraft_label: al, scenario: label }
+                    }
+                };
+                career.plan_flight(PlannedFlight { day: today_epoch_day() + ecrans.plan.jour, hour: ecrans.plan.heure, kind });
+            }
+            Act::ChoisirAvion(i) => sel.aircraft_idx = i,
+            Act::ChoisirScenario(i) => sel.scenario_idx = i,
+            Act::Decoller => {
+                let (aircraft, scenarios, _) = pages::catalog_lists(&backend);
+                let (al, ac) = aircraft.get(sel.aircraft_idx).cloned().unwrap_or_else(|| ("Cessna 172 Skyhawk".into(), "C172".into()));
+                let sc = scenarios.get(sel.scenario_idx).cloned().unwrap_or_default();
+                launch.0 = Some(PlannedFlight {
+                    day: today_epoch_day(),
+                    hour: 9,
+                    kind: FlightKind::Free { aircraft_code: ac, aircraft_label: al, scenario: sc },
+                });
+            }
+            Act::BasculerSon => opts.sound_on = !opts.sound_on,
+            Act::ChangerGraphismes => gfx.preset = gfx.preset.next(),
+            Act::Compte => {
+                if session.is_authed() {
+                    session.logout();
+                    next.set(AppState::Accueil);
+                } else {
+                    next.set(AppState::Login);
+                }
+            }
+            Act::ActualiserCarnet => session.fetch_carnet(),
+        }
+        ecrans.rev += 1;
+    }
+}
+
+/// Reconstruit le contenu quand l'état de la page change.
+fn reconstruire(
+    mut commands: Commands,
+    state: Res<State<AppState>>,
+    ecrans: Res<Ecrans>,
+    q: Query<Entity, With<Contenu>>,
+    ui: Res<UiFonts>,
+    art: Res<DashArt>,
+    d: Donnees,
+    mut sig: Local<String>,
+) {
+    let Ok(root) = q.get_single() else { return };
+    // Le carnet arrive du serveur en tâche de fond : sa forme fait partie de la signature.
+    let carnet = if *state.get() == AppState::Carnet { format!("{:?}", d.session.carnet()).len() } else { 0 };
+    let s = format!("{root:?}/{}/{}/{}/{}", ecrans.rev, d.career.is_changed(), carnet, d.session.is_authed());
+    if *sig == s {
+        return;
+    }
+    *sig = s;
+    let f = fonts(&ui, &art);
+    commands.entity(root).despawn_descendants().with_children(|c| match *state.get() {
+        AppState::Formation => match ecrans.cours {
+            VueCours::Liste => page_cours(c, &f, &art, &d),
+            VueCours::Lecon(i) => page_lecon(c, &f, &art, &d, i),
+            VueCours::Quiz(i) => page_quiz(c, &f, &d, i, ecrans.quiz.as_ref()),
+        },
+        AppState::Mission => match ecrans.missions {
+            VueMissions::Liste => page_missions(c, &f, &art, &d),
+            VueMissions::Briefing(i) => page_briefing(c, &f, &art, &d, i),
+        },
+        AppState::Debrief => page_debrief(c, &f, &d),
+        AppState::Planner => page_planifier(c, &f, &art, &d, ecrans.plan),
+        AppState::Carnet => page_carnet(c, &f, &art, &d),
+        AppState::Options => page_parametres(c, &f, &d),
+        AppState::Selection => page_vol_libre(c, &f, &art, &d),
+        _ => {}
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Briques communes (styles du site Alpha).
+// ---------------------------------------------------------------------------
+#[derive(Clone, Copy)]
+enum Ton {
+    Ok,
+    Attention,
+    Info,
+    Neutre,
+}
+
+impl Ton {
+    fn couleurs(self) -> (Color, Color) {
+        match self {
+            Ton::Ok => (GREEN, GREEN_BG),
+            Ton::Attention => (AMBER, AMBER_BG),
+            Ton::Info => (SOFT, PILL),
+            Ton::Neutre => (FAINT, INPUT),
+        }
+    }
+}
+
+fn court(s: &str, n: usize) -> String {
+    if s.chars().count() <= n {
+        s.to_string()
+    } else {
+        format!("{}…", s.chars().take(n).collect::<String>().trim_end())
+    }
+}
+
+/// Titre de page (+ icône dorée facultative) et sous-titre.
+fn entete(c: &mut ChildBuilder, f: &Fonts, icone: Option<(&DashArt, &str)>, titre: &str, sous_titre: &str) {
+    c.spawn(Node { align_items: AlignItems::Center, column_gap: Val::Px(16.0), ..default() }).with_children(|r| {
+        if let Some((art, i)) = icone {
+            r.spawn((
+                Node {
+                    width: Val::Px(52.0),
+                    height: Val::Px(52.0),
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                BackgroundColor(ACTIVE_BG),
+                BorderRadius::all(Val::Px(14.0)),
+            ))
+            .with_children(|b| dashboard::icon(b, art.img(i), 26.0, GOLD));
+        }
+        r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(6.0), ..default() }).with_children(|col| {
+            text(col, titre, f.b(30.0), WHITE);
+            if !sous_titre.is_empty() {
+                text(col, sous_titre, f.r(17.0), MUTED);
+            }
+        });
+    });
+}
+
+/// Lien de retour « ← … » (doré, police complète pour la flèche).
+fn retour(c: &mut ChildBuilder, f: &Fonts, label: &str, action: DashAction) {
+    c.spawn(Node::default()).with_children(|r| {
+        r.spawn((Button, Node::default(), BackgroundColor(Color::NONE), action))
+            .with_children(|b| text(b, &format!("← {label}"), f.r(16.0), GOLD));
+    });
+}
+
+/// Code en police mono dans un cadre (« AE01 »).
+fn badge(p: &mut ChildBuilder, f: &Fonts, code: &str) {
+    p.spawn((
+        Node { padding: UiRect::axes(Val::Px(9.0), Val::Px(3.0)), border: UiRect::all(Val::Px(1.0)), flex_shrink: 0.0, ..default() },
+        BackgroundColor(INPUT),
+        BorderColor(LINE),
+        BorderRadius::all(Val::Px(6.0)),
+    ))
+    .with_children(|b| text(b, code, f.m(14.0), MUTED));
+}
+
+/// Pastille d'état (point + libellé).
+fn etat(p: &mut ChildBuilder, f: &Fonts, label: &str, ton: Ton) {
+    let (fg, bg) = ton.couleurs();
+    p.spawn((
+        Node {
+            align_items: AlignItems::Center,
+            column_gap: Val::Px(7.0),
+            padding: UiRect::axes(Val::Px(11.0), Val::Px(4.0)),
+            flex_shrink: 0.0,
+            ..default()
+        },
+        BackgroundColor(bg),
+        BorderRadius::MAX,
+    ))
+    .with_children(|b| {
+        pill_dot(b, 6.0, fg);
+        text(b, label, f.b(13.0), fg);
+    });
+}
+
+/// Puce d'information grise (« 4 objectifs », « Lecture ~3 min »).
+fn puce(p: &mut ChildBuilder, f: &Fonts, label: &str) {
+    p.spawn((
+        Node { padding: UiRect::axes(Val::Px(9.0), Val::Px(3.0)), border: UiRect::all(Val::Px(1.0)), ..default() },
+        BackgroundColor(INPUT),
+        BorderColor(LINE),
+        BorderRadius::all(Val::Px(6.0)),
+    ))
+    .with_children(|b| text(b, label, f.r(13.0), MUTED));
+}
+
+/// Bouton : plein (or) ou contour.
+fn bouton(p: &mut ChildBuilder, f: &Fonts, label: &str, action: DashAction, plein: bool) {
+    let (bg, hover, border, color) = if plein { (GOLD, GOLD_HOVER, GOLD, INK) } else { (Color::NONE, HOVER_BG, LINE, SOFT) };
+    p.spawn((
+        Button,
+        Node {
+            padding: UiRect::axes(Val::Px(18.0), Val::Px(10.0)),
+            border: UiRect::all(Val::Px(1.0)),
+            justify_content: JustifyContent::Center,
+            flex_shrink: 0.0,
+            ..default()
+        },
+        BackgroundColor(bg),
+        BorderColor(border),
+        BorderRadius::all(Val::Px(8.0)),
+        Hover { base: bg, hover },
+        action,
+    ))
+    .with_children(|b| text(b, label, f.b(16.0), color));
+}
+
+/// Carte cliquable (survol plus clair).
+fn carte_cliquable(p: &mut ChildBuilder, action: DashAction, bordure: Color, contenu: impl FnOnce(&mut ChildBuilder)) {
+    p.spawn((
+        Button,
+        Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(10.0),
+            padding: UiRect::all(Val::Px(18.0)),
+            border: UiRect::all(Val::Px(1.0)),
+            ..default()
+        },
+        BackgroundColor(PANEL),
+        BorderColor(bordure),
+        BorderRadius::all(Val::Px(14.0)),
+        Hover { base: PANEL, hover: HOVER_BG },
+        action,
+    ))
+    .with_children(contenu);
+}
+
+/// Carte d'en-tête avec liseré doré en haut (comme la page Module d'Alpha).
+fn couverture(c: &mut ChildBuilder, contenu: impl FnOnce(&mut ChildBuilder)) {
+    c.spawn((
+        Node { border: UiRect::all(Val::Px(1.0)), flex_shrink: 0.0, ..default() },
+        BackgroundColor(PANEL),
+        BorderColor(LINE),
+        BorderRadius::all(Val::Px(18.0)),
+    ))
+    .with_children(|o| {
+        o.spawn((
+            Node {
+                flex_grow: 1.0,
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(14.0),
+                padding: UiRect::axes(Val::Px(28.0), Val::Px(26.0)),
+                border: UiRect::top(Val::Px(3.0)),
+                ..default()
+            },
+            BorderColor(GOLD),
+            BorderRadius::all(Val::Px(17.0)),
+        ))
+        .with_children(contenu);
+    });
+}
+
+/// Section : titre en capitales + carte.
+fn section(c: &mut ChildBuilder, f: &Fonts, titre: &str, contenu: impl FnOnce(&mut ChildBuilder)) {
+    c.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|col| {
+        section_header(col, f, titre, None);
+        col.spawn(card(UiRect::all(Val::Px(22.0)))).with_children(|k| {
+            k.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(12.0), ..default() }).with_children(contenu);
+        });
+    });
+}
+
+fn ligne(p: &mut ChildBuilder, contenu: impl FnOnce(&mut ChildBuilder)) {
+    p.spawn(Node { align_items: AlignItems::Center, column_gap: Val::Px(10.0), flex_wrap: FlexWrap::Wrap, row_gap: Val::Px(8.0), ..default() })
+        .with_children(contenu);
+}
+
+fn espace(p: &mut ChildBuilder) {
+    p.spawn(Node { flex_grow: 1.0, ..default() });
+}
+
+/// Barre de progression.
+fn barre(p: &mut ChildBuilder, pct: f32) {
+    p.spawn((Node { width: Val::Percent(100.0), height: Val::Px(10.0), ..default() }, BackgroundColor(TRACK), BorderRadius::all(Val::Px(5.0))))
+        .with_children(|t| {
+            t.spawn((
+                Node { width: Val::Percent(pct.clamp(0.0, 100.0)), height: Val::Percent(100.0), ..default() },
+                BackgroundColor(GOLD),
+                BorderRadius::all(Val::Px(5.0)),
+            ));
+        });
+}
+
+/// État d'une leçon (libellé de la pastille).
+fn etat_lecon(career: &Career, code: &str) -> (String, Ton) {
+    if pages::quiz_len(code) == 0 {
+        ("Lecture".into(), Ton::Neutre)
+    } else if career.quiz_passed(code) {
+        ("Validée".into(), Ton::Ok)
+    } else if let Some(s) = career.quiz_score(code) {
+        (format!("En cours · {s} %"), Ton::Attention)
+    } else {
+        ("À faire".into(), Ton::Info)
+    }
+}
+
+fn code_mission(i: usize) -> String {
+    format!("M{:02}", i + 1)
+}
+
+// ---------------------------------------------------------------------------
+// Cours théoriques (Curriculum).
+// ---------------------------------------------------------------------------
+fn page_cours(c: &mut ChildBuilder, f: &Fonts, art: &DashArt, d: &Donnees) {
+    let lessons = pages::formation_lessons(&d.backend);
+    entete(c, f, Some((art, "icon_book")),
+        "Cours théoriques — Pilote privé",
+        "Ton programme de théorie. Lis chaque leçon, puis valide son quiz (70 % requis) pour avancer.",
+    );
+
+    let avec_quiz: Vec<_> = lessons.iter().filter(|l| pages::quiz_len(&l.code) > 0).collect();
+    let valides = avec_quiz.iter().filter(|l| d.career.quiz_passed(&l.code)).count();
+    c.spawn(card(UiRect::all(Val::Px(20.0)))).with_children(|k| {
+        k.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(10.0), ..default() }).with_children(|col| {
+            ligne(col, |r| {
+                text(r, "Progression du programme", f.b(16.0), WHITE);
+                espace(r);
+                text(r, &format!("{valides} / {} quiz validés", avec_quiz.len()), f.m(14.0), MUTED);
+            });
+            barre(col, 100.0 * valides as f32 / avec_quiz.len().max(1) as f32);
+        });
+    });
+
+    // Une colonne par module, dans l'ordre du programme.
+    let mut modules: Vec<String> = Vec::new();
+    for l in &lessons {
+        if !modules.contains(&l.module) {
+            modules.push(l.module.clone());
+        }
+    }
+    c.spawn(Node { flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(22.0), row_gap: Val::Px(22.0), align_items: AlignItems::FlexStart, ..default() })
+        .with_children(|grille| {
+            for m in &modules {
+                let liste: Vec<(usize, &net::LessonDto)> = lessons.iter().enumerate().filter(|(_, l)| &l.module == m).collect();
+                grille
+                    .spawn(Node {
+                        flex_grow: 1.0,
+                        flex_basis: Val::Px(0.0),
+                        min_width: Val::Px(300.0),
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(12.0),
+                        ..default()
+                    })
+                    .with_children(|col| {
+                        ligne(col, |r| {
+                            text(r, pages::module_label(m), f.b(19.0), WHITE);
+                            espace(r);
+                            let n = liste.len();
+                            text(r, &format!("{n} leçon{}", if n > 1 { "s" } else { "" }), f.m(13.0), FAINT);
+                        });
+                        for (i, l) in liste {
+                            let (lib, ton) = etat_lecon(&d.career, &l.code);
+                            carte_cliquable(col, act(Act::OuvrirLecon(i)), LINE, |k| {
+                                ligne(k, |r| {
+                                    dashboard::icon(r, art.img("icon_book"), 16.0, MUTED);
+                                    badge(r, f, &lesson_badge(&lessons, i));
+                                    espace(r);
+                                    etat(r, f, &lib, ton);
+                                });
+                                text(k, &l.title, f.b(18.0), WHITE);
+                                let resume = l.summary.as_deref().or(l.content.as_deref()).unwrap_or("");
+                                text(k, &court(resume, 120), f.r(14.0), MUTED);
+                            });
+                        }
+                    });
+            }
+        });
+}
+
+// ---------------------------------------------------------------------------
+// Leçon (Module).
+// ---------------------------------------------------------------------------
+fn page_lecon(c: &mut ChildBuilder, f: &Fonts, art: &DashArt, d: &Donnees, i: usize) {
+    let lessons = pages::formation_lessons(&d.backend);
+    let Some(l) = lessons.get(i) else { return };
+    let contenu = l.content.as_deref().or(l.summary.as_deref()).unwrap_or("");
+    let n_quiz = pages::quiz_len(&l.code);
+    let minutes = (contenu.split_whitespace().count() / 180).max(1);
+    let (lib, ton) = etat_lecon(&d.career, &l.code);
+
+    retour(c, f, "Cours théoriques", act(Act::RetourCours));
+    couverture(c, |k| {
+        ligne(k, |r| {
+            badge(r, f, &lesson_badge(&lessons, i));
+            text(r, &format!("{} · Théorie PPL", pages::module_label(&l.module)), f.r(15.0), MUTED);
+            etat(r, f, &lib, ton);
+        });
+        text(k, &l.title, f.b(32.0), WHITE);
+        if let Some(s) = l.summary.as_deref().filter(|s| *s != contenu) {
+            text(k, s, f.r(17.0), MUTED);
+        }
+        ligne(k, |r| {
+            puce(r, f, &format!("Lecture ~{minutes} min"));
+            puce(r, f, &if n_quiz > 0 { format!("Quiz : {n_quiz} question{}", if n_quiz > 1 { "s" } else { "" }) } else { "Sans quiz".into() });
+            if l.scenario_code.is_some() {
+                puce(r, f, "Exercice en vol associé");
+            }
+        });
+    });
+
+    section(c, f, "CONTENU DU COURS", |k| text(k, contenu, f.r(18.0), SOFT));
+
+    if let Some(scn) = &l.scenario_code {
+        section(c, f, "EXERCICE PRATIQUE", |k| {
+            ligne(k, |r| {
+                dashboard::icon(r, art.img("icon_route"), 22.0, GOLD);
+                r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(3.0), ..default() }).with_children(|col| {
+                    text(col, "Mets ce cours en pratique en vol", f.b(16.0), WHITE);
+                    text(col, &format!("Scénario associé : {scn}"), f.r(14.0), MUTED);
+                });
+                espace(r);
+                bouton(r, f, "Voir les vols encadrés", DashAction::Go(AppState::Mission), false);
+            });
+        });
+    }
+
+    section(c, f, "QUIZ DE VALIDATION", |k| {
+        if n_quiz == 0 {
+            text(k, "Pas de quiz pour cette leçon : la lecture suffit.", f.r(16.0), MUTED);
+            return;
+        }
+        ligne(k, |r| {
+            r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(4.0), ..default() }).with_children(|col| {
+                text(col, &format!("{n_quiz} question{} · réussite à partir de 70 %", if n_quiz > 1 { "s" } else { "" }), f.b(16.0), WHITE);
+                let meilleur = match d.career.quiz_score(&l.code) {
+                    Some(s) => format!("Meilleur score : {s} %"),
+                    None => "Jamais passé".into(),
+                };
+                text(col, &meilleur, f.r(14.0), MUTED);
+            });
+            espace(r);
+            let label = if d.career.quiz_score(&l.code).is_some() { "Repasser le quiz" } else { "Passer le quiz" };
+            bouton(r, f, label, act(Act::OuvrirQuiz(i)), true);
+        });
+    });
+
+    c.spawn(Node { column_gap: Val::Px(12.0), ..default() }).with_children(|r| {
+        if i > 0 {
+            bouton(r, f, "Leçon précédente", act(Act::OuvrirLecon(i - 1)), false);
+        }
+        espace(r);
+        if i + 1 < lessons.len() {
+            bouton(r, f, "Leçon suivante", act(Act::OuvrirLecon(i + 1)), false);
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Quiz.
+// ---------------------------------------------------------------------------
+fn page_quiz(c: &mut ChildBuilder, f: &Fonts, d: &Donnees, i: usize, quiz: Option<&QuizEnCours>) {
+    let lessons = pages::formation_lessons(&d.backend);
+    let Some(l) = lessons.get(i) else { return };
+    let questions = pages::quiz_for(&l.code);
+    let Some(quiz) = quiz else { return };
+    let n = questions.len();
+
+    retour(c, f, &l.title, act(Act::OuvrirLecon(i)));
+    entete(c, f, None, &format!("Quiz — {}", l.title), &format!("{n} question{} · réussite à partir de 70 %", if n > 1 { "s" } else { "" }));
+
+    if let Some(score) = quiz.score {
+        let (fg, bg) = if score >= 70 { (GREEN, GREEN_BG) } else { (RED, RED_BG) };
+        c.spawn((
+            Node {
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                row_gap: Val::Px(6.0),
+                padding: UiRect::all(Val::Px(24.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                ..default()
+            },
+            BackgroundColor(bg),
+            BorderColor(fg),
+            BorderRadius::all(Val::Px(18.0)),
+        ))
+        .with_children(|r| {
+            text(r, &format!("{score} %"), f.b(46.0), fg);
+            let msg = if score >= 70 { "Réussi — leçon validée".to_string() } else { "Échoué — seuil de réussite 70 %".to_string() };
+            text(r, &msg, f.b(16.0), SOFT);
+        });
+    }
+
+    for (qi, q) in questions.iter().enumerate() {
+        c.spawn(card(UiRect::all(Val::Px(20.0)))).with_children(|k| {
+            k.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(12.0), ..default() }).with_children(|col| {
+                ligne(col, |r| {
+                    text(r, &format!("Q{}", qi + 1), f.m(14.0), FAINT);
+                    text(r, &q.prompt, f.b(17.0), WHITE);
+                });
+                for (ci, choix) in q.choices.iter().enumerate() {
+                    let choisi = quiz.reponses.get(qi).copied().flatten() == Some(ci);
+                    let (bord, fond, action) = match quiz.score {
+                        Some(_) if ci == q.correct => (GREEN, GREEN_BG, DashAction::Nothing),
+                        Some(_) if choisi => (RED, RED_BG, DashAction::Nothing),
+                        Some(_) => (LINE, INPUT, DashAction::Nothing),
+                        None if choisi => (GOLD, ACTIVE_BG, act(Act::Repondre(qi, ci))),
+                        None => (LINE, INPUT, act(Act::Repondre(qi, ci))),
+                    };
+                    col.spawn((
+                        Button,
+                        Node {
+                            align_items: AlignItems::Center,
+                            column_gap: Val::Px(12.0),
+                            padding: UiRect::axes(Val::Px(14.0), Val::Px(10.0)),
+                            border: UiRect::all(Val::Px(1.0)),
+                            ..default()
+                        },
+                        BackgroundColor(fond),
+                        BorderColor(bord),
+                        BorderRadius::all(Val::Px(10.0)),
+                        Hover { base: fond, hover: if quiz.score.is_none() { HOVER_BG } else { fond } },
+                        action,
+                    ))
+                    .with_children(|b| {
+                        // Bouton radio.
+                        b.spawn((
+                            Node {
+                                width: Val::Px(16.0),
+                                height: Val::Px(16.0),
+                                border: UiRect::all(Val::Px(2.0)),
+                                align_items: AlignItems::Center,
+                                justify_content: JustifyContent::Center,
+                                flex_shrink: 0.0,
+                                ..default()
+                            },
+                            BorderColor(if choisi { GOLD } else { FAINT }),
+                            BorderRadius::MAX,
+                        ))
+                        .with_children(|o| {
+                            if choisi {
+                                pill_dot(o, 6.0, GOLD);
+                            }
+                        });
+                        text(b, choix, f.r(16.0), SOFT);
+                    });
+                }
+            });
+        });
+    }
+
+    let repondues = quiz.reponses.iter().filter(|r| r.is_some()).count();
+    c.spawn(Node { column_gap: Val::Px(12.0), align_items: AlignItems::Center, ..default() }).with_children(|r| {
+        if quiz.score.is_some() {
+            bouton(r, f, "Recommencer", act(Act::RecommencerQuiz), false);
+            bouton(r, f, "Retour à la leçon", act(Act::OuvrirLecon(i)), true);
+        } else if repondues == n {
+            bouton(r, f, &format!("Valider ({repondues}/{n})"), act(Act::ValiderQuiz), true);
+        } else {
+            bouton(r, f, &format!("Valider ({repondues}/{n})"), DashAction::Nothing, false);
+            text(r, "Réponds à toutes les questions pour valider.", f.r(14.0), FAINT);
+        }
+        espace(r);
+        if let Some(s) = d.career.quiz_score(&l.code) {
+            text(r, &format!("Meilleur score enregistré : {s} %"), f.r(14.0), MUTED);
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Vols encadrés (Évaluations) + briefing.
+// ---------------------------------------------------------------------------
+fn page_missions(c: &mut ChildBuilder, f: &Fonts, art: &DashArt, d: &Donnees) {
+    let liste = missions();
+    entete(c, f, Some((art, "icon_route")),
+        "Vols encadrés",
+        "Des missions guidées, avec objectifs suivis en vol et une note à l'atterrissage. Réussis-les pour gagner XP et crédits.",
+    );
+    let faites = liste.iter().filter(|m| d.career.has_completed(&m.id)).count();
+    c.spawn(card(UiRect::all(Val::Px(20.0)))).with_children(|k| {
+        k.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(10.0), ..default() }).with_children(|col| {
+            ligne(col, |r| {
+                text(r, "Missions validées", f.b(16.0), WHITE);
+                espace(r);
+                text(r, &format!("{faites} / {}", liste.len()), f.m(14.0), MUTED);
+            });
+            barre(col, 100.0 * faites as f32 / liste.len().max(1) as f32);
+        });
+    });
+    c.spawn(Node { flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(22.0), row_gap: Val::Px(22.0), align_items: AlignItems::Stretch, ..default() })
+        .with_children(|g| {
+            for (i, m) in liste.iter().enumerate() {
+                let ok = d.career.has_completed(&m.id);
+                g.spawn((
+                    Node {
+                        flex_grow: 1.0,
+                        flex_basis: Val::Px(0.0),
+                        min_width: Val::Px(420.0),
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(12.0),
+                        padding: UiRect::all(Val::Px(22.0)),
+                        border: UiRect::all(Val::Px(1.0)),
+                        ..default()
+                    },
+                    BackgroundColor(PANEL),
+                    BorderColor(if ok { GREEN } else { LINE }),
+                    BorderRadius::all(Val::Px(16.0)),
+                ))
+                .with_children(|k| {
+                    ligne(k, |r| {
+                        badge(r, f, &code_mission(i));
+                        text(r, &m.aircraft_label, f.r(14.0), MUTED);
+                        espace(r);
+                        if ok {
+                            etat(r, f, "Validée", Ton::Ok);
+                        } else {
+                            etat(r, f, "À faire", Ton::Info);
+                        }
+                    });
+                    text(k, &m.title, f.b(21.0), WHITE);
+                    text(k, &court(&m.brief, 170), f.r(15.0), SOFT);
+                    ligne(k, |r| {
+                        puce(r, f, &format!("{} objectifs", m.objectives.len()));
+                        puce(r, f, &format!("Cours : {}", m.theory));
+                        text(r, &format!("{} XP · {} cr", m.reward_xp, m.reward_credits), f.b(15.0), GOLD);
+                    });
+                    espace(k);
+                    ligne(k, |r| {
+                        bouton(r, f, "Briefing", act(Act::OuvrirMission(i)), false);
+                        bouton(r, f, "Démarrer", act(Act::DemarrerMission(i)), true);
+                    });
+                });
+            }
+        });
+}
+
+fn detail_objectif(k: &ObjKind) -> String {
+    match *k {
+        ObjKind::Takeoff => "Quitter le sol et poursuivre la montée".into(),
+        ObjKind::Altitude(a) => format!("Atteindre {a:.0} ft à l'altimètre"),
+        ObjKind::Speed(v) => format!("Atteindre {v:.0} kt de vitesse-air"),
+        ObjKind::Heading(h, t) => format!("Tenir le cap {h:.0}° (± {t:.0}°) en vol"),
+        ObjKind::Land(s) => format!("Toucher des roues avec un taux de chute inférieur à {s:.0} ft/min"),
+    }
+}
+
+fn page_briefing(c: &mut ChildBuilder, f: &Fonts, art: &DashArt, d: &Donnees, i: usize) {
+    let liste = missions();
+    let Some(m) = liste.get(i) else { return };
+    let ok = d.career.has_completed(&m.id);
+    retour(c, f, "Vols encadrés", act(Act::RetourMissions));
+    couverture(c, |k| {
+        ligne(k, |r| {
+            badge(r, f, &code_mission(i));
+            text(r, &format!("{} · vol encadré", m.aircraft_label), f.r(15.0), MUTED);
+            if ok {
+                etat(r, f, "Validée", Ton::Ok);
+            } else {
+                etat(r, f, "À faire", Ton::Info);
+            }
+        });
+        text(k, &m.title, f.b(32.0), WHITE);
+        text(k, &m.brief, f.r(17.0), MUTED);
+        ligne(k, |r| {
+            puce(r, f, &format!("{} objectifs", m.objectives.len()));
+            puce(r, f, "Note de réussite : 70 / 100");
+            puce(r, f, &format!("Récompense : {} XP · {} crédits", m.reward_xp, m.reward_credits));
+        });
+    });
+
+    c.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|col| {
+        section_header(col, f, "OBJECTIFS", None);
+        col.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(10.0), ..default() }).with_children(|liste| {
+            for (n, o) in m.objectives.iter().enumerate() {
+                liste
+                    .spawn((
+                        Node {
+                            align_items: AlignItems::Center,
+                            column_gap: Val::Px(14.0),
+                            padding: UiRect::all(Val::Px(14.0)),
+                            border: UiRect::all(Val::Px(1.0)),
+                            ..default()
+                        },
+                        BackgroundColor(PANEL),
+                        BorderColor(LINE),
+                        BorderRadius::all(Val::Px(14.0)),
+                    ))
+                    .with_children(|r| {
+                        r.spawn((
+                            Node {
+                                width: Val::Px(40.0),
+                                height: Val::Px(40.0),
+                                align_items: AlignItems::Center,
+                                justify_content: JustifyContent::Center,
+                                flex_shrink: 0.0,
+                                ..default()
+                            },
+                            BackgroundColor(ACTIVE_BG),
+                            BorderRadius::all(Val::Px(10.0)),
+                        ))
+                        .with_children(|b| text(b, &format!("{:02}", n + 1), f.m(15.0), GOLD));
+                        r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(3.0), ..default() }).with_children(|t| {
+                            text(t, &o.label, f.b(16.0), WHITE);
+                            text(t, &detail_objectif(&o.kind), f.r(14.0), MUTED);
+                        });
+                    });
+            }
+        });
+    });
+
+    let lessons = pages::formation_lessons(&d.backend);
+    let cours = lessons.iter().position(|l| l.title == m.theory);
+    section(c, f, "PRÉPARATION", |k| {
+        ligne(k, |r| {
+            dashboard::icon(r, art.img("icon_book"), 22.0, GOLD);
+            r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(3.0), ..default() }).with_children(|t| {
+                text(t, &format!("Cours conseillé : {}", m.theory), f.b(16.0), WHITE);
+                let s = cours
+                    .and_then(|ci| lessons.get(ci))
+                    .map(|l| etat_lecon(&d.career, &l.code).0)
+                    .unwrap_or_else(|| "Cours non trouvé".into());
+                text(t, &format!("État : {s}"), f.r(14.0), MUTED);
+            });
+            espace(r);
+            if let Some(ci) = cours {
+                bouton(r, f, "Ouvrir le cours", DashAction::Lesson(ci, false), false);
+            }
+        });
+    });
+
+    c.spawn(Node { column_gap: Val::Px(12.0), ..default() }).with_children(|r| {
+        bouton(r, f, "Démarrer la mission", act(Act::DemarrerMission(i)), true);
+        bouton(r, f, "Planifier", act(Act::PlanifierMission(i)), false);
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Débriefing (résultat de mission).
+// ---------------------------------------------------------------------------
+fn page_debrief(c: &mut ChildBuilder, f: &Fonts, d: &Donnees) {
+    retour(c, f, "Tableau de bord", DashAction::Go(AppState::MainMenu));
+    let am = &d.am;
+    let Some(idx) = am.idx else {
+        entete(c, f, None, "Débriefing", "Aucun vol à débriefer pour l'instant.");
+        return;
+    };
+    let Some(m) = missions().get(idx).cloned() else { return };
+    entete(c, f, None, &format!("Débriefing — {}", m.title), &format!("{} · {}", code_mission(idx), m.aircraft_label));
+
+    let reussi = am.note >= 70;
+    let (fg, bg) = if reussi { (GREEN, GREEN_BG) } else { (RED, RED_BG) };
+    c.spawn((
+        Node {
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            row_gap: Val::Px(6.0),
+            padding: UiRect::all(Val::Px(26.0)),
+            border: UiRect::all(Val::Px(1.0)),
+            ..default()
+        },
+        BackgroundColor(bg),
+        BorderColor(fg),
+        BorderRadius::all(Val::Px(18.0)),
+    ))
+    .with_children(|r| {
+        text(r, &format!("{} / 100", am.note), f.b(46.0), fg);
+        text(r, &am.mention, f.b(18.0), SOFT);
+    });
+
+    section(c, f, "OBJECTIFS", |k| {
+        for (i, o) in m.objectives.iter().enumerate() {
+            let ok = am.done.get(i).copied().unwrap_or(false);
+            ligne(k, |r| {
+                pill_dot(r, 10.0, if ok { GREEN } else { RED });
+                text(r, &o.label, f.r(16.0), SOFT);
+                espace(r);
+                text(r, if ok { "Atteint" } else { "Manqué" }, f.b(14.0), if ok { GREEN } else { RED });
+            });
+        }
+    });
+
+    let qualite = match am.sink_fpm {
+        s if s < 150.0 => "en douceur",
+        s if s < 300.0 => "correct",
+        s if s < 500.0 => "ferme",
+        _ => "brutal",
+    };
+    section(c, f, "ATTERRISSAGE", |k| {
+        text(k, &format!("Taux de chute au toucher : {:.0} ft/min ({qualite})", am.sink_fpm), f.r(16.0), SOFT);
+        if am.stalled_ever {
+            text(k, "Décrochage détecté en vol : −10 points.", f.b(15.0), RED);
+        }
+    });
+
+    section(c, f, "RÉCOMPENSES", |k| {
+        ligne(k, |r| {
+            for (v, l, col) in [
+                (format!("+{} XP", am.gained_xp), "expérience", GOLD),
+                (format!("+{} cr", am.gained_credits), "crédits", GOLD),
+                (format!("Niveau {}", d.career.level()), d.career.licence(), WHITE),
+            ] {
+                r.spawn((
+                    Node {
+                        flex_grow: 1.0,
+                        flex_basis: Val::Px(0.0),
+                        flex_direction: FlexDirection::Column,
+                        align_items: AlignItems::Center,
+                        row_gap: Val::Px(4.0),
+                        padding: UiRect::all(Val::Px(16.0)),
+                        border: UiRect::all(Val::Px(1.0)),
+                        ..default()
+                    },
+                    BackgroundColor(INPUT),
+                    BorderColor(LINE),
+                    BorderRadius::all(Val::Px(12.0)),
+                ))
+                .with_children(|t| {
+                    text(t, &v, f.b(24.0), col);
+                    text(t, l, f.r(14.0), MUTED);
+                });
+            }
+        });
+        if am.first_time {
+            ligne(k, |r| etat(r, f, "Première réussite de cette mission", Ton::Ok));
+        }
+    });
+
+    c.spawn(Node { column_gap: Val::Px(12.0), ..default() }).with_children(|r| {
+        bouton(r, f, "Refaire la mission", act(Act::DemarrerMission(idx)), false);
+        bouton(r, f, "Retour au tableau de bord", DashAction::Go(AppState::MainMenu), true);
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Planifier un vol (Calendrier).
+// ---------------------------------------------------------------------------
+fn page_planifier(c: &mut ChildBuilder, f: &Fonts, art: &DashArt, d: &Donnees, plan: Plan) {
+    entete(c, f, Some((art, "icon_calendar")), "Calendrier des vols", "Planifie tes vols encadrés et tes vols libres, puis lance-les le moment venu.");
+
+    let acts = activites(&d.backend);
+    let (avions, _, _) = pages::catalog_lists(&d.backend);
+    let a = acts.get(plan.activite.min(acts.len().saturating_sub(1))).cloned();
+    let mission = a.as_ref().and_then(|(_, id)| id.clone()).and_then(|id| missions().into_iter().find(|m| m.id == id));
+    let avion = match &mission {
+        Some(m) => format!("{} (imposé par la mission)", m.aircraft_label),
+        None => avions.get(plan.avion).map(|(l, c)| format!("{l} ({c})")).unwrap_or_default(),
+    };
+    let jour = today_epoch_day() + plan.jour;
+    let jour_txt = match plan.jour {
+        0 | 1 => format!("{} · {}", relative_day(jour), format_day(jour)),
+        _ => format_day(jour),
+    };
+
+    section(c, f, "NOUVEAU VOL", |k| {
+        let champ = |k: &mut ChildBuilder, label: &str, valeur: &str, moins: Option<Act>, plus: Option<Act>| {
+            ligne(k, |r| {
+                r.spawn(Node { width: Val::Px(150.0), flex_shrink: 0.0, ..default() }).with_children(|t| text(t, label, f.b(13.0), FAINT));
+                if let Some(m) = moins {
+                    bouton(r, f, "‹", act(m), false);
+                }
+                r.spawn(Node { min_width: Val::Px(360.0), justify_content: JustifyContent::Center, ..default() })
+                    .with_children(|t| text(t, valeur, f.b(17.0), WHITE));
+                if let Some(p) = plus {
+                    bouton(r, f, "›", act(p), false);
+                }
+            });
+        };
+        champ(k, "ACTIVITÉ", &a.as_ref().map(|x| x.0.clone()).unwrap_or_default(), Some(Act::PlanActivite(-1)), Some(Act::PlanActivite(1)));
+        if mission.is_some() {
+            champ(k, "AVION", &avion, None, None);
+        } else {
+            champ(k, "AVION", &avion, Some(Act::PlanAvion(-1)), Some(Act::PlanAvion(1)));
+        }
+        champ(k, "JOUR", &jour_txt, Some(Act::PlanJour(-1)), Some(Act::PlanJour(1)));
+        champ(k, "HEURE", &format!("{:02}:00", plan.heure), Some(Act::PlanHeure(-1)), Some(Act::PlanHeure(1)));
+        let desc = match &mission {
+            Some(m) => format!("Mission encadrée — {}", court(&m.brief, 140)),
+            None => "Vol libre : aucun objectif imposé ; le vol compte dans ton carnet et ta récence.".into(),
+        };
+        text(k, &desc, f.r(14.0), MUTED);
+        ligne(k, |r| bouton(r, f, "Planifier ce vol", act(Act::Planifier), true));
+    });
+
+    let n = d.career.upcoming().len();
+    c.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|col| {
+        section_header(col, f, &format!("À VENIR ({n})"), None);
+        // Rempli et tenu à jour par le tableau de bord (Lancer / Annuler).
+        col.spawn((card(UiRect::all(Val::Px(10.0))), UpcomingList));
+    });
+
+    section(c, f, "DÉJÀ VOLÉ", |k| {
+        text(
+            k,
+            &format!(
+                "{} vol{} · {} h de vol · {} atterrissage{} ces 90 derniers jours",
+                d.career.flights,
+                if d.career.flights > 1 { "s" } else { "" },
+                pages::decimal(d.career.flight_minutes / 60.0, 1),
+                d.career.recent_landings(),
+                if d.career.recent_landings() > 1 { "s" } else { "" },
+            ),
+            f.r(16.0),
+            SOFT,
+        );
+        ligne(k, |r| bouton(r, f, "Ouvrir le carnet de vol", DashAction::Go(AppState::Carnet), false));
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Carnet de vol (Profil).
+// ---------------------------------------------------------------------------
+fn page_carnet(c: &mut ChildBuilder, f: &Fonts, art: &DashArt, d: &Donnees) {
+    let authed = d.session.is_authed();
+    let nom = if authed { d.session.username() } else { "Invité".into() };
+    c.spawn(card(UiRect::all(Val::Px(26.0)))).with_children(|k| {
+        k.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(20.0), ..default() }).with_children(|col| {
+            ligne(col, |r| {
+                image(r, art.img("avatar"), 88.0, 88.0);
+                r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(6.0), ..default() }).with_children(|t| {
+                    text(t, &nom, f.b(28.0), WHITE);
+                    text(t, if authed { "Carnet synchronisé avec l'académie" } else { "Carnet local (mode invité)" }, f.m(14.0), MUTED);
+                    ligne(t, |b| {
+                        etat(b, f, "Base FCBB · Maya-Maya", Ton::Info);
+                        etat(b, f, d.career.licence(), Ton::Attention);
+                    });
+                });
+            });
+            ligne(col, |r| {
+                text(r, &format!("niveau {}", d.career.level()), f.m(14.0), MUTED);
+                espace(r);
+                text(r, &format!("{}%", d.career.level_pct()), f.m(14.0), MUTED);
+            });
+            barre(col, d.career.level_pct() as f32);
+
+            // Statistiques : serveur si disponible, sinon carnet local.
+            let (vols, heures, poser) = match d.session.carnet() {
+                net::CarnetState::Ready(c) if authed => (
+                    c.stats.flights.to_string(),
+                    format!("{} h", pages::decimal(c.stats.total_hours, 1)),
+                    c.stats.best_landing_fpm.map(|v| format!("{v:.0} ft/min")).unwrap_or_else(|| "—".into()),
+                ),
+                _ => (d.career.flights.to_string(), format!("{} h", pages::decimal(d.career.flight_minutes / 60.0, 1)), "—".into()),
+            };
+            ligne(col, |r| {
+                for (v, l) in [(vols, "Vols"), (heures, "Heures de vol"), (poser, "Meilleur poser")] {
+                    r.spawn((
+                        Node {
+                            flex_grow: 1.0,
+                            flex_basis: Val::Px(0.0),
+                            min_width: Val::Px(180.0),
+                            flex_direction: FlexDirection::Column,
+                            align_items: AlignItems::Center,
+                            row_gap: Val::Px(4.0),
+                            padding: UiRect::all(Val::Px(16.0)),
+                            border: UiRect::all(Val::Px(1.0)),
+                            ..default()
+                        },
+                        BackgroundColor(INPUT),
+                        BorderColor(LINE),
+                        BorderRadius::all(Val::Px(12.0)),
+                    ))
+                    .with_children(|t| {
+                        text(t, &v, f.b(26.0), WHITE);
+                        text(t, l, f.r(14.0), MUTED);
+                    });
+                }
+            });
+        });
+    });
+
+    c.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|col| {
+        col.spawn(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, margin: UiRect::bottom(Val::Px(12.0)), ..default() })
+            .with_children(|r| {
+                text(r, "DERNIERS VOLS", f.b(15.0), SOFT);
+                if authed {
+                    bouton(r, f, "Actualiser", act(Act::ActualiserCarnet), false);
+                }
+            });
+        col.spawn(card(UiRect::all(Val::Px(16.0)))).with_children(|k| {
+            k.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(8.0), ..default() }).with_children(|liste| {
+                if !authed {
+                    text(
+                        liste,
+                        "Tu joues en invité : seuls tes vols locaux sont comptés. Connecte-toi (Paramètres → Compte) pour tenir ton carnet de vol complet.",
+                        f.r(16.0),
+                        SOFT,
+                    );
+                    return;
+                }
+                match d.session.carnet() {
+                    net::CarnetState::Idle | net::CarnetState::Loading => text(liste, "Chargement du carnet…", f.r(16.0), MUTED),
+                    net::CarnetState::Error => text(liste, "Serveur injoignable. Réessaie avec « Actualiser ».", f.r(16.0), RED),
+                    net::CarnetState::Ready(data) => {
+                        if data.flights.is_empty() {
+                            text(liste, "Aucun vol pour l'instant — va voler !", f.r(16.0), MUTED);
+                        }
+                        for fl in data.flights.iter().take(12) {
+                            liste
+                                .spawn((
+                                    Node { align_items: AlignItems::Center, column_gap: Val::Px(14.0), padding: UiRect::axes(Val::Px(12.0), Val::Px(10.0)), ..default() },
+                                    BackgroundColor(INPUT),
+                                    BorderRadius::all(Val::Px(10.0)),
+                                ))
+                                .with_children(|r| {
+                                    text(r, &fl.at.chars().take(10).collect::<String>(), f.m(14.0), FAINT);
+                                    badge(r, f, &fl.aircraft_code);
+                                    text(r, fl.scenario_code.as_deref().unwrap_or("Vol libre"), f.r(15.0), SOFT);
+                                    espace(r);
+                                    text(r, &format!("{} min", pages::decimal(fl.duration_minutes, 1)), f.m(14.0), MUTED);
+                                    let poser = fl.landing_sink_fpm.map(|v| format!("poser {v:.0} ft/min")).unwrap_or_else(|| "poser —".into());
+                                    text(r, &poser, f.m(14.0), MUTED);
+                                });
+                        }
+                    }
+                }
+            });
+        });
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Paramètres.
+// ---------------------------------------------------------------------------
+fn page_parametres(c: &mut ChildBuilder, f: &Fonts, d: &Donnees) {
+    entete(c, f, None, "Paramètres", "Son, graphismes, compte et commandes.");
+    let reglage = |c: &mut ChildBuilder, titre: &str, desc: &str, bouton_label: &str, action: Act| {
+        c.spawn(card(UiRect::all(Val::Px(20.0)))).with_children(|k| {
+            ligne(k, |r| {
+                r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(4.0), flex_shrink: 1.0, ..default() }).with_children(|t| {
+                    text(t, titre, f.b(17.0), WHITE);
+                    text(t, desc, f.r(14.0), MUTED);
+                });
+                espace(r);
+                bouton(r, f, bouton_label, act(action), false);
+            });
+        });
+    };
+    reglage(c, "Son", "Bruit du moteur pendant le vol.", if d.opts.sound_on { "Activé" } else { "Coupé" }, Act::BasculerSon);
+    reglage(
+        c,
+        "Graphismes",
+        "Bas : sans ombres · Moyen : ombres · Haut : ombres, anticrénelage 4×, halo des feux. F3 en vol : images par seconde.",
+        d.gfx.preset.label(),
+        Act::ChangerGraphismes,
+    );
+    let (compte, label) = if d.session.is_authed() {
+        (format!("Connecté : {}", d.session.username()), "Se déconnecter")
+    } else {
+        ("Mode invité : progression locale uniquement.".to_string(), "Se connecter")
+    };
+    reglage(c, "Compte", &compte, label, Act::Compte);
+
+    section(c, f, "COMMANDES", |k| text(k, pages::CONTROLS_HELP, f.r(15.0), SOFT));
+    let credits = crate::fleet::credits();
+    if !credits.is_empty() {
+        section(c, f, "CRÉDITS DES MODÈLES 3D", |k| {
+            for cr in &credits {
+                text(k, cr, f.r(14.0), MUTED);
+            }
+        });
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Vol libre.
+// ---------------------------------------------------------------------------
+fn page_vol_libre(c: &mut ChildBuilder, f: &Fonts, art: &DashArt, d: &Donnees) {
+    let (avions, scenarios, statut) = pages::catalog_lists(&d.backend);
+    let ai = d.sel.aircraft_idx.min(avions.len().saturating_sub(1));
+    let si = d.sel.scenario_idx.min(scenarios.len().saturating_sub(1));
+    entete(c, f, Some((art, "icon_star")),
+        "Vol libre",
+        "Choisis un avion et un scénario, puis décolle. Le vol compte dans ton carnet et ta récence.",
+    );
+
+    c.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|col| {
+        section_header(col, f, "AVION", None);
+        col.spawn(Node { flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(18.0), row_gap: Val::Px(18.0), ..default() }).with_children(|g| {
+            for (i, (nom, code)) in avions.iter().enumerate() {
+                let choisi = i == ai;
+                g.spawn(Node { flex_grow: 1.0, flex_basis: Val::Px(0.0), min_width: Val::Px(260.0), flex_direction: FlexDirection::Column, ..default() })
+                    .with_children(|w| {
+                        carte_cliquable(w, act(Act::ChoisirAvion(i)), if choisi { GOLD } else { LINE }, |k| {
+                            ligne(k, |r| {
+                                badge(r, f, code);
+                                espace(r);
+                                if choisi {
+                                    etat(r, f, "Choisi", Ton::Attention);
+                                }
+                            });
+                            text(k, nom, f.b(18.0), WHITE);
+                            text(
+                                k,
+                                if crate::fleet::a_un_modele(code) { "Modèle 3D détaillé" } else { "Formes simples" },
+                                f.r(14.0),
+                                MUTED,
+                            );
+                        });
+                    });
+            }
+        });
+    });
+
+    c.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|col| {
+        section_header(col, f, "SCÉNARIO", None);
+        ligne(col, |r| {
+            for (i, s) in scenarios.iter().enumerate() {
+                let choisi = i == si;
+                let (bg, bord, coul) = if choisi { (ACTIVE_BG, GOLD, GOLD) } else { (PANEL, LINE, SOFT) };
+                r.spawn((
+                    Button,
+                    Node { padding: UiRect::axes(Val::Px(18.0), Val::Px(10.0)), border: UiRect::all(Val::Px(1.0)), ..default() },
+                    BackgroundColor(bg),
+                    BorderColor(bord),
+                    BorderRadius::MAX,
+                    Hover { base: bg, hover: HOVER_BG },
+                    act(Act::ChoisirScenario(i)),
+                ))
+                .with_children(|b| text(b, s, f.b(15.0), coul));
+            }
+        });
+    });
+
+    c.spawn(card(UiRect::all(Val::Px(22.0)))).with_children(|k| {
+        ligne(k, |r| {
+            r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(4.0), ..default() }).with_children(|t| {
+                let nom = avions.get(ai).map(|a| a.0.clone()).unwrap_or_default();
+                text(t, &format!("{nom} · {}", scenarios.get(si).cloned().unwrap_or_default()), f.b(18.0), WHITE);
+                text(t, &format!("Départ : piste de Maya-Maya (FCBB) · {statut}"), f.r(14.0), MUTED);
+            });
+            espace(r);
+            bouton(r, f, "Décoller", act(Act::Decoller), true);
+        });
+    });
+}
+
+/// Outil de dev : `ACADEMIE_ACTES="quiz:1;rep:0:2;rep:1:2;valider"` rejoue des
+/// actions (comme des clics) au démarrage, pour vérifier les pages par capture.
+/// Jetons : lecon:i, quiz:i, rep:q:c, valider, recommencer, mission:i, demarrer:i,
+/// planifier, activite:±n, jour:±n, heure:±n, avion:i, scenario:i, son, graphismes, decoller.
+fn dev_actes(mut frame: Local<u32>, mut acts: EventWriter<Act>) {
+    *frame += 1;
+    if *frame != 10 {
+        return;
+    }
+    let Ok(v) = std::env::var("ACADEMIE_ACTES") else { return };
+    for tok in v.split(';') {
+        let p: Vec<&str> = tok.trim().split(':').collect();
+        let n = |i: usize| p.get(i).and_then(|x| x.parse::<i64>().ok()).unwrap_or(0);
+        let a = match p[0] {
+            "lecon" => Act::OuvrirLecon(n(1) as usize),
+            "quiz" => Act::OuvrirQuiz(n(1) as usize),
+            "rep" => Act::Repondre(n(1) as usize, n(2) as usize),
+            "valider" => Act::ValiderQuiz,
+            "recommencer" => Act::RecommencerQuiz,
+            "mission" => Act::OuvrirMission(n(1) as usize),
+            "demarrer" => Act::DemarrerMission(n(1) as usize),
+            "planifier" => Act::Planifier,
+            "activite" => Act::PlanActivite(n(1) as i8),
+            "jour" => Act::PlanJour(n(1) as i8),
+            "heure" => Act::PlanHeure(n(1) as i8),
+            "avion" => Act::ChoisirAvion(n(1) as usize),
+            "scenario" => Act::ChoisirScenario(n(1) as usize),
+            "son" => Act::BasculerSon,
+            "graphismes" => Act::ChangerGraphismes,
+            "decoller" => Act::Decoller,
+            _ => continue,
+        };
+        acts.send(a);
+    }
+}

@@ -22,7 +22,7 @@ use bevy::prelude::*;
 use fdm::Simulation;
 use serde::{Deserialize, Serialize};
 
-use crate::pages::{self, body_text, enter_pressed, set_body, spawn_page, AppState, PageBody, UiFonts, BORDER, TEXT};
+use crate::pages::{self, AppState, UiFonts, BORDER, TEXT};
 
 const M_TO_FT: f32 = 3.280_84;
 const MS_TO_KT: f32 = 1.943_84;
@@ -313,7 +313,7 @@ pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
 // Missions (vols encadrés) : objectifs suivis en vol.
 // ===========================================================================
 #[derive(Clone, Copy)]
-enum ObjKind {
+pub(crate) enum ObjKind {
     /// Quitter le sol (décoller).
     Takeoff,
     /// Atteindre une altitude (ft).
@@ -327,23 +327,23 @@ enum ObjKind {
 }
 
 #[derive(Clone)]
-struct Objective {
-    label: String,
-    kind: ObjKind,
+pub(crate) struct Objective {
+    pub(crate) label: String,
+    pub(crate) kind: ObjKind,
 }
 
 #[derive(Clone)]
-struct Mission {
-    id: String,
-    title: String,
-    aircraft_code: String,
-    aircraft_label: String,
-    brief: String,
+pub(crate) struct Mission {
+    pub(crate) id: String,
+    pub(crate) title: String,
+    pub(crate) aircraft_code: String,
+    pub(crate) aircraft_label: String,
+    pub(crate) brief: String,
     /// Cours théorique recommandé avant la mission.
-    theory: String,
-    objectives: Vec<Objective>,
-    reward_xp: u32,
-    reward_credits: u32,
+    pub(crate) theory: String,
+    pub(crate) objectives: Vec<Objective>,
+    pub(crate) reward_xp: u32,
+    pub(crate) reward_credits: u32,
 }
 
 fn obj(label: &str, kind: ObjKind) -> Objective {
@@ -351,7 +351,7 @@ fn obj(label: &str, kind: ObjKind) -> Objective {
 }
 
 /// Catalogue des vols encadrés. Progression pensée du plus simple au plus exigeant.
-fn missions() -> Vec<Mission> {
+pub(crate) fn missions() -> Vec<Mission> {
     vec![
         Mission {
             id: "circuit".into(),
@@ -414,30 +414,26 @@ fn missions() -> Vec<Mission> {
 
 /// État du vol encadré en cours (et résultat une fois posé).
 #[derive(Resource, Default)]
-struct ActiveMission {
+pub(crate) struct ActiveMission {
     /// Index dans `missions()` ; `None` = aucune mission.
-    idx: Option<usize>,
+    pub(crate) idx: Option<usize>,
     /// Vrai pendant le vol de mission (du décollage au débriefing).
-    active: bool,
+    pub(crate) active: bool,
     /// Objectif accompli ? (même indexation que `mission.objectives`).
-    done: Vec<bool>,
+    pub(crate) done: Vec<bool>,
     /// Temps écoulé en vol depuis le décollage (s).
-    air_secs: f32,
-    prev_ground: bool,
-    stalled_ever: bool,
+    pub(crate) air_secs: f32,
+    pub(crate) prev_ground: bool,
+    pub(crate) stalled_ever: bool,
     // --- Résultat (rempli à l'atterrissage, lu par le débriefing). ---
-    finished: bool,
-    sink_fpm: f32,
-    note: u32,
-    mention: String,
-    gained_xp: u32,
-    gained_credits: u32,
-    first_time: bool,
+    pub(crate) finished: bool,
+    pub(crate) sink_fpm: f32,
+    pub(crate) note: u32,
+    pub(crate) mention: String,
+    pub(crate) gained_xp: u32,
+    pub(crate) gained_credits: u32,
+    pub(crate) first_time: bool,
 }
-
-/// Curseur de la liste des missions.
-#[derive(Resource, Default)]
-struct MissionCursor(usize);
 
 // ===========================================================================
 // Plugin.
@@ -448,35 +444,17 @@ impl Plugin for CareerPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(Career::load())
             .init_resource::<ActiveMission>()
-            .init_resource::<MissionCursor>()
             .init_resource::<LaunchRequest>()
             .add_systems(Update, launch_requested_flight)
-            // (Le tableau de bord lui-même est dans `dashboard.rs`.)
-            // Vol encadré : briefing.
-            .add_systems(OnEnter(AppState::Mission), enter_mission)
-            .add_systems(
-                Update,
-                (mission_input, update_mission_page).chain().run_if(in_state(AppState::Mission)),
-            )
+            // (Pages Missions, Débriefing, Planifier : voir `screens.rs`.)
             // Suivi des objectifs + panneau pendant le vol.
             .add_systems(OnEnter(AppState::Flight), setup_mission_hud)
             .add_systems(
                 Update,
                 (track_mission, update_mission_hud).chain().run_if(in_state(AppState::Flight)),
             )
-            // Débriefing.
-            .add_systems(OnEnter(AppState::Debrief), enter_debrief)
-            .add_systems(
-                Update,
-                (debrief_input, update_debrief).chain().run_if(in_state(AppState::Debrief)),
-            )
-            // Planification d'un vol.
-            .init_resource::<PlannerForm>()
-            .add_systems(OnEnter(AppState::Planner), enter_planner)
-            .add_systems(
-                Update,
-                (planner_input, update_planner_page).chain().run_if(in_state(AppState::Planner)),
-            );
+            // En quittant le débriefing, la mission est terminée.
+            .add_systems(OnExit(AppState::Debrief), end_mission);
     }
 }
 
@@ -510,191 +488,6 @@ pub fn relative_day(day: i64) -> String {
         0 => "Aujourd'hui".to_string(),
         1 => "Demain".to_string(),
         _ => format_day(day),
-    }
-}
-
-// ===========================================================================
-// Planifier un vol : activité (mission ou vol libre), avion, jour, heure.
-// ===========================================================================
-#[derive(Resource)]
-struct PlannerForm {
-    /// Ligne sélectionnée : 0 activité, 1 avion, 2 jour, 3 heure.
-    row: usize,
-    activity: usize,
-    aircraft: usize,
-    /// Décalage en jours à partir d'aujourd'hui (0..=13).
-    day_offset: i64,
-    hour: u32,
-}
-
-impl Default for PlannerForm {
-    fn default() -> Self {
-        Self { row: 0, activity: 0, aircraft: 0, day_offset: 1, hour: 9 }
-    }
-}
-
-/// Activités planifiables : les missions puis les scénarios de vol libre.
-fn planner_activities(backend: &crate::net::Backend) -> Vec<(String, Option<String>)> {
-    let mut v: Vec<(String, Option<String>)> =
-        missions().into_iter().map(|m| (format!("Mission · {}", m.title), Some(m.id))).collect();
-    let (_, scenarios, _) = pages::catalog_lists(backend);
-    v.extend(scenarios.into_iter().map(|s| (s, None)));
-    v
-}
-
-fn enter_planner(mut commands: Commands, fonts: Res<UiFonts>, mut form: ResMut<PlannerForm>) {
-    form.row = 0;
-    let ui = fonts.ui.clone();
-    spawn_page(
-        &mut commands,
-        &fonts,
-        AppState::Planner,
-        "Planifier un vol",
-        "↑ / ↓ : ligne   ·   ← / → : changer   ·   Entrée : planifier   ·   Échap : retour",
-        |p| body_text(p, &ui, 19.0),
-    );
-}
-
-fn planner_input(
-    keys: Res<ButtonInput<KeyCode>>,
-    backend: Res<crate::net::Backend>,
-    mut form: ResMut<PlannerForm>,
-    mut career: ResMut<Career>,
-    mut next: ResMut<NextState<AppState>>,
-) {
-    if keys.just_pressed(KeyCode::Escape) {
-        next.set(AppState::MainMenu);
-        return;
-    }
-    let acts = planner_activities(&backend);
-    let (aircraft, _, _) = pages::catalog_lists(&backend);
-    let is_mission = acts.get(form.activity).is_some_and(|(_, id)| id.is_some());
-
-    if keys.just_pressed(KeyCode::ArrowDown) {
-        form.row = (form.row + 1) % 4;
-        if form.row == 1 && is_mission {
-            form.row = 2; // l'avion est imposé par la mission
-        }
-    }
-    if keys.just_pressed(KeyCode::ArrowUp) {
-        form.row = (form.row + 3) % 4;
-        if form.row == 1 && is_mission {
-            form.row = 0;
-        }
-    }
-    let step: i64 = if keys.just_pressed(KeyCode::ArrowRight) {
-        1
-    } else if keys.just_pressed(KeyCode::ArrowLeft) {
-        -1
-    } else {
-        0
-    };
-    if step != 0 {
-        let wrap = |v: usize, n: usize| ((v as i64 + step).rem_euclid(n.max(1) as i64)) as usize;
-        match form.row {
-            0 => form.activity = wrap(form.activity, acts.len()),
-            1 => form.aircraft = wrap(form.aircraft, aircraft.len()),
-            2 => form.day_offset = (form.day_offset + step).clamp(0, 13),
-            _ => form.hour = (form.hour as i64 + step).clamp(6, 20) as u32,
-        }
-    }
-
-    if enter_pressed(&keys) {
-        let Some((label, id)) = acts.get(form.activity).cloned() else { return };
-        let kind = match id {
-            Some(id) => FlightKind::Mission(id),
-            None => {
-                let (al, ac) = aircraft
-                    .get(form.aircraft)
-                    .cloned()
-                    .unwrap_or_else(|| ("Cessna 172 Skyhawk".to_string(), "C172".to_string()));
-                FlightKind::Free { aircraft_code: ac, aircraft_label: al, scenario: label }
-            }
-        };
-        career.plan_flight(PlannedFlight { day: today_epoch_day() + form.day_offset, hour: form.hour, kind });
-        next.set(AppState::MainMenu);
-    }
-}
-
-fn update_planner_page(
-    form: Res<PlannerForm>,
-    backend: Res<crate::net::Backend>,
-    mut q: Query<&mut Text, With<PageBody>>,
-) {
-    let acts = planner_activities(&backend);
-    let (aircraft, _, _) = pages::catalog_lists(&backend);
-    let act = acts.get(form.activity);
-    let mission = act.and_then(|(_, id)| id.as_ref()).and_then(|id| missions().into_iter().find(|m| &m.id == id));
-
-    let avion = match &mission {
-        Some(m) => format!("{}   (imposé par la mission)", m.aircraft_label),
-        None => aircraft.get(form.aircraft).map(|(l, c)| format!("{l}   ({c})")).unwrap_or_default(),
-    };
-    let day = today_epoch_day() + form.day_offset;
-    let jour = match form.day_offset {
-        0 | 1 => format!("{} · {}", relative_day(day), format_day(day)),
-        _ => format_day(day),
-    };
-    let rows = [
-        ("Activité", act.map(|(l, _)| l.clone()).unwrap_or_default()),
-        ("Avion", avion),
-        ("Jour", jour),
-        ("Heure", format!("{:02}:00", form.hour)),
-    ];
-
-    let mut s = String::from("NOUVEAU VOL\n\n");
-    for (i, (label, value)) in rows.iter().enumerate() {
-        let mark = if i == form.row { "▶" } else { "  " };
-        s.push_str(&format!("{mark}   {label:<10}   ‹  {value}  ›\n\n"));
-    }
-    if let Some(m) = &mission {
-        s.push_str(&format!("Mission encadrée : {}\nRécompense : {} XP · {} crédits", m.brief, m.reward_xp, m.reward_credits));
-    } else {
-        s.push_str("Vol libre : aucun objectif imposé, le vol compte dans ton carnet et ta récence.");
-    }
-    set_body(&mut q, s);
-}
-
-// ===========================================================================
-// Vol encadré : briefing (choix de la mission).
-// ===========================================================================
-fn enter_mission(mut commands: Commands, fonts: Res<UiFonts>, mut cursor: ResMut<MissionCursor>) {
-    cursor.0 = 0;
-    let ui = fonts.ui.clone();
-    spawn_page(
-        &mut commands,
-        &fonts,
-        AppState::Mission,
-        "Vol encadré",
-        "↑ / ↓ : choisir   ·   Entrée : démarrer la mission   ·   Échap : retour",
-        |p| body_text(p, &ui, 18.0),
-    );
-}
-
-fn mission_input(
-    keys: Res<ButtonInput<KeyCode>>,
-    mut cursor: ResMut<MissionCursor>,
-    mut launch: ResMut<LaunchRequest>,
-    mut next: ResMut<NextState<AppState>>,
-) {
-    let list = missions();
-    let n = list.len().max(1);
-    if keys.just_pressed(KeyCode::Escape) {
-        next.set(AppState::MainMenu);
-        return;
-    }
-    if keys.just_pressed(KeyCode::ArrowDown) {
-        cursor.0 = (cursor.0 + 1) % n;
-    }
-    if keys.just_pressed(KeyCode::ArrowUp) {
-        cursor.0 = (cursor.0 + n - 1) % n;
-    }
-    if enter_pressed(&keys) {
-        let idx = cursor.0.min(list.len().saturating_sub(1));
-        if let Some(m) = list.get(idx) {
-            // Départ immédiat, en milieu de matinée.
-            launch.0 = Some(PlannedFlight { day: today_epoch_day(), hour: 9, kind: FlightKind::Mission(m.id.clone()) });
-        }
     }
 }
 
@@ -749,42 +542,6 @@ fn launch_requested_flight(
     *landing = crate::Landing::default();
     clock.hours = p.hour as f32;
     next.set(AppState::Flight);
-}
-
-fn update_mission_page(
-    cursor: Res<MissionCursor>,
-    career: Res<Career>,
-    mut q: Query<&mut Text, With<PageBody>>,
-) {
-    let list = missions();
-    let idx = cursor.0.min(list.len().saturating_sub(1));
-
-    let mut s = String::from("MISSIONS\n");
-    for (i, m) in list.iter().enumerate() {
-        let mark = if career.completed.contains(&m.id) { " ✔" } else { "" };
-        if i == idx {
-            s.push_str(&format!("▶   {}{}\n", m.title, mark));
-        } else {
-            s.push_str(&format!("      {}{}\n", m.title, mark));
-        }
-    }
-
-    if let Some(m) = list.get(idx) {
-        s.push_str(&format!("\n{}\n{}\n\n", m.title.to_uppercase(), m.aircraft_label));
-        s.push_str(&m.brief);
-        s.push_str("\n\nOBJECTIFS\n");
-        for o in &m.objectives {
-            s.push_str(&format!("   ○  {}\n", o.label));
-        }
-        s.push_str(&format!(
-            "\nRécompense : {} XP   ·   {} crédits\nCours conseillé : « {} »",
-            m.reward_xp, m.reward_credits, m.theory
-        ));
-        if career.completed.contains(&m.id) {
-            s.push_str("\n\nDéjà validée — tu peux la refaire (récompense réduite).");
-        }
-    }
-    set_body(&mut q, s);
 }
 
 // ===========================================================================
@@ -979,73 +736,7 @@ fn finalize_mission(am: &mut ActiveMission, career: &mut Career, m: &Mission, si
     am.first_time = first;
 }
 
-// ===========================================================================
-// Débriefing : note + récompenses.
-// ===========================================================================
-fn enter_debrief(mut commands: Commands, fonts: Res<UiFonts>) {
-    let ui = fonts.ui.clone();
-    spawn_page(
-        &mut commands,
-        &fonts,
-        AppState::Debrief,
-        "Débriefing",
-        "Entrée : retour au tableau de bord",
-        |p| body_text(p, &ui, 19.0),
-    );
-}
-
-fn debrief_input(
-    keys: Res<ButtonInput<KeyCode>>,
-    mut am: ResMut<ActiveMission>,
-    mut next: ResMut<NextState<AppState>>,
-) {
-    if enter_pressed(&keys) || keys.just_pressed(KeyCode::Escape) {
-        am.active = false;
-        next.set(AppState::MainMenu);
-    }
-}
-
-fn update_debrief(am: Res<ActiveMission>, career: Res<Career>, mut q: Query<&mut Text, With<PageBody>>) {
-    let Some(idx) = am.idx else {
-        set_body(&mut q, "Aucune mission.".to_string());
-        return;
-    };
-    let m = missions()[idx].clone();
-
-    let mut s = format!("{}\n\nNOTE : {} / 100   —   {}\n\n", m.title.to_uppercase(), am.note, am.mention);
-
-    s.push_str("OBJECTIFS\n");
-    for (i, o) in m.objectives.iter().enumerate() {
-        let ok = am.done.get(i).copied().unwrap_or(false);
-        s.push_str(&format!("   {}  {}\n", if ok { "✔" } else { "✗" }, o.label));
-    }
-
-    let quality = if am.sink_fpm < 150.0 {
-        "en douceur"
-    } else if am.sink_fpm < 300.0 {
-        "correct"
-    } else if am.sink_fpm < 500.0 {
-        "ferme"
-    } else {
-        "brutal"
-    };
-    s.push_str(&format!("\nPoser : {:.0} ft/min ({})\n", am.sink_fpm, quality));
-    if am.stalled_ever {
-        s.push_str("Décrochage détecté en vol : −10 points.\n");
-    }
-
-    s.push_str(&format!(
-        "\nRÉCOMPENSES\n   + {} XP\n   + {} crédits{}\n",
-        am.gained_xp,
-        am.gained_credits,
-        if am.first_time { "   (1re réussite !)" } else { "" }
-    ));
-    s.push_str(&format!(
-        "\nTotaux : niveau {}   ·   {} XP   ·   {} crédits   ·   {}",
-        career.level(),
-        career.xp,
-        career.credits,
-        career.licence(),
-    ));
-    set_body(&mut q, s);
+/// Fin de mission (sortie du débriefing) : plus de suivi d'objectifs.
+fn end_mission(mut am: ResMut<ActiveMission>) {
+    am.active = false;
 }

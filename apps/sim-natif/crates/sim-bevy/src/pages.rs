@@ -17,7 +17,6 @@
 //! Échap revient toujours à la page précédente.
 
 use bevy::prelude::*;
-use fdm::Simulation;
 
 use crate::net;
 
@@ -81,35 +80,11 @@ pub struct Selection {
     pub chosen_scenario: String,
 }
 
-#[derive(Default, Clone, Copy, PartialEq, Eq)]
-enum FormationView {
-    #[default]
-    Programme,
-    Lecon,
-    Quiz,
-    Resultat,
-}
-
-#[derive(Resource, Default)]
-struct Formation {
-    view: FormationView,
-    index: usize,
-    quiz_code: String,
-    questions: Vec<LocalQuestion>,
-    q_current: usize,
-    answers: Vec<usize>,
-    score: u32,
-}
-
 /// Élément sélectionné dans les pages de type menu.
 #[derive(Resource, Default)]
 pub(crate) struct MenuCursor {
     pub index: usize,
 }
-
-/// Texte principal (dynamique) de la page courante.
-#[derive(Component)]
-pub(crate) struct PageBody;
 
 /// Ligne d'état sous le titre (élève connecté, serveur…).
 #[derive(Component)]
@@ -158,6 +133,12 @@ impl Plugin for PagesPlugin {
             Ok("tableau") => AppState::MainMenu,
             Ok("planifier") => AppState::Planner,
             Ok("vol") => AppState::Flight,
+            Ok("cours") => AppState::Formation,
+            Ok("missions") => AppState::Mission,
+            Ok("carnet") => AppState::Carnet,
+            Ok("parametres") => AppState::Options,
+            Ok("libre") => AppState::Selection,
+            Ok("debrief") => AppState::Debrief,
             _ => AppState::Accueil,
         };
         app.insert_resource(UiFonts { ui })
@@ -166,30 +147,17 @@ impl Plugin for PagesPlugin {
             .init_resource::<InFlight>()
             .init_resource::<GameOptions>()
             .init_resource::<Selection>()
-            .init_resource::<Formation>()
             .init_resource::<OpenLesson>()
             .init_resource::<MenuCursor>()
             .add_plugins(crate::portail::PortailPlugin)
             .add_plugins(crate::career::CareerPlugin)
             .add_plugins(crate::dashboard::DashboardPlugin)
-            .add_systems(OnEnter(AppState::Selection), enter_selection)
             .add_systems(OnEnter(AppState::Pause), enter_pause)
-            .add_systems(OnEnter(AppState::Formation), enter_formation)
-            .add_systems(OnEnter(AppState::Carnet), enter_carnet)
-            .add_systems(OnEnter(AppState::Options), enter_options)
             .add_systems(Update, (track_in_flight, update_subtitle, highlight_menu))
-            .add_systems(
-                Update,
-                (selection_input, update_selection_page).chain().run_if(in_state(AppState::Selection)),
-            )
             .add_systems(Update, flight_pause_input.run_if(in_state(AppState::Flight)))
             .add_systems(Update, pause_input.run_if(in_state(AppState::Pause)))
-            .add_systems(
-                Update,
-                (formation_input, update_formation_page).chain().run_if(in_state(AppState::Formation)),
-            )
-            .add_systems(Update, (carnet_input, update_carnet_page).chain().run_if(in_state(AppState::Carnet)))
-            .add_systems(Update, (options_input, options_labels).chain().run_if(in_state(AppState::Options)));
+            // Pages Cours, Vol libre, Carnet, Options… : voir `screens.rs`.
+            .add_plugins(crate::screens::ScreensPlugin);
     }
 }
 
@@ -245,15 +213,6 @@ pub(crate) fn spawn_page(
         });
 }
 
-pub(crate) fn body_text(p: &mut ChildBuilder, ui: &Handle<Font>, size: f32) {
-    p.spawn((
-        Text::new(""),
-        TextFont { font: ui.clone(), font_size: size, ..default() },
-        TextColor(TEXT),
-        PageBody,
-    ));
-}
-
 pub(crate) fn menu_items(p: &mut ChildBuilder, ui: &Handle<Font>, labels: &[&str]) {
     for (i, label) in labels.iter().enumerate() {
         p.spawn((
@@ -262,15 +221,6 @@ pub(crate) fn menu_items(p: &mut ChildBuilder, ui: &Handle<Font>, labels: &[&str
             TextColor(TEXT),
             MenuItem { index: i, label: label.to_string() },
         ));
-    }
-}
-
-/// N'écrit le texte que s'il a changé (évite de refaire la mise en page).
-pub(crate) fn set_body(q: &mut Query<&mut Text, With<PageBody>>, s: String) {
-    for mut t in q.iter_mut() {
-        if t.0 != s {
-            t.0 = s.clone();
-        }
     }
 }
 
@@ -366,86 +316,6 @@ pub(crate) fn catalog_lists(backend: &net::Backend) -> (Vec<(String, String)>, V
     }
 }
 
-fn enter_selection(mut commands: Commands, fonts: Res<UiFonts>) {
-    let ui = fonts.ui.clone();
-    spawn_page(
-        &mut commands,
-        &fonts,
-        AppState::Selection,
-        "Préparation du vol",
-        "↑ / ↓ : avion   ·   ← / → : scénario   ·   Entrée : décoller   ·   Échap : retour",
-        |p| body_text(p, &ui, 21.0),
-    );
-}
-
-#[allow(clippy::too_many_arguments)]
-fn selection_input(
-    keys: Res<ButtonInput<KeyCode>>,
-    backend: Res<net::Backend>,
-    mut sel: ResMut<Selection>,
-    mut sim: ResMut<crate::Sim>,
-    mut flight: ResMut<crate::FlightInput>,
-    mut landing: ResMut<crate::Landing>,
-    mut next: ResMut<NextState<AppState>>,
-) {
-    if keys.just_pressed(KeyCode::Escape) {
-        next.set(AppState::MainMenu);
-        return;
-    }
-    let (aircraft, scenarios, _) = catalog_lists(&backend);
-    let (na, ns) = (aircraft.len().max(1), scenarios.len().max(1));
-    if keys.just_pressed(KeyCode::ArrowDown) {
-        sel.aircraft_idx = (sel.aircraft_idx + 1) % na;
-    }
-    if keys.just_pressed(KeyCode::ArrowUp) {
-        sel.aircraft_idx = (sel.aircraft_idx + na - 1) % na;
-    }
-    if keys.just_pressed(KeyCode::ArrowRight) {
-        sel.scenario_idx = (sel.scenario_idx + 1) % ns;
-    }
-    if keys.just_pressed(KeyCode::ArrowLeft) {
-        sel.scenario_idx = (sel.scenario_idx + ns - 1) % ns;
-    }
-    if enter_pressed(&keys) {
-        let (label, code) = aircraft
-            .get(sel.aircraft_idx.min(na - 1))
-            .cloned()
-            .unwrap_or_else(|| ("Cessna 172 Skyhawk".to_string(), "C172".to_string()));
-        sel.chosen_aircraft = label;
-        sel.chosen_aircraft_code = code.clone();
-        sel.chosen_scenario = scenarios.get(sel.scenario_idx.min(ns - 1)).cloned().unwrap_or_default();
-
-        // Nouveau vol propre : avion choisi, au sol, commandes et suivi remis à zéro.
-        sim.0 = Simulation::new(crate::fleet::aircraft(&code), fdm::State::on_ground())
-            .with_weather(crate::default_weather());
-        *flight = crate::FlightInput::default();
-        *landing = crate::Landing::default();
-        next.set(AppState::Flight);
-    }
-}
-
-fn update_selection_page(sel: Res<Selection>, backend: Res<net::Backend>, mut q: Query<&mut Text, With<PageBody>>) {
-    let (aircraft, scenarios, status) = catalog_lists(&backend);
-    let mut s = String::from("AVION\n");
-    for (i, (label, code)) in aircraft.iter().enumerate() {
-        if i == sel.aircraft_idx {
-            s.push_str(&format!("▶   {label}   ({code})\n"));
-        } else {
-            s.push_str(&format!("      {label}   ({code})\n"));
-        }
-    }
-    s.push_str("\nSCÉNARIO\n");
-    for (i, name) in scenarios.iter().enumerate() {
-        if i == sel.scenario_idx {
-            s.push_str(&format!("▶   {name}\n"));
-        } else {
-            s.push_str(&format!("      {name}\n"));
-        }
-    }
-    s.push_str(&format!("\n{status}"));
-    set_body(&mut q, s);
-}
-
 // ---------------------------------------------------------------------------
 // Vol → Pause.
 // ---------------------------------------------------------------------------
@@ -501,14 +371,14 @@ fn pause_input(
 /// Question de quiz locale (avec la bonne réponse) : jouable hors ligne ; la
 /// note officielle est recalculée par le serveur quand l'élève est connecté.
 #[derive(Clone)]
-struct LocalQuestion {
-    prompt: String,
-    choices: Vec<String>,
-    correct: usize,
+pub(crate) struct LocalQuestion {
+    pub(crate) prompt: String,
+    pub(crate) choices: Vec<String>,
+    pub(crate) correct: usize,
 }
 
 /// Banque de quiz locale, par code de leçon (miroir du jeu de données serveur).
-fn quiz_for(code: &str) -> Vec<LocalQuestion> {
+pub(crate) fn quiz_for(code: &str) -> Vec<LocalQuestion> {
     let q = |prompt: &str, choices: &[&str], correct: usize| LocalQuestion {
         prompt: prompt.to_string(),
         choices: choices.iter().map(|s| s.to_string()).collect(),
@@ -597,375 +467,10 @@ pub(crate) struct OpenLesson(pub Option<(String, bool)>);
 pub(crate) fn quiz_len(code: &str) -> usize {
     quiz_for(code).len()
 }
-
-fn enter_formation(
-    mut commands: Commands,
-    fonts: Res<UiFonts>,
-    backend: Res<net::Backend>,
-    mut open: ResMut<OpenLesson>,
-    mut formation: ResMut<Formation>,
-) {
-    formation.view = FormationView::Programme;
-    if let Some((code, quiz)) = open.0.take() {
-        let lessons = formation_lessons(&backend);
-        if let Some(idx) = lessons.iter().position(|l| l.code == code) {
-            formation.index = idx;
-            formation.view = FormationView::Lecon;
-            let qs = quiz_for(&code);
-            if quiz && !qs.is_empty() {
-                formation.quiz_code = code;
-                formation.questions = qs;
-                formation.q_current = 0;
-                formation.answers.clear();
-                formation.score = 0;
-                formation.view = FormationView::Quiz;
-            }
-        }
-    }
-    let ui = fonts.ui.clone();
-    spawn_page(
-        &mut commands,
-        &fonts,
-        AppState::Formation,
-        "Formation",
-        "Échap : revenir en arrière",
-        |p| body_text(p, &ui, 19.0),
-    );
-}
-
-fn formation_input(
-    keys: Res<ButtonInput<KeyCode>>,
-    backend: Res<net::Backend>,
-    session: Res<net::Session>,
-    mut f: ResMut<Formation>,
-    mut career: ResMut<crate::career::Career>,
-    mut next: ResMut<NextState<AppState>>,
-) {
-    let lessons = formation_lessons(&backend);
-    let n = lessons.len().max(1);
-    let back = keys.just_pressed(KeyCode::Escape);
-    let enter = enter_pressed(&keys);
-
-    match f.view {
-        FormationView::Programme => {
-            if back {
-                next.set(AppState::MainMenu);
-                return;
-            }
-            if keys.just_pressed(KeyCode::ArrowDown) {
-                f.index = (f.index + 1) % n;
-            }
-            if keys.just_pressed(KeyCode::ArrowUp) {
-                f.index = (f.index + n - 1) % n;
-            }
-            if enter {
-                f.view = FormationView::Lecon;
-            }
-        }
-        FormationView::Lecon => {
-            if back {
-                f.view = FormationView::Programme;
-            } else if enter {
-                let idx = f.index.min(lessons.len().saturating_sub(1));
-                if let Some(l) = lessons.get(idx) {
-                    let qs = quiz_for(&l.code);
-                    if !qs.is_empty() {
-                        f.quiz_code = l.code.clone();
-                        f.questions = qs;
-                        f.q_current = 0;
-                        f.answers.clear();
-                        f.score = 0;
-                        f.view = FormationView::Quiz;
-                    }
-                }
-            }
-        }
-        FormationView::Quiz => {
-            if back {
-                f.view = FormationView::Lecon; // abandon du quiz
-                return;
-            }
-            let pick = [
-                (KeyCode::Digit1, KeyCode::Numpad1),
-                (KeyCode::Digit2, KeyCode::Numpad2),
-                (KeyCode::Digit3, KeyCode::Numpad3),
-                (KeyCode::Digit4, KeyCode::Numpad4),
-            ]
-            .iter()
-            .position(|(a, b)| keys.just_pressed(*a) || keys.just_pressed(*b));
-            if let Some(p) = pick {
-                let cur = f.q_current;
-                if f.questions.get(cur).is_some_and(|q| p < q.choices.len()) {
-                    f.answers.push(p);
-                    f.q_current += 1;
-                    if f.q_current >= f.questions.len() {
-                        let correct = f
-                            .answers
-                            .iter()
-                            .zip(f.questions.iter())
-                            .filter(|(a, q)| **a == q.correct)
-                            .count();
-                        f.score = (100 * correct / f.questions.len().max(1)) as u32;
-                        // Envoi au serveur : correction officielle + progression.
-                        let answers: Vec<i32> = f.answers.iter().map(|&a| a as i32).collect();
-                        session.submit_quiz(&f.quiz_code, answers);
-                        // Suivi local (tableau de bord : quiz en attente, leçon en cours).
-                        career.record_quiz(&f.quiz_code, f.score);
-                        f.view = FormationView::Resultat;
-                    }
-                }
-            }
-        }
-        FormationView::Resultat => {
-            if enter || back {
-                f.view = FormationView::Lecon;
-            }
-        }
-    }
-}
-
-fn update_formation_page(
-    f: Res<Formation>,
-    backend: Res<net::Backend>,
-    session: Res<net::Session>,
-    mut q: Query<&mut Text, With<PageBody>>,
-) {
-    let lessons = formation_lessons(&backend);
-    let idx = f.index.min(lessons.len().saturating_sub(1));
-
-    let s = match f.view {
-        FormationView::Programme => {
-            let mut s = String::from("PROGRAMME\n");
-            let mut module = String::new();
-            for (i, l) in lessons.iter().enumerate() {
-                if l.module != module {
-                    module = l.module.clone();
-                    s.push_str(&format!("\n{}\n", module_label(&module).to_uppercase()));
-                }
-                let quiz = if quiz_for(&l.code).is_empty() { "" } else { "   · quiz" };
-                if i == idx {
-                    s.push_str(&format!("▶   {}{}\n", l.title, quiz));
-                } else {
-                    s.push_str(&format!("      {}{}\n", l.title, quiz));
-                }
-            }
-            s.push_str("\n↑ / ↓ : choisir une leçon   ·   Entrée : ouvrir le cours");
-            s
-        }
-        FormationView::Lecon => match lessons.get(idx) {
-            Some(l) => {
-                let mut s = format!("{}\n{}\n\n", l.title.to_uppercase(), module_label(&l.module));
-                s.push_str(l.content.as_deref().or(l.summary.as_deref()).unwrap_or(""));
-                if let Some(scn) = &l.scenario_code {
-                    s.push_str(&format!("\n\nExercice pratique associé : scénario « {scn} »"));
-                }
-                let n = quiz_for(&l.code).len();
-                if n > 0 {
-                    s.push_str(&format!("\n\nEntrée : passer le quiz ({n} questions)"));
-                } else {
-                    s.push_str("\n\nPas de quiz pour cette leçon.");
-                }
-                s
-            }
-            None => "Aucune leçon disponible.".to_string(),
-        },
-        FormationView::Quiz => {
-            let total = f.questions.len();
-            let cur = f.q_current.min(total.saturating_sub(1));
-            let mut s = format!("QUIZ   ·   question {} sur {}\n\n", cur + 1, total);
-            if let Some(qq) = f.questions.get(cur) {
-                s.push_str(&qq.prompt);
-                s.push_str("\n\n");
-                for (i, c) in qq.choices.iter().enumerate() {
-                    s.push_str(&format!("   {}.   {}\n", i + 1, c));
-                }
-            }
-            s.push_str("\nTape le numéro de ta réponse (1 à 4)");
-            s
-        }
-        FormationView::Resultat => {
-            let passed = f.score >= 70;
-            let verdict = if passed { "Réussi — leçon validée" } else { "Pas encore — 70 % requis" };
-            let saved = if session.is_authed() {
-                "Résultat enregistré dans ton cursus."
-            } else {
-                "Mode invité : résultat non enregistré."
-            };
-            format!(
-                "RÉSULTAT DU QUIZ\n\n{} %\n{}\n\n{}\n\nEntrée : revenir au cours",
-                f.score, verdict, saved
-            )
-        }
-    };
-    set_body(&mut q, s);
-}
-
-// ---------------------------------------------------------------------------
-// Page : Carnet de vol.
-// ---------------------------------------------------------------------------
-fn enter_carnet(mut commands: Commands, fonts: Res<UiFonts>, session: Res<net::Session>) {
-    session.fetch_carnet();
-    let ui = fonts.ui.clone();
-    spawn_page(
-        &mut commands,
-        &fonts,
-        AppState::Carnet,
-        "Carnet de vol",
-        "R : actualiser   ·   Échap : retour",
-        |p| body_text(p, &ui, 19.0),
-    );
-}
-
-fn carnet_input(
-    keys: Res<ButtonInput<KeyCode>>,
-    session: Res<net::Session>,
-    mut next: ResMut<NextState<AppState>>,
-) {
-    if keys.just_pressed(KeyCode::Escape) {
-        next.set(AppState::MainMenu);
-    } else if keys.just_pressed(KeyCode::KeyR) {
-        session.fetch_carnet();
-    }
-}
-
-fn update_carnet_page(session: Res<net::Session>, mut q: Query<&mut Text, With<PageBody>>) {
-    let s = if !session.is_authed() {
-        "Tu joues en invité : tes vols ne sont pas enregistrés.\n\nConnecte-toi (Options → Se connecter) pour tenir ton carnet de vol et suivre ta progression.".to_string()
-    } else {
-        match session.carnet() {
-            net::CarnetState::Idle | net::CarnetState::Loading => "Chargement du carnet…".to_string(),
-            net::CarnetState::Error => "Impossible de joindre le serveur. R pour réessayer.".to_string(),
-            net::CarnetState::Ready(d) => {
-                let best = d
-                    .stats
-                    .best_landing_fpm
-                    .map(|v| format!("{v:.0} ft/min"))
-                    .unwrap_or_else(|| "—".to_string());
-                let mut s = format!(
-                    "Vols : {}      Heures : {} h      Meilleur poser : {}      Scénarios : {}\nCursus : {} %\n\nDERNIERS VOLS\n",
-                    d.stats.flights,
-                    decimal(d.stats.total_hours, 1),
-                    best,
-                    d.stats.scenarios_completed,
-                    session.syllabus_pct().unwrap_or(0)
-                );
-                if d.flights.is_empty() {
-                    s.push_str("Aucun vol pour l'instant — va voler !");
-                }
-                for fl in d.flights.iter().take(8) {
-                    let date: String = fl.at.chars().take(10).collect();
-                    let sink = fl.landing_sink_fpm.map(|v| format!("{v:.0} ft/min")).unwrap_or_else(|| "—".to_string());
-                    s.push_str(&format!(
-                        "{}   ·   {}   ·   {} min   ·   poser {}   ·   {}\n",
-                        fl.aircraft_code,
-                        fl.scenario_code.clone().unwrap_or_default(),
-                        decimal(fl.duration_minutes, 1),
-                        sink,
-                        date
-                    ));
-                }
-                s
-            }
-        }
-    };
-    set_body(&mut q, s);
-}
-
-// ---------------------------------------------------------------------------
-// Page : Options.
-// ---------------------------------------------------------------------------
-const OPTIONS_COUNT: usize = 4;
-const CONTROLS_HELP: &str = "COMMANDES DE VOL\n\
+pub(crate) const CONTROLS_HELP: &str = "COMMANDES DE VOL\n\
 ↑ / ↓ tangage   ·   ← / → roulis   ·   Q / E palonnier   ·   Z / X gaz\n\
 F volets   ·   G train   ·   Espace frein de parking   ·   C / V vue cockpit / extérieure\n\
 [ / ] trim   ·   , / . calage QNH   ·   R plein   ·   K panne moteur\n\
 I conditions givrantes   ·   H dégivrer   ·   M interrupteur général   ·   Échap pause\n\
 Manette : sticks, gâchettes (gaz) et Start (pause).   ·   F3 : images par seconde\n\
 Touches et manette modifiables dans %APPDATA%\\academie-pilotage\\controls.toml (valeurs par défaut ci-dessus).";
-
-fn enter_options(mut commands: Commands, fonts: Res<UiFonts>, mut cursor: ResMut<MenuCursor>) {
-    cursor.index = 0;
-    let ui = fonts.ui.clone();
-    spawn_page(
-        &mut commands,
-        &fonts,
-        AppState::Options,
-        "Options",
-        "↑ / ↓ : choisir   ·   Entrée : modifier   ·   Échap : retour",
-        |p| {
-            menu_items(p, &ui, &["Son", "Graphismes", "Compte", "Retour au menu"]);
-            p.spawn(Node { height: Val::Px(16.0), ..default() });
-            p.spawn((
-                Text::new(CONTROLS_HELP),
-                TextFont { font: ui.clone(), font_size: 15.0, ..default() },
-                TextColor(MUTED),
-            ));
-            // Crédits des modèles 3D (exigés par leurs licences, ex. CC-BY).
-            let credits = crate::fleet::credits();
-            if !credits.is_empty() {
-                p.spawn(Node { height: Val::Px(10.0), ..default() });
-                p.spawn((
-                    Text::new(format!("CRÉDITS DES MODÈLES 3D\n{}", credits.join("\n"))),
-                    TextFont { font: ui.clone(), font_size: 13.0, ..default() },
-                    TextColor(MUTED),
-                ));
-            }
-        },
-    );
-}
-
-fn options_input(
-    keys: Res<ButtonInput<KeyCode>>,
-    session: Res<net::Session>,
-    mut opts: ResMut<GameOptions>,
-    mut gfx: ResMut<crate::render::Graphics>,
-    mut cursor: ResMut<MenuCursor>,
-    mut next: ResMut<NextState<AppState>>,
-) {
-    if keys.just_pressed(KeyCode::Escape) {
-        next.set(AppState::MainMenu);
-        return;
-    }
-    nav(&keys, &mut cursor, OPTIONS_COUNT);
-    if enter_pressed(&keys) {
-        match cursor.index {
-            0 => opts.sound_on = !opts.sound_on,
-            1 => gfx.preset = gfx.preset.next(),
-            2 => {
-                if session.is_authed() {
-                    session.logout();
-                    next.set(AppState::Accueil);
-                } else {
-                    next.set(AppState::Login);
-                }
-            }
-            _ => next.set(AppState::MainMenu),
-        }
-    }
-}
-
-/// Libellés dynamiques des options (état du son, compte connecté).
-fn options_labels(
-    opts: Res<GameOptions>,
-    gfx: Res<crate::render::Graphics>,
-    session: Res<net::Session>,
-    mut q: Query<&mut MenuItem>,
-) {
-    for mut item in &mut q {
-        let label = match item.index {
-            0 => format!("Son : {}", if opts.sound_on { "activé" } else { "coupé" }),
-            1 => format!("Graphismes : {}", gfx.preset.label()),
-            2 => {
-                if session.is_authed() {
-                    format!("Se déconnecter ({})", session.username())
-                } else {
-                    "Se connecter".to_string()
-                }
-            }
-            _ => "Retour au menu".to_string(),
-        };
-        if item.label != label {
-            item.label = label;
-        }
-    }
-}

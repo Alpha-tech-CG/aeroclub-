@@ -137,12 +137,19 @@ toujours à la page précédente.
 Accueil ─► Connexion / Création de compte (ou invité)
                 │
                 ▼
-             Menu principal ─┬─ Voler ──► Préparation du vol ──► Vol ◄─► Pause
-                             ├─ Formation (programme ► leçon ► quiz ► résultat)
-                             ├─ Carnet de vol
-                             ├─ Options (son, compte, rappel des commandes)
-                             └─ Quitter
+          Tableau de bord ─┬─ Cours théoriques ► Leçon ► Quiz
+          (barre d'icônes  ├─ Vols encadrés ► Briefing ──► Vol ──► Débriefing
+           à gauche sur    ├─ Calendrier (planifier, lancer) ──► Vol
+           chaque page)    ├─ Carnet de vol (profil, statistiques, derniers vols)
+                           ├─ Vol libre (avion, scénario) ──► Vol ◄─► Pause
+                           └─ Paramètres (son, graphismes, compte, commandes, crédits)
 ```
+
+Après la connexion, toutes les pages suivent la structure du site Alpha Academy
+(`alphalab-portal`) avec le contenu APV : barre d'icônes, barre du haut avec
+recherche, colonne centrale, sections en capitales, cartes, pastilles d'état. Elles
+se pilotent **à la souris** (molette pour défiler) ; **Échap** revient en arrière.
+Code : `dashboard.rs` (coque commune + tableau de bord) et `screens.rs` (autres pages).
 
 - **Accueil** (« APV Flight Academy », comme les pages web) : bandeau station
   FCBB, en-tête, photo cockpit, boutons *Commencer gratuitement* / *J'ai déjà un
@@ -167,12 +174,20 @@ Accueil ─► Connexion / Création de compte (ou invité)
   une page avec `ACADEMIE_PAGE=connexion`, `inscription` ou `code`. Sans
   fournisseur d'e-mail/SMS configuré côté backend, **le code s'affiche dans la
   console du backend** (ligne `[DEV — aucun fournisseur … configuré]`).
-- **Préparation du vol** : ↑/↓ avion, ←/→ scénario (catalogue du serveur ou
-  local hors ligne), Entrée décolle avec un vol remis à zéro.
-- **Formation** (salle de classe) : programme par module, lecture du cours avec
-  l'exercice pratique lié, **quiz** (touches 1–4, seuil 70 %).
-- **Carnet de vol** : synthèse (vols, heures, meilleur poser, scénarios, % du
-  cursus) et derniers vols — pour un élève connecté.
+- **Cours théoriques** (modèle « Curriculum ») : une colonne par module, cartes de
+  leçon avec code et état (À faire, En cours, Validée). **Leçon** (modèle « Module ») :
+  en-tête à liseré or, contenu, exercice en vol associé, accès au quiz. **Quiz** :
+  réponses cliquables, « Valider (k/n) », résultat coloré, correction, seuil 70 %.
+- **Vols encadrés** : cartes de mission, **briefing** (objectifs détaillés, cours
+  conseillé), départ ou planification ; **débriefing** noté après l'atterrissage.
+- **Calendrier** : formulaire « Nouveau vol » (activité, avion, jour, heure), vols à
+  venir avec Lancer / Annuler.
+- **Vol libre** : cartes d'avions (modèle 3D ou formes simples), scénarios, Décoller.
+- **Carnet de vol** (modèle « Profil ») : niveau, vols, heures, meilleur poser et
+  derniers vols (serveur si connecté, sinon carnet local).
+- Dev : `ACADEMIE_PAGE=tableau|cours|missions|planifier|carnet|parametres|libre|debrief|vol`,
+  `ACADEMIE_LECON=<code>` (+ `ACADEMIE_QUIZ=1`), `ACADEMIE_MISSION=<n>`, et
+  `ACADEMIE_ACTES="quiz:1;rep:0:2;valider"` pour rejouer des clics.
 
 Une fois connecté, chaque **vol** (à l'atterrissage) et chaque **quiz** sont
 envoyés au backend. En invité / sans backend, le jeu reste jouable (progression

@@ -35,6 +35,7 @@ mod instruments;
 mod simvars;
 mod fleet;
 mod render;
+mod screens;
 
 use aircraft_view::*;
 use audio::*;

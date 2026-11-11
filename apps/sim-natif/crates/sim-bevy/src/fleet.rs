@@ -176,3 +176,12 @@ pub(crate) fn modele(code: &str) -> Option<ModelSpec> {
 pub(crate) fn credits() -> Vec<String> {
     flotte().iter().filter_map(|d| modele(&d.code)).map(|m| m.credit).filter(|c| !c.is_empty()).collect()
 }
+
+/// Vrai si un modèle 3D est disponible pour cet avion (sans message dans le journal).
+pub(crate) fn a_un_modele(code: &str) -> bool {
+    let path = asset_root().join("aircraft").join(code.to_ascii_uppercase()).join("modele.toml");
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| toml::from_str::<ModelSpec>(&t).ok())
+        .is_some_and(|m| asset_root().join(m.fichier).is_file())
+}

@@ -31,34 +31,34 @@ use crate::pages::{self, AppState, UiFonts};
 // ---------------------------------------------------------------------------
 // Palette (mesurée sur les captures du tableau de bord web).
 // ---------------------------------------------------------------------------
-const PAGE: Color = Color::srgb(0.043, 0.090, 0.188); // #0b1730
-const PANEL: Color = Color::srgb(0.071, 0.129, 0.247); // #12213f
-const LINE: Color = Color::srgb(0.122, 0.196, 0.376); // #1f3260
-const INPUT: Color = Color::srgb(0.059, 0.110, 0.220); // #0f1c38
-const TRACK: Color = Color::srgb(0.141, 0.184, 0.271); // #242f45
-const GOLD: Color = Color::srgb(0.831, 0.686, 0.216); // #d4af37
-const GOLD_HOVER: Color = Color::srgb(0.878, 0.749, 0.310);
-const GOLD_SOFT: Color = Color::srgb(0.953, 0.831, 0.478); // #f3d47a
-const GOLD_DIM: Color = Color::srgb(0.396, 0.361, 0.200); // #655c33 (or à 40 %)
-const GOLD_FAINT: Color = Color::srgb(0.239, 0.255, 0.239); // #3d413d (or à 20 % sur panneau)
-const ACTIVE_BG: Color = Color::srgb(0.176, 0.208, 0.243); // #2d353e
-const HOVER_BG: Color = Color::srgb(0.106, 0.165, 0.290);
-const WHITE: Color = Color::srgb(0.953, 0.961, 0.980); // #f3f5fa
-const SOFT: Color = Color::srgb(0.773, 0.804, 0.878); // #c5cde0
-const MUTED: Color = Color::srgb(0.663, 0.706, 0.800); // #a9b4cc
-const DIM: Color = Color::srgb(0.553, 0.600, 0.714); // #8d99b6
-const FAINT: Color = Color::srgb(0.447, 0.510, 0.639); // #7282a3
-const GREEN: Color = Color::srgb(0.133, 0.773, 0.369); // #22c55e
-const RED: Color = Color::srgb(0.937, 0.267, 0.267); // #ef4444
-const RED_BG: Color = Color::srgb(0.165, 0.118, 0.200); // #2a1e33
-const GREEN_BG: Color = Color::srgb(0.059, 0.192, 0.204); // vert à 15 % sur le fond
-const AMBER: Color = Color::srgb(0.961, 0.620, 0.043); // #f59e0b
-const AMBER_BG: Color = Color::srgb(0.239, 0.212, 0.200);
-const PILL: Color = Color::srgb(0.122, 0.176, 0.302);
-const INK: Color = Color::srgb(0.043, 0.090, 0.188);
+pub(crate) const PAGE: Color = Color::srgb(0.043, 0.090, 0.188); // #0b1730
+pub(crate) const PANEL: Color = Color::srgb(0.071, 0.129, 0.247); // #12213f
+pub(crate) const LINE: Color = Color::srgb(0.122, 0.196, 0.376); // #1f3260
+pub(crate) const INPUT: Color = Color::srgb(0.059, 0.110, 0.220); // #0f1c38
+pub(crate) const TRACK: Color = Color::srgb(0.141, 0.184, 0.271); // #242f45
+pub(crate) const GOLD: Color = Color::srgb(0.831, 0.686, 0.216); // #d4af37
+pub(crate) const GOLD_HOVER: Color = Color::srgb(0.878, 0.749, 0.310);
+pub(crate) const GOLD_SOFT: Color = Color::srgb(0.953, 0.831, 0.478); // #f3d47a
+pub(crate) const GOLD_DIM: Color = Color::srgb(0.396, 0.361, 0.200); // #655c33 (or à 40 %)
+pub(crate) const GOLD_FAINT: Color = Color::srgb(0.239, 0.255, 0.239); // #3d413d (or à 20 % sur panneau)
+pub(crate) const ACTIVE_BG: Color = Color::srgb(0.176, 0.208, 0.243); // #2d353e
+pub(crate) const HOVER_BG: Color = Color::srgb(0.106, 0.165, 0.290);
+pub(crate) const WHITE: Color = Color::srgb(0.953, 0.961, 0.980); // #f3f5fa
+pub(crate) const SOFT: Color = Color::srgb(0.773, 0.804, 0.878); // #c5cde0
+pub(crate) const MUTED: Color = Color::srgb(0.663, 0.706, 0.800); // #a9b4cc
+pub(crate) const DIM: Color = Color::srgb(0.553, 0.600, 0.714); // #8d99b6
+pub(crate) const FAINT: Color = Color::srgb(0.447, 0.510, 0.639); // #7282a3
+pub(crate) const GREEN: Color = Color::srgb(0.133, 0.773, 0.369); // #22c55e
+pub(crate) const RED: Color = Color::srgb(0.937, 0.267, 0.267); // #ef4444
+pub(crate) const RED_BG: Color = Color::srgb(0.165, 0.118, 0.200); // #2a1e33
+pub(crate) const GREEN_BG: Color = Color::srgb(0.059, 0.192, 0.204); // vert à 15 % sur le fond
+pub(crate) const AMBER: Color = Color::srgb(0.961, 0.620, 0.043); // #f59e0b
+pub(crate) const AMBER_BG: Color = Color::srgb(0.239, 0.212, 0.200);
+pub(crate) const PILL: Color = Color::srgb(0.122, 0.176, 0.302);
+pub(crate) const INK: Color = Color::srgb(0.043, 0.090, 0.188);
 
-const SIDEBAR_W: f32 = 80.0;
-const TOPBAR_H: f32 = 76.0;
+pub(crate) const SIDEBAR_W: f32 = 80.0;
+pub(crate) const TOPBAR_H: f32 = 76.0;
 
 // ---------------------------------------------------------------------------
 // Ressources : images (embarquées) et polices.
@@ -97,14 +97,14 @@ const PNGS: &[(&str, &[u8])] = &[
 ];
 
 #[derive(Resource)]
-struct DashArt {
+pub(crate) struct DashArt {
     images: Vec<(&'static str, Handle<Image>)>,
     semi: Handle<Font>,
     mono: Handle<Font>,
 }
 
 impl DashArt {
-    fn img(&self, name: &str) -> Handle<Image> {
+    pub(crate) fn img(&self, name: &str) -> Handle<Image> {
         self.images
             .iter()
             .find(|(n, _)| *n == name)
@@ -115,20 +115,20 @@ impl DashArt {
 
 /// Polices de la page : Inter (normal / semi-gras) et JetBrains Mono.
 #[derive(Clone)]
-struct Fonts {
-    reg: Handle<Font>,
-    semi: Handle<Font>,
-    mono: Handle<Font>,
+pub(crate) struct Fonts {
+    pub(crate) reg: Handle<Font>,
+    pub(crate) semi: Handle<Font>,
+    pub(crate) mono: Handle<Font>,
 }
 
 impl Fonts {
-    fn r(&self, size: f32) -> TextFont {
+    pub(crate) fn r(&self, size: f32) -> TextFont {
         TextFont { font: self.reg.clone(), font_size: size, ..default() }
     }
-    fn b(&self, size: f32) -> TextFont {
+    pub(crate) fn b(&self, size: f32) -> TextFont {
         TextFont { font: self.semi.clone(), font_size: size, ..default() }
     }
-    fn m(&self, size: f32) -> TextFont {
+    pub(crate) fn m(&self, size: f32) -> TextFont {
         TextFont { font: self.mono.clone(), font_size: size, ..default() }
     }
 }
@@ -138,7 +138,7 @@ impl Fonts {
 // ---------------------------------------------------------------------------
 /// Ce que fait un élément cliquable.
 #[derive(Component, Clone, Copy)]
-enum DashAction {
+pub(crate) enum DashAction {
     Go(AppState),
     /// Lancer le n-ième vol planifié (liste `Career::upcoming`).
     Launch(usize),
@@ -150,6 +150,8 @@ enum DashAction {
     ContinueLesson,
     /// Clic dans le champ de recherche.
     FocusSearch,
+    /// Action propre à une page (voir `screens::Act`).
+    Screen(crate::screens::Act),
     /// « Quitter » : déconnexion (ou fermeture du jeu en mode invité).
     Quit,
     /// Élément décoratif (pas encore de page derrière).
@@ -158,9 +160,9 @@ enum DashAction {
 
 /// Couleurs de fond au repos / au survol.
 #[derive(Component, Clone, Copy)]
-struct Hover {
-    base: Color,
-    hover: Color,
+pub(crate) struct Hover {
+    pub(crate) base: Color,
+    pub(crate) hover: Color,
 }
 
 /// Info-bulle d'un bouton de la barre latérale (affichée au survol).
@@ -185,7 +187,7 @@ struct RecencyDot;
 
 /// Contenu de la carte « Prochains vols » (reconstruit quand la liste change).
 #[derive(Component)]
-struct UpcomingList;
+pub(crate) struct UpcomingList;
 
 /// Contenu de la carte « Quiz » (reconstruit quand la liste change).
 #[derive(Component)]
@@ -193,8 +195,8 @@ struct QuizList;
 
 /// État de la recherche de la barre du haut.
 #[derive(Resource, Default)]
-struct SearchState {
-    focused: bool,
+pub(crate) struct SearchState {
+    pub(crate) focused: bool,
     query: String,
     /// Premier résultat (ouvert par Entrée).
     first: Option<DashAction>,
@@ -272,14 +274,15 @@ impl Plugin for DashboardPlugin {
         app.insert_resource(DashArt { images, semi, mono })
             .init_resource::<SearchState>()
             .add_systems(Startup, maximize_window)
-            .add_systems(OnEnter(AppState::MainMenu), (enter_dashboard, set_ui_scale::<4>))
-            .add_systems(OnExit(AppState::MainMenu), set_ui_scale::<5>)
+            .add_systems(OnEnter(AppState::MainMenu), enter_dashboard)
+            // Pages « coque » à l'échelle 0,8 (cotes relevées à 125 %), les autres à 1.
+            .add_systems(Update, shell_ui_scale)
             // Capture de dev : fonctionne sur n'importe quelle page.
             .add_systems(Update, dev_capture)
             .add_systems(
                 Update,
                 (search_input, dash_clicks, dash_hover, dash_tooltips, dash_scroll, dash_values, dash_lists, search_view)
-                    .run_if(in_state(AppState::MainMenu)),
+                    .run_if(any_with_component::<ShellRoot>),
             );
     }
 }
@@ -317,12 +320,15 @@ fn dev_capture(
     }
 }
 
-/// Échelle de l'interface = N/5. Les cotes de ce fichier ont été relevées en
+/// Échelle de l'interface (0,8 sur les pages « coque », 1 ailleurs). Les cotes de ce fichier ont été relevées en
 /// pixels physiques sur des captures prises à 125 % : ×0,8 (4/5) les ramène en
 /// pixels CSS, donc à la taille exacte de la page web, quel que soit l'écran.
-/// On revient à 1 (5/5) en quittant le tableau de bord.
-fn set_ui_scale<const N: u32>(mut scale: ResMut<UiScale>) {
-    scale.0 = N as f32 / 5.0;
+/// Les autres pages (portail, vol, pause) restent à 1.
+fn shell_ui_scale(shell: Query<(), With<ShellRoot>>, mut scale: ResMut<UiScale>) {
+    let want = if shell.is_empty() { 1.0 } else { 0.8 };
+    if scale.0 != want {
+        scale.0 = want;
+    }
 }
 
 /// Photo du joueur : `<dossier de sauvegarde>/academie-pilotage/avatar.png`
@@ -386,7 +392,7 @@ fn maximize_window(mut windows: Query<&mut Window, With<PrimaryWindow>>) {
 // ---------------------------------------------------------------------------
 // Petites briques de construction.
 // ---------------------------------------------------------------------------
-fn text(p: &mut ChildBuilder, s: &str, font: TextFont, color: Color) {
+pub(crate) fn text(p: &mut ChildBuilder, s: &str, font: TextFont, color: Color) {
     p.spawn((Text::new(s), font, TextColor(color)));
 }
 
@@ -394,14 +400,14 @@ fn dyn_text(p: &mut ChildBuilder, d: Dyn, font: TextFont, color: Color) {
     p.spawn((Text::new(""), font, TextColor(color), d));
 }
 
-fn icon(p: &mut ChildBuilder, img: Handle<Image>, size: f32, color: Color) {
+pub(crate) fn icon(p: &mut ChildBuilder, img: Handle<Image>, size: f32, color: Color) {
     p.spawn((
         Node { width: Val::Px(size), height: Val::Px(size), flex_shrink: 0.0, ..default() },
         ImageNode::new(img).with_color(color),
     ));
 }
 
-fn image(p: &mut ChildBuilder, img: Handle<Image>, w: f32, h: f32) {
+pub(crate) fn image(p: &mut ChildBuilder, img: Handle<Image>, w: f32, h: f32) {
     p.spawn((
         Node { width: Val::Px(w), height: Val::Px(h), flex_shrink: 0.0, ..default() },
         ImageNode::new(img),
@@ -409,7 +415,7 @@ fn image(p: &mut ChildBuilder, img: Handle<Image>, w: f32, h: f32) {
 }
 
 /// Carte standard (fond panneau, liseré, coins arrondis).
-fn card(padding: UiRect) -> (Node, BackgroundColor, BorderColor, BorderRadius) {
+pub(crate) fn card(padding: UiRect) -> (Node, BackgroundColor, BorderColor, BorderRadius) {
     (
         Node {
             flex_direction: FlexDirection::Column,
@@ -424,7 +430,7 @@ fn card(padding: UiRect) -> (Node, BackgroundColor, BorderColor, BorderRadius) {
 }
 
 /// Titre de section en capitales + lien optionnel à droite.
-fn section_header(p: &mut ChildBuilder, f: &Fonts, title: &str, link: Option<(&str, DashAction)>) {
+pub(crate) fn section_header(p: &mut ChildBuilder, f: &Fonts, title: &str, link: Option<(&str, DashAction)>) {
     p.spawn(Node {
         justify_content: JustifyContent::SpaceBetween,
         align_items: AlignItems::Center,
@@ -440,7 +446,7 @@ fn section_header(p: &mut ChildBuilder, f: &Fonts, title: &str, link: Option<(&s
     });
 }
 
-fn pill_dot(p: &mut ChildBuilder, size: f32, color: Color) {
+pub(crate) fn pill_dot(p: &mut ChildBuilder, size: f32, color: Color) {
     p.spawn((
         Node { width: Val::Px(size), height: Val::Px(size), flex_shrink: 0.0, ..default() },
         BackgroundColor(color),
@@ -463,7 +469,36 @@ fn enter_dashboard(
     *search = SearchState::default();
     let f = Fonts { reg: ui.ui.clone(), semi: art.semi.clone(), mono: art.mono.clone() };
     let radar_data = images.add(radar_data_image(skills(&career, session.syllabus_pct())));
+    spawn_shell(&mut commands, &f, &art, AppState::MainMenu, |c| {
+        hero(c, &f, &art);
+        holy_graph(c, &f, &art);
+        agenda_and_evals(c, &f);
+        logtime_and_expertises(c, &f, &art, &career, radar_data.clone());
+        module_in_progress(c, &f);
+        announcements(c, &f, &art);
+    });
+}
 
+/// Racine d'une page « coque » (barre latérale + barre du haut + contenu défilant).
+#[derive(Component)]
+pub(crate) struct ShellRoot;
+
+/// Polices de la page à partir des ressources (raccourci pour les autres modules).
+pub(crate) fn fonts(ui: &UiFonts, art: &DashArt) -> Fonts {
+    Fonts { reg: ui.ui.clone(), semi: art.semi.clone(), mono: art.mono.clone() }
+}
+
+/// Construit une page sur le modèle du site Alpha Academy : barre d'icônes à
+/// gauche (l'entrée de `state` en surbrillance), barre du haut (recherche,
+/// notifications, pilote), colonne centrale défilante où `content` ajoute ses
+/// sections, et bouton de discussion flottant.
+pub(crate) fn spawn_shell(
+    commands: &mut Commands,
+    f: &Fonts,
+    art: &DashArt,
+    state: AppState,
+    content: impl FnOnce(&mut ChildBuilder),
+) {
     commands
         .spawn((
             Node {
@@ -473,10 +508,11 @@ fn enter_dashboard(
                 ..default()
             },
             BackgroundColor(PAGE),
-            StateScoped(AppState::MainMenu),
+            StateScoped(state),
+            ShellRoot,
         ))
         .with_children(|root| {
-            sidebar(root, &f, &art);
+            sidebar(root, f, art, state);
             root.spawn(Node {
                 flex_grow: 1.0,
                 height: Val::Percent(100.0),
@@ -484,7 +520,7 @@ fn enter_dashboard(
                 ..default()
             })
             .with_children(|main| {
-                topbar(main, &f, &art);
+                topbar(main, f, art);
                 main.spawn((
                     Node {
                         flex_grow: 1.0,
@@ -510,14 +546,7 @@ fn enter_dashboard(
                             padding: UiRect { left: Val::Px(24.0), right: Val::Px(24.0), top: Val::Px(32.0), bottom: Val::Px(56.0) },
                             ..default()
                         })
-                        .with_children(|c| {
-                            hero(c, &f, &art);
-                            holy_graph(c, &f, &art);
-                            agenda_and_evals(c, &f);
-                            logtime_and_expertises(c, &f, &art, &career, radar_data.clone());
-                            module_in_progress(c, &f);
-                            announcements(c, &f, &art);
-                        });
+                        .with_children(content);
                 });
             });
 
@@ -545,17 +574,30 @@ fn enter_dashboard(
 }
 
 // --- Barre latérale --------------------------------------------------------
-fn sidebar(root: &mut ChildBuilder, f: &Fonts, art: &DashArt) {
+/// Entrée de la barre latérale correspondant à une page.
+fn nav_index(state: AppState) -> usize {
+    match state {
+        AppState::Formation => 1,
+        AppState::Mission | AppState::Debrief => 2,
+        AppState::Planner => 4,
+        AppState::Carnet => 6,
+        AppState::Options => 9,
+        AppState::Selection => 10,
+        _ => 0,
+    }
+}
+
+fn sidebar(root: &mut ChildBuilder, f: &Fonts, art: &DashArt, state: AppState) {
     let items: [(&str, &str, DashAction); 11] = [
         ("icon_house", "Accueil", DashAction::Go(AppState::MainMenu)),
         ("icon_book", "Cours théoriques", DashAction::Go(AppState::Formation)),
         ("icon_route", "Vol encadré", DashAction::Go(AppState::Mission)),
         ("icon_square_check", "Quiz & évaluations", DashAction::Go(AppState::Formation)),
-        ("icon_calendar", "Réserver un vol", DashAction::Go(AppState::Selection)),
+        ("icon_calendar", "Planifier un vol", DashAction::Go(AppState::Planner)),
         ("icon_user_check", "Progression", DashAction::Go(AppState::Carnet)),
         ("icon_file", "Carnet de vol", DashAction::Go(AppState::Carnet)),
         ("icon_award", "Missions & récompenses", DashAction::Go(AppState::Mission)),
-        ("icon_users", "Compte", DashAction::Go(AppState::Options)),
+        ("icon_users", "Compte & paramètres", DashAction::Go(AppState::Options)),
         ("icon_life_buoy", "Aide & commandes", DashAction::Go(AppState::Options)),
         ("icon_star", "Vol libre", DashAction::Go(AppState::Selection)),
     ];
@@ -608,9 +650,9 @@ fn sidebar(root: &mut ChildBuilder, f: &Fonts, art: &DashArt) {
         })
         .with_children(|list| {
             for (i, (img, tip, action)) in items.iter().enumerate() {
-                let active = i == 0;
+                let active = i == nav_index(state);
                 let base = if active { ACTIVE_BG } else { Color::NONE };
-                let tint = if active || *img == "icon_star" { GOLD } else { MUTED };
+                let tint = if active { GOLD } else { MUTED };
                 list.spawn((
                     Button,
                     Node {
@@ -1267,6 +1309,8 @@ fn dash_clicks(
     mut next: ResMut<NextState<AppState>>,
     mut exit: EventWriter<AppExit>,
     mut search: ResMut<SearchState>,
+    state: Res<State<AppState>>,
+    mut acts: EventWriter<crate::screens::Act>,
 ) {
     let mut actions: Vec<DashAction> =
         q.iter().filter(|(i, _)| **i == Interaction::Pressed).map(|(_, a)| *a).collect();
@@ -1279,8 +1323,15 @@ fn dash_clicks(
         }
         match action {
             DashAction::FocusSearch => search.focused = true,
-            DashAction::Go(AppState::MainMenu) | DashAction::Nothing => {}
-            DashAction::Go(s) => next.set(s),
+            DashAction::Nothing => {}
+            DashAction::Go(s) => {
+                if *state.get() != s {
+                    next.set(s);
+                }
+            }
+            DashAction::Screen(a) => {
+                acts.send(a);
+            }
             DashAction::Launch(i) => {
                 if let Some(p) = career.upcoming().get(i) {
                     launch.0 = Some(p.clone());
@@ -1357,7 +1408,7 @@ fn dash_scroll(mut wheel: EventReader<MouseWheel>, mut q: Query<&mut ScrollPosit
 }
 
 /// Code court d'une leçon, façon « PL01 » : 2 lettres du module + rang.
-fn lesson_badge(lessons: &[net::LessonDto], idx: usize) -> String {
+pub(crate) fn lesson_badge(lessons: &[net::LessonDto], idx: usize) -> String {
     let Some(l) = lessons.get(idx) else { return "—".into() };
     let letters: String = l
         .module
@@ -1547,7 +1598,7 @@ fn radar_data_image(values: [f32; 5]) -> Image {
 // Quiz, leçon en cours, prochains vols.
 // ---------------------------------------------------------------------------
 /// Leçons dont le quiz n'est pas encore réussi (indices dans la liste des leçons).
-fn pending_quizzes(career: &Career, lessons: &[net::LessonDto]) -> Vec<usize> {
+pub(crate) fn pending_quizzes(career: &Career, lessons: &[net::LessonDto]) -> Vec<usize> {
     lessons
         .iter()
         .enumerate()
@@ -1557,7 +1608,7 @@ fn pending_quizzes(career: &Career, lessons: &[net::LessonDto]) -> Vec<usize> {
 }
 
 /// Leçon en cours = première leçon dont le quiz n'est pas réussi, et son statut.
-fn current_lesson(career: &Career, lessons: &[net::LessonDto]) -> (usize, String) {
+pub(crate) fn current_lesson(career: &Career, lessons: &[net::LessonDto]) -> (usize, String) {
     match pending_quizzes(career, lessons).first() {
         Some(&i) => {
             let status = match career.quiz_score(&lessons[i].code) {
@@ -1571,7 +1622,7 @@ fn current_lesson(career: &Career, lessons: &[net::LessonDto]) -> (usize, String
 }
 
 /// Petit bouton : plein (or) ou discret (texte).
-fn small_button(p: &mut ChildBuilder, f: &Fonts, label: &str, action: DashAction, primary: bool) {
+pub(crate) fn small_button(p: &mut ChildBuilder, f: &Fonts, label: &str, action: DashAction, primary: bool) {
     let (bg, hover, color) = if primary { (GOLD, GOLD_HOVER, INK) } else { (Color::NONE, HOVER_BG, MUTED) };
     p.spawn((
         Button,

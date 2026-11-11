@@ -118,13 +118,25 @@ Accueil ─► Connexion / Création de compte (ou invité)
   FCBB, en-tête, photo cockpit, boutons *Commencer gratuitement* / *J'ai déjà un
   compte*, chiffres clés. Souris ou clavier (Entrée : connexion, N : nouveau
   compte, G : invité).
-- **Connexion** et **Création de compte** : deux pages distinctes (carte
-  scindée photo | formulaire), souris ou clavier (Tab change de champ, Entrée
-  valide, Échap revient à l'accueil). Messages d'erreur précis (identifiant
-  déjà pris, mot de passe trop court, serveur injoignable…). La pastille
-  indique l'état réel du serveur.
-  Auto-login de dev possible avec `ACADEMIE_USER` + `ACADEMIE_PASS` ; ouvrir
-  directement une page : `ACADEMIE_PAGE=connexion` ou `inscription`.
+- **Création de compte** : prénom, nom, e-mail, téléphone, date de naissance
+  (JJ/MM/AAAA), adresse, mot de passe + confirmation, choix de l'envoi du code
+  (**e-mail ou SMS**) et **case de consentement obligatoire**. Contrôles
+  immédiats (champ vide, e-mail, date, 8 caractères, mots de passe
+  identiques), puis le serveur crée le compte **non confirmé** et envoie un
+  code à 6 chiffres.
+- **Confirmation** : page de saisie du code (« envoyé par SMS au +242 ••• ••67 »),
+  *Renvoyer le code*, *Recevoir par SMS / par e-mail*. Code valable 10 min,
+  5 essais, un envoi par minute. Une fois confirmé, l'élève est connecté.
+- **Connexion** : par **e-mail** + mot de passe. Un compte pas encore confirmé
+  est redirigé vers la page du code.
+- Souris ou clavier partout (Tab / Maj+Tab change de champ, Espace coche,
+  Entrée valide, Échap revient). Les messages d'erreur viennent du serveur
+  (e-mail déjà utilisé, code incorrect, âge minimum…). La pastille indique
+  l'état réel du serveur.
+- Dev : auto-login avec `ACADEMIE_USER` + `ACADEMIE_PASS` ; ouvrir directement
+  une page avec `ACADEMIE_PAGE=connexion`, `inscription` ou `code`. Sans
+  fournisseur d'e-mail/SMS configuré côté backend, **le code s'affiche dans la
+  console du backend** (ligne `[DEV — aucun fournisseur … configuré]`).
 - **Préparation du vol** : ↑/↓ avion, ←/→ scénario (catalogue du serveur ou
   local hors ligne), Entrée décolle avec un vol remis à zéro.
 - **Formation** (salle de classe) : programme par module, lecture du cours avec

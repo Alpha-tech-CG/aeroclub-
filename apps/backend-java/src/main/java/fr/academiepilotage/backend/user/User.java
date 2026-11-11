@@ -9,13 +9,16 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.time.LocalDate;
 
 /**
  * Compte utilisateur.
  *
- * <p>Vie privée (cf. spec) : on ne stocke que le strict nécessaire. L'e-mail est
- * facultatif et ne devrait être renseigné qu'avec le consentement explicite de
- * l'utilisateur. Le mot de passe n'est jamais stocké en clair (BCrypt).
+ * <p>Vie privée (cf. spec) : les données d'identité (nom, e-mail, téléphone,
+ * date de naissance, adresse) ne sont enregistrées qu'avec le consentement
+ * explicite de l'élève, dont la date est conservée ({@code consentAt}). Le mot
+ * de passe n'est jamais stocké en clair (BCrypt). L'identifiant technique
+ * ({@code username}) est généré ; l'élève se connecte avec son e-mail.
  */
 @Entity
 @Table(name = "users")
@@ -41,6 +44,95 @@ public class User {
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt = Instant.now();
+
+    // --- Identité de l'élève (collectée à l'inscription, avec consentement) ---
+    @Column(name = "first_name", length = 80)
+    private String firstName;
+
+    @Column(name = "last_name", length = 80)
+    private String lastName;
+
+    @Column(length = 30)
+    private String phone;
+
+    @Column(name = "birth_date")
+    private LocalDate birthDate;
+
+    @Column(length = 255)
+    private String address;
+
+    /** Date du consentement explicite au traitement des données personnelles. */
+    @Column(name = "consent_at")
+    private Instant consentAt;
+
+    /**
+     * Compte confirmé par le code reçu (e-mail ou SMS). Un compte non confirmé
+     * ne peut pas se connecter.
+     */
+    @Column(nullable = false)
+    private boolean verified = true;
+
+    public String getFirstName() {
+        return firstName;
+    }
+
+    public void setFirstName(String firstName) {
+        this.firstName = firstName;
+    }
+
+    public String getLastName() {
+        return lastName;
+    }
+
+    public void setLastName(String lastName) {
+        this.lastName = lastName;
+    }
+
+    public String getPhone() {
+        return phone;
+    }
+
+    public void setPhone(String phone) {
+        this.phone = phone;
+    }
+
+    public LocalDate getBirthDate() {
+        return birthDate;
+    }
+
+    public void setBirthDate(LocalDate birthDate) {
+        this.birthDate = birthDate;
+    }
+
+    public String getAddress() {
+        return address;
+    }
+
+    public void setAddress(String address) {
+        this.address = address;
+    }
+
+    public Instant getConsentAt() {
+        return consentAt;
+    }
+
+    public void setConsentAt(Instant consentAt) {
+        this.consentAt = consentAt;
+    }
+
+    public boolean isVerified() {
+        return verified;
+    }
+
+    public void setVerified(boolean verified) {
+        this.verified = verified;
+    }
+
+    /** « Prénom Nom », ou l'identifiant à défaut. */
+    public String getDisplayName() {
+        String full = ((firstName == null ? "" : firstName) + " " + (lastName == null ? "" : lastName)).trim();
+        return full.isEmpty() ? username : full;
+    }
 
     public Long getId() {
         return id;

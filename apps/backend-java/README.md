@@ -43,8 +43,10 @@ mvn spring-boot:run
 
 | Méthode | Route | Accès | Rôle |
 | --- | --- | --- | --- |
-| POST | `/api/auth/register` | public | crée un compte, renvoie jeton d'accès + refresh |
-| POST | `/api/auth/login` | public | connexion, renvoie jeton d'accès + refresh |
+| POST | `/api/auth/register` | public | crée un compte élève **non confirmé** et envoie un code (e-mail ou SMS) → 202 |
+| POST | `/api/auth/verify` | public | `{email, code}` : confirme le compte, renvoie jeton d'accès + refresh |
+| POST | `/api/auth/resend` | public | `{email, channel}` : nouveau code (1 par minute) → 202 |
+| POST | `/api/auth/login` | public | connexion par **e-mail** (403 si compte non confirmé) |
 | POST | `/api/auth/refresh` | public | échange un refresh token contre un nouveau jeton d'accès |
 | POST | `/api/auth/logout` | public | révoque un refresh token |
 | GET | `/api/me` | **JWT** | profil du compte connecté |
@@ -68,10 +70,14 @@ Console H2 (dev) : `http://localhost:8080/h2-console`
 ### Exemples
 
 ```bash
-# Créer un compte
+# Créer un compte (le code s'affiche dans la console du backend en dev)
 curl -s -X POST http://localhost:8080/api/auth/register \
   -H 'Content-Type: application/json' \
-  -d '{"username":"pilote1","password":"motdepasse123"}'
+  -d '{"firstName":"Jean","lastName":"Mabiala","email":"jean@example.cg","phone":"+242 06 123 45 67","birthDate":"2000-04-12","address":"12 av. de la Paix, Brazzaville","password":"motdepasse123","passwordConfirm":"motdepasse123","channel":"EMAIL","consent":true}'
+
+# Confirmer avec le code reçu, ce qui renvoie les jetons
+curl -s -X POST http://localhost:8080/api/auth/verify \
+  -H 'Content-Type: application/json' -d '{"email":"jean@example.cg","code":"123456"}'
 
 # Utiliser le jeton renvoyé
 TOKEN=... # champ "token" de la réponse
@@ -105,9 +111,17 @@ supprimer localement. Vérification d'intégrité via `sha256`.
 
 ## Vie privée (contrainte de la spec)
 
-- On ne stocke que le strict nécessaire : identifiant + hash du mot de passe
-  (BCrypt, jamais en clair). L'e-mail est **facultatif** et ne doit être
-  renseigné qu'avec le consentement explicite de l'utilisateur.
+- Inscription : prénom, nom, e-mail, téléphone, date de naissance, adresse,
+  enregistrés **uniquement si la case de consentement est cochée** (sinon 400) ;
+  la date du consentement est conservée (`consent_at`). Âge minimum configurable
+  (`APP_MIN_AGE`, 15 ans par défaut). Mot de passe en BCrypt, jamais en clair.
+- Code de confirmation : 6 chiffres (SecureRandom), seule son empreinte SHA-256
+  est stockée, valable 10 min, 5 essais, un envoi par minute.
+- Envoi réel : e-mail par SMTP (`MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`,
+  `MAIL_PASSWORD`, `MAIL_FROM`) ; SMS par Twilio (`SMS_PROVIDER=twilio`,
+  `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM`). **Sans fournisseur
+  configuré (dev), le code est écrit dans le journal du serveur** : ne jamais
+  déployer ainsi en production.
 - Aucune donnée personnelle n'est collectée sans consentement explicite ; aucun
   asset sous licence non vérifiée n'est servi (les URL du manifeste pointent
   vers des contenus dont la licence autorise la redistribution).

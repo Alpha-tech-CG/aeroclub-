@@ -32,6 +32,8 @@ pub enum AppState {
     Accueil,
     Login,
     Register,
+    /// Saisie du code de confirmation reçu par e-mail ou SMS.
+    Verify,
     MainMenu,
     Selection,
     Flight,
@@ -146,6 +148,7 @@ impl Plugin for PagesPlugin {
         let initial = match std::env::var("ACADEMIE_PAGE").as_deref() {
             Ok("connexion") => AppState::Login,
             Ok("inscription") => AppState::Register,
+            Ok("code") => AppState::Verify,
             _ => AppState::Accueil,
         };
         app.insert_resource(UiFonts { ui })

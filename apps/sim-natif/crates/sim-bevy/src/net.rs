@@ -209,10 +209,61 @@ struct Creds {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct AuthResp {
     token: String,
     #[serde(default)]
     username: Option<String>,
+    #[serde(default)]
+    display_name: Option<String>,
+}
+
+/// Corps d'erreur du backend : `message` est en français, affichable tel quel.
+#[derive(Deserialize)]
+struct ErrBody {
+    #[serde(default)]
+    message: Option<String>,
+}
+
+/// Réponse « compte créé / code envoyé » (POST /register et /resend).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PendingResp {
+    email: String,
+    #[serde(default)]
+    channel: Option<String>,
+    #[serde(default)]
+    destination: String,
+    #[serde(default)]
+    message: String,
+}
+
+/// Données du formulaire d'inscription (POST /api/auth/register).
+#[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisterData {
+    pub first_name: String,
+    pub last_name: String,
+    pub email: String,
+    pub phone: String,
+    /// Format ISO « AAAA-MM-JJ ».
+    pub birth_date: String,
+    pub address: String,
+    pub password: String,
+    pub password_confirm: String,
+    /// « EMAIL » ou « SMS ».
+    pub channel: String,
+    pub consent: bool,
+}
+
+/// Compte en attente de confirmation : où le code a été envoyé.
+#[derive(Clone, Debug, Default)]
+pub struct PendingInfo {
+    pub email: String,
+    /// « EMAIL » ou « SMS ».
+    pub channel: String,
+    /// Destination masquée (« j***@mail.cg », « +242 ••• ••67 »).
+    pub destination: String,
 }
 
 #[derive(Serialize)]
@@ -235,13 +286,20 @@ struct SyllabusResp {
     progress_percent: i32,
 }
 
-/// État de la dernière tentative d'authentification (pour l'écran de login).
+/// État de la dernière demande d'authentification (pages de connexion).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum AuthStatus {
     Idle,
+    /// Requête en cours.
     Pending,
+    /// Connecté (jeton reçu).
     Ok,
+    /// Refus ou erreur : voir `auth_message()`.
     Failed,
+    /// Compte créé (ou code renvoyé) : saisir le code reçu.
+    CodeSent,
+    /// Connexion refusée car le compte n'est pas encore confirmé.
+    NeedsVerification,
 }
 
 /// Synthèse du carnet de vol (GET /api/me/flights/stats).
@@ -293,7 +351,16 @@ pub struct Session {
     syllabus_pct: Arc<Mutex<Option<i32>>>,
     status: Arc<Mutex<AuthStatus>>,
     auth_error: Arc<Mutex<String>>,
+    pending: Arc<Mutex<Option<PendingInfo>>>,
     carnet: Arc<Mutex<CarnetState>>,
+}
+
+/// Demande d'authentification exécutée sur un thread dédié.
+enum AuthCall {
+    Login { login: String, password: String },
+    Register(RegisterData),
+    Verify { email: String, code: String },
+    Resend { email: String, channel: String },
 }
 
 impl Session {
@@ -309,10 +376,11 @@ impl Session {
             syllabus_pct: Arc::new(Mutex::new(None)),
             status: Arc::new(Mutex::new(AuthStatus::Idle)),
             auth_error: Arc::new(Mutex::new(String::new())),
+            pending: Arc::new(Mutex::new(None)),
             carnet: Arc::new(Mutex::new(CarnetState::Idle)),
         };
         if let (Ok(u), Ok(p)) = (std::env::var("ACADEMIE_USER"), std::env::var("ACADEMIE_PASS")) {
-            s.spawn_auth(u, p, AuthMode::Login);
+            s.spawn_auth(AuthCall::Login { login: u, password: p });
         }
         s
     }
@@ -380,65 +448,146 @@ impl Session {
         self.carnet.lock().map(|c| c.clone()).unwrap_or(CarnetState::Idle)
     }
 
-    /// Lance une connexion (compte existant).
-    pub fn login(&self, user: &str, pass: &str) {
-        self.spawn_auth(user.to_string(), pass.to_string(), AuthMode::Login);
+    /// Connexion par e-mail (ou identifiant technique).
+    pub fn login(&self, login: &str, password: &str) {
+        self.spawn_auth(AuthCall::Login { login: login.trim().to_string(), password: password.to_string() });
     }
 
-    /// Lance une création de compte élève.
-    pub fn register(&self, user: &str, pass: &str) {
-        self.spawn_auth(user.to_string(), pass.to_string(), AuthMode::Register);
+    /// Création de compte : le serveur envoie un code (e-mail ou SMS).
+    pub fn register(&self, data: RegisterData) {
+        self.spawn_auth(AuthCall::Register(data));
     }
 
-    /// État de la dernière tentative d'authentification.
+    /// Confirme le compte avec le code reçu ; connecte l'élève si c'est bon.
+    pub fn verify(&self, email: &str, code: &str) {
+        self.spawn_auth(AuthCall::Verify { email: email.to_string(), code: code.to_string() });
+    }
+
+    /// Demande un nouveau code (« EMAIL » ou « SMS »).
+    pub fn resend(&self, email: &str, channel: &str) {
+        self.spawn_auth(AuthCall::Resend { email: email.to_string(), channel: channel.to_string() });
+    }
+
+    /// État de la dernière demande d'authentification.
     pub fn auth_status(&self) -> AuthStatus {
         self.status.lock().map(|s| *s).unwrap_or(AuthStatus::Idle)
     }
 
-    /// Message de la dernière erreur d'authentification (vide sinon).
-    pub fn auth_error(&self) -> String {
+    /// Dernier message du serveur (erreur, ou information après un envoi de code).
+    pub fn auth_message(&self) -> String {
         self.auth_error.lock().map(|e| e.clone()).unwrap_or_default()
     }
 
-    fn spawn_auth(&self, user: String, pass: String, mode: AuthMode) {
+    /// Compte en attente de confirmation, s'il y en a un.
+    pub fn pending(&self) -> Option<PendingInfo> {
+        self.pending.lock().ok().and_then(|p| p.clone())
+    }
+
+    /// Prépare la page de confirmation pour un e-mail donné (compte non confirmé).
+    pub fn set_pending_email(&self, email: &str) {
+        if let Ok(mut p) = self.pending.lock() {
+            let keep = p.as_ref().is_some_and(|x| x.email.eq_ignore_ascii_case(email));
+            if !keep {
+                *p = Some(PendingInfo { email: email.to_string(), channel: "EMAIL".into(), destination: String::new() });
+            }
+        }
+    }
+
+    fn spawn_auth(&self, call: AuthCall) {
         let base = self.base.clone();
-        let (token, uname, syl, status, err) = (
+        let (token, uname, syl, status, msg, pending) = (
             self.token.clone(),
             self.username.clone(),
             self.syllabus_pct.clone(),
             self.status.clone(),
             self.auth_error.clone(),
+            self.pending.clone(),
         );
-        if let Ok(mut st) = status.lock() {
-            *st = AuthStatus::Pending;
-        }
-        if let Ok(mut e) = err.lock() {
-            e.clear();
-        }
-        thread::spawn(move || {
-            let result = authenticate(&base, &user, &pass, mode);
-            if let Err(msg) = &result {
-                if let Ok(mut e) = err.lock() {
-                    *e = msg.clone();
-                }
+        let set_status = move |st: AuthStatus, text: String| {
+            if let Ok(mut m) = msg.lock() {
+                *m = text;
             }
-            if let Ok((tok, name)) = result {
+            if let Ok(mut s) = status.lock() {
+                *s = st;
+            }
+        };
+        set_status(AuthStatus::Pending, String::new());
+        thread::spawn(move || {
+            let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(8)).build();
+            // Connexion réussie : mémorise le jeton, le nom et l'avancement.
+            let logged_in = |a: AuthResp| {
+                let name = a.display_name.or(a.username).unwrap_or_default();
                 if let Ok(mut t) = token.lock() {
-                    *t = Some(tok.clone());
+                    *t = Some(a.token.clone());
                 }
                 if let Ok(mut u) = uname.lock() {
                     *u = name;
                 }
-                if let Some(p) = fetch_syllabus_pct(&base, &tok) {
+                if let Ok(mut p) = pending.lock() {
+                    *p = None;
+                }
+                if let Some(p) = fetch_syllabus_pct(&base, &a.token) {
                     if let Ok(mut sp) = syl.lock() {
                         *sp = Some(p);
                     }
                 }
-                if let Ok(mut st) = status.lock() {
-                    *st = AuthStatus::Ok;
+            };
+            let code_sent = |r: PendingResp| {
+                if let Ok(mut p) = pending.lock() {
+                    *p = Some(PendingInfo {
+                        email: r.email,
+                        channel: r.channel.unwrap_or_else(|| "EMAIL".into()),
+                        destination: r.destination,
+                    });
                 }
-            } else if let Ok(mut st) = status.lock() {
-                *st = AuthStatus::Failed;
+                r.message
+            };
+            match call {
+                AuthCall::Login { login, password } => {
+                    let body = serde_json_body(&[("username", &login), ("password", &password)]);
+                    match post_json::<AuthResp>(&agent, &format!("{base}/api/auth/login"), &body) {
+                        Ok(a) => {
+                            logged_in(a);
+                            set_status(AuthStatus::Ok, String::new());
+                        }
+                        Err((403, m)) => {
+                            if let Ok(mut p) = pending.lock() {
+                                *p = Some(PendingInfo { email: login, channel: "EMAIL".into(), destination: String::new() });
+                            }
+                            set_status(AuthStatus::NeedsVerification, m);
+                        }
+                        Err((_, m)) => set_status(AuthStatus::Failed, m),
+                    }
+                }
+                AuthCall::Register(data) => {
+                    match post_json::<PendingResp>(&agent, &format!("{base}/api/auth/register"), &data) {
+                        Ok(r) => {
+                            let m = code_sent(r);
+                            set_status(AuthStatus::CodeSent, m);
+                        }
+                        Err((_, m)) => set_status(AuthStatus::Failed, m),
+                    }
+                }
+                AuthCall::Verify { email, code } => {
+                    let body = serde_json_body(&[("email", &email), ("code", &code)]);
+                    match post_json::<AuthResp>(&agent, &format!("{base}/api/auth/verify"), &body) {
+                        Ok(a) => {
+                            logged_in(a);
+                            set_status(AuthStatus::Ok, String::new());
+                        }
+                        Err((_, m)) => set_status(AuthStatus::Failed, m),
+                    }
+                }
+                AuthCall::Resend { email, channel } => {
+                    let body = serde_json_body(&[("email", &email), ("channel", &channel)]);
+                    match post_json::<PendingResp>(&agent, &format!("{base}/api/auth/resend"), &body) {
+                        Ok(r) => {
+                            let m = code_sent(r);
+                            set_status(AuthStatus::CodeSent, m);
+                        }
+                        Err((_, m)) => set_status(AuthStatus::Failed, m),
+                    }
+                }
             }
         });
     }
@@ -499,37 +648,29 @@ impl Session {
     }
 }
 
-/// Connexion (`Login`) ou création de compte (`Register`) — deux actions
-/// distinctes, comme sur les pages « Se connecter » / « Créer un compte ».
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum AuthMode {
-    Login,
-    Register,
+/// Petit objet JSON de chaînes (évite une dépendance directe à serde_json).
+fn serde_json_body(pairs: &[(&'static str, &String)]) -> std::collections::BTreeMap<&'static str, String> {
+    pairs.iter().map(|(k, v)| (*k, (*v).clone())).collect()
 }
 
-/// Appelle /api/auth/login ou /api/auth/register. Renvoie (jeton, nom) ou un
-/// message d'erreur lisible par l'élève.
-fn authenticate(base: &str, user: &str, pass: &str, mode: AuthMode) -> Result<(String, String), String> {
-    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(5)).build();
-    let creds = Creds { username: user.to_string(), password: pass.to_string() };
-    let path = match mode {
-        AuthMode::Login => "login",
-        AuthMode::Register => "register",
-    };
-    match agent.post(&format!("{base}/api/auth/{path}")).send_json(&creds) {
-        Ok(resp) => resp
-            .into_json::<AuthResp>()
-            .map(|a| (a.token, a.username.unwrap_or_else(|| user.to_string())))
-            .map_err(|_| "Réponse du serveur illisible.".to_string()),
-        Err(ureq::Error::Status(code, _)) => Err(match (mode, code) {
-            (AuthMode::Login, 400 | 401 | 403) => "Identifiant ou mot de passe incorrect.".into(),
-            (AuthMode::Register, 409) => "Cet identifiant est déjà pris.".into(),
-            (AuthMode::Register, 400) => {
-                "Identifiant : 3 à 40 caractères · mot de passe : 8 caractères minimum.".into()
-            }
-            _ => format!("Le serveur a refusé la demande (code {code})."),
-        }),
-        Err(_) => Err("Serveur injoignable — vous pouvez continuer en invité.".into()),
+/// POST JSON. Erreur = (code HTTP, message à afficher) ; code 0 si injoignable.
+fn post_json<T: serde::de::DeserializeOwned>(
+    agent: &ureq::Agent,
+    url: &str,
+    body: &impl Serialize,
+) -> Result<T, (u16, String)> {
+    match agent.post(url).send_json(body) {
+        Ok(resp) => resp.into_json::<T>().map_err(|_| (0, "Réponse du serveur illisible.".to_string())),
+        Err(ureq::Error::Status(code, resp)) => {
+            let msg = resp
+                .into_json::<ErrBody>()
+                .ok()
+                .and_then(|b| b.message)
+                .filter(|m| !m.trim().is_empty())
+                .unwrap_or_else(|| format!("Le serveur a refusé la demande (code {code})."));
+            Err((code, msg))
+        }
+        Err(_) => Err((0, "Serveur injoignable — vous pouvez continuer en invité.".into())),
     }
 }
 

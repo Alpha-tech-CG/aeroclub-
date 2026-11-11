@@ -52,7 +52,9 @@ cn_da = -0.053
 
 [moteur]                    # hélice à pas fixe : poussée qui décroît avec la vitesse
 poussee_max_n = 3000.0
-vitesse_poussee_nulle_ms = 160.0
+vitesse_poussee_nulle_ms = 120.0
+surface_disque_helice_m2 = 2.84   # hélice Ø 1,90 m
+trainee_moulinet = 0.15         # hélice en moulinet (gaz réduits, moteur coupé)
 
 [volets]                    # gains à pleins volets
 gain_cl = 0.9

@@ -158,16 +158,19 @@ fn mesurer() -> Mesures {
     }
 }
 
-/// (mesure, valeur, référence réelle approx., plage acceptée)
+/// (mesure, valeur, référence réelle approx., plage acceptée).
+/// Vitesses de décrochage en vitesse VRAIE (CAS) : le manuel donne 48 / 40 kt
+/// *indiqués*, soit ≈ 53 / 48 kt réels (erreur de l'anémomètre aux grands angles).
+/// Plages à ±15 % autour de la référence depuis le recalage du 12/11/2026.
 fn tableau(m: &Mesures) -> Vec<(&'static str, f32, f32, (f32, f32))> {
     vec![
-        ("décrochage lisse (kt)", m.vs_lisse, 48.0, (42.0, 62.0)),
-        ("décrochage pleins volets (kt)", m.vs_volets, 40.0, (35.0, 50.0)),
-        ("roulage au décollage (m)", m.roulage_m, 290.0, (180.0, 400.0)),
-        ("montée à Vy 74 kt (ft/min)", m.montee_fpm, 730.0, (500.0, 1000.0)),
-        ("vitesse max en palier (kt)", m.vmax_kt, 125.0, (110.0, 145.0)),
-        ("taux de descente en plané (ft/min)", m.plane_fpm, 750.0, (450.0, 1000.0)),
-        ("finesse en plané", m.finesse, 9.0, (7.0, 13.0)),
+        ("décrochage lisse (kt)", m.vs_lisse, 53.0, (45.0, 61.0)),
+        ("décrochage pleins volets (kt)", m.vs_volets, 48.0, (40.0, 55.0)),
+        ("roulage au décollage (m)", m.roulage_m, 290.0, (245.0, 335.0)),
+        ("montée à Vy 74 kt (ft/min)", m.montee_fpm, 730.0, (620.0, 840.0)),
+        ("vitesse max en palier (kt)", m.vmax_kt, 125.0, (106.0, 144.0)),
+        ("taux de descente en plané (ft/min)", m.plane_fpm, 750.0, (640.0, 860.0)),
+        ("finesse en plané", m.finesse, 9.0, (7.7, 10.3)),
     ]
 }
 

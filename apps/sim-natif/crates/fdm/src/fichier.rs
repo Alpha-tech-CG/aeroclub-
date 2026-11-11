@@ -124,6 +124,20 @@ struct Lacet {
 struct Moteur {
     poussee_max_n: f32,
     vitesse_poussee_nulle_ms: f32,
+    /// Surface totale du (des) disque(s) d'hélice (m²) : π·(Ø/2)² par hélice.
+    #[serde(default = "disque_defaut")]
+    surface_disque_helice_m2: f32,
+    /// Coefficient de traînée de l'hélice en moulinet (≈ 0,15 pour un pas fixe).
+    #[serde(default = "moulinet_defaut")]
+    trainee_moulinet: f32,
+}
+
+fn disque_defaut() -> f32 {
+    2.84
+}
+
+fn moulinet_defaut() -> f32 {
+    0.15
 }
 
 #[derive(Deserialize)]
@@ -188,6 +202,8 @@ impl Aircraft {
             cn_da: f.lacet.cn_da,
             thrust_max: f.moteur.poussee_max_n,
             thrust_v0: f.moteur.vitesse_poussee_nulle_ms,
+            prop_disk_area: f.moteur.surface_disque_helice_m2,
+            windmill_cd: f.moteur.trainee_moulinet,
             flap_cl: f.volets.gain_cl,
             flap_cd: f.volets.gain_cd,
             gear: [p(f.train.points[0]), p(f.train.points[1]), p(f.train.points[2])],

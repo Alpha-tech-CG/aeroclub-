@@ -169,6 +169,40 @@ mérite ta validation. Les vols de référence permettent de le faire proprement
 
 ---
 
+## 4 bis. Recalage du modèle de vol (12/11/2026, point 6 du §5 — fait)
+
+Diagnostic à partir des formules du modèle, puis vérification par les vols de référence :
+
+| Écart constaté | Vraie cause | Correction |
+| --- | --- | --- |
+| Décrochage « +20 % » | la référence (48 / 40 kt) était une vitesse **indiquée** ; la vitesse vraie d'un C172 est ≈ 53 / 48 kt | référence corrigée, avion inchangé |
+| Montée +24 %, vitesse max +11 % | la poussée de l'hélice baissait trop lentement avec la vitesse (nulle à 160 m/s) | `vitesse_poussee_nulle_ms` 160 → **120** (PA28, DA40 : même facteur 0,75) |
+| Plané trop long (finesse 11,6) | l'hélice moteur réduit ne freinait pas | **traînée de moulinet** : ½ρV² × surface du disque × 0,15 × (1 − gaz) |
+| (non mesuré) | la poussée ne dépendait pas de l'altitude | poussée × densité relative de l'air (moteur atmosphérique) |
+
+Résultat (C172, tolérances resserrées à ±15 %) :
+
+| Mesure | Avant | Après | C172 réel ≈ |
+| --- | ---: | ---: | ---: |
+| Décrochage lisse (vitesse vraie) | 57,6 kt | 57,4 kt | 53 kt |
+| Décrochage pleins volets | 44,8 kt | 44,9 kt | 48 kt |
+| Roulage au décollage | 243 m | 258 m | 290 m |
+| Montée à Vy | 905 ft/min | **691 ft/min** | 730 ft/min |
+| Vitesse max en palier | 138,6 kt | **123,0 kt** | 125 kt |
+| Descente en plané | 592 ft/min | **761 ft/min** | 750 ft/min |
+| Finesse en plané | 11,6 | **9,0** | 9 |
+
+Fichiers : `fdm/src/lib.rs` (physique), `fdm/src/fichier.rs` (nouvelles clés
+`surface_disque_helice_m2`, `trainee_moulinet`, avec valeurs par défaut),
+`assets/aircraft/*/avion.toml`. Le C421 (hélices à pas variable, non calibré) garde sa
+poussée et reçoit seulement la traînée de moulinet. Deux tests ajoutés (moulinet,
+altitude) ; le test de décollage fait désormais sa rotation à 55 kt et non à un instant fixe.
+
+Ressenti en vol : l'avion monte et accélère un peu moins, et **plane moins loin moteur
+réduit** — les approches et les exercices de panne moteur sont plus réalistes.
+
+---
+
 ## 5 bis. Modèles 3D d'avions (ajout du 12/11/2026)
 
 Source : archive `OIP.zip` fournie par l'utilisateur (modèles Sketchfab). Licences vérifiées une par une :

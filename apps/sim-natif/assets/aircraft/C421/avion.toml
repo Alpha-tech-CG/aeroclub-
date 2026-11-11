@@ -54,6 +54,8 @@ cn_da = -0.01
 [moteur]                    # 2 × 375 ch, poussée totale
 poussee_max_n = 8000.0
 vitesse_poussee_nulle_ms = 220.0
+surface_disque_helice_m2 = 5.68   # hélice 2 × Ø 1,90 m
+trainee_moulinet = 0.15         # hélice en moulinet (gaz réduits, moteur coupé)
 
 [volets]
 gain_cl = 0.9

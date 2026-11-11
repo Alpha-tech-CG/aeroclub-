@@ -110,6 +110,10 @@ pub struct Aircraft {
     // Moteur/hélice : poussée max statique (N) et vitesse où la poussée s'annule.
     pub thrust_max: f32,
     pub thrust_v0: f32,
+    // Hélice : surface du (des) disque(s) (m²) et coefficient de traînée en
+    // moulinet : moteur réduit ou coupé, l'hélice tourne dans le vent et freine.
+    pub prop_disk_area: f32,
+    pub windmill_cd: f32,
     // Volets : gain de portance et de traînée à pleins volets.
     pub flap_cl: f32,
     pub flap_cd: f32,
@@ -157,7 +161,11 @@ impl Aircraft {
             cn_dr: -0.0657,
             cn_da: -0.053,
             thrust_max: 3000.0,
-            thrust_v0: 160.0,
+            // Recalé le 12/11/2026 sur les vols de référence (était 160) :
+            // montée ≈ 730 ft/min, vitesse max ≈ 125 kt.
+            thrust_v0: 120.0,
+            prop_disk_area: 2.84, // hélice Ø 1,90 m
+            windmill_cd: 0.15,
             flap_cl: 0.9,
             flap_cd: 0.08,
             gear: [
@@ -189,7 +197,8 @@ impl Aircraft {
             cd0: 0.040,
             k: 0.058,
             thrust_max: 2500.0,
-            thrust_v0: 140.0,
+            thrust_v0: 105.0, // × 0,75 comme le C172 (était 140)
+            prop_disk_area: 2.78, // hélice Ø 1,88 m
             flap_cl: 0.85,
             flap_cd: 0.09,
             fuel_capacity_l: 170.0,
@@ -215,7 +224,8 @@ impl Aircraft {
             cd0: 0.022,
             k: 0.045,
             thrust_max: 2800.0,
-            thrust_v0: 210.0,
+            thrust_v0: 158.0, // × 0,75 comme le C172 (était 210)
+            prop_disk_area: 2.54, // hélice Ø 1,80 m
             flap_cl: 0.8,
             flap_cd: 0.07,
             fuel_capacity_l: 148.0,
@@ -855,13 +865,20 @@ impl Simulation {
         let fz = -drag * sa - lift * ca;
 
         // 5) Poussée hélice : coupée par une panne moteur (engine_power = 0) ou
-        //    une panne sèche (réservoir vide) ; sinon elle chute avec la vitesse.
+        //    une panne sèche (réservoir vide) ; sinon elle chute avec la vitesse,
+        //    et avec l'altitude (moteur atmosphérique : puissance ∝ densité de l'air).
         let running = fuel > 0.0 && engine_power > 0.0;
+        let sigma = rho / air_density(0.0);
         let thrust = if running {
-            engine_power * c.throttle * ac.thrust_max * (1.0 - (v / ac.thrust_v0)).clamp(0.0, 1.0)
+            engine_power * c.throttle * ac.thrust_max * sigma * (1.0 - (v / ac.thrust_v0)).clamp(0.0, 1.0)
         } else {
             0.0
         };
+        // Hélice en moulinet : gaz réduits ou moteur arrêté, l'hélice entraînée
+        // par le vent relatif freine l'avion (d'où une finesse de plané ≈ 9 et
+        // non 12). Nulle plein gaz, maximale moteur coupé.
+        let moulinet = if running { 1.0 - c.throttle } else { 1.0 };
+        let windmill = qbar * ac.prop_disk_area * ac.windmill_cd * moulinet;
         if running {
             // Consommation (L/h) : un peu au ralenti, maximale plein gaz.
             let lph = ac.fuel_burn_lph * (0.15 + 0.85 * c.throttle);
@@ -882,7 +899,7 @@ impl Simulation {
         let electrical_on = master_on && (alternator_on || battery > 0.0);
 
         // Somme des forces aéro + poussée, dans le repère avion.
-        let f_body = Vec3::new(fx + thrust, side, fz);
+        let f_body = Vec3::new(fx + thrust - windmill, side, fz);
 
         // 6) Moments aérodynamiques (roulis l, tangage m, lacet n) repère avion.
         let l = qbar * ac.wing_area * ac.wing_span * (ac.clb * beta + ac.clp * phat + ac.cl_da * c.aileron);
@@ -1033,6 +1050,35 @@ mod tests {
     }
 
     #[test]
+    fn helice_en_moulinet_freine_gaz_reduits() {
+        // Même vol, gaz réduits : avec la traînée de moulinet, l'avion perd plus
+        // de vitesse ; plein gaz, cette traînée n'existe pas.
+        let vitesse_apres = |windmill_cd: f32, throttle: f32| {
+            let ac = Aircraft { windmill_cd, ..Aircraft::cessna_172() };
+            let mut sim = Simulation::new(ac, State::level_flight(1000.0, 45.0));
+            for _ in 0..(3 * 120) {
+                sim.step(1.0 / 120.0, Controls { throttle, ..Controls::default() });
+            }
+            sim.telemetry.airspeed
+        };
+        assert!(vitesse_apres(0.15, 0.0) < vitesse_apres(0.0, 0.0) - 0.3, "le moulinet devrait freiner");
+        let (a, b) = (vitesse_apres(0.15, 1.0), vitesse_apres(0.0, 1.0));
+        assert!((a - b).abs() < 1e-3, "plein gaz, pas de traînée de moulinet ({a} vs {b})");
+    }
+
+    #[test]
+    fn poussee_baisse_avec_l_altitude() {
+        // Moteur atmosphérique : moins d'air, moins de puissance.
+        let poussee = |alt: f32| {
+            let mut sim = Simulation::new(Aircraft::cessna_172(), State::level_flight(alt, 40.0));
+            sim.step(1.0 / 120.0, Controls { throttle: 1.0, ..Controls::default() });
+            sim.telemetry.thrust
+        };
+        let (bas, haut) = (poussee(100.0), poussee(2500.0));
+        assert!(haut < 0.85 * bas, "poussée à 2 500 m ({haut:.0} N) vs 100 m ({bas:.0} N)");
+    }
+
+    #[test]
     fn pas_de_decrochage_signale_au_parking_par_vent_de_travers() {
         // Avion arrêté au sol, vent de travers de 6 m/s : l'« incidence » mesurée
         // n'a pas de sens, l'alarme de décrochage ne doit pas se déclencher.
@@ -1050,10 +1096,10 @@ mod tests {
         let ac = Aircraft::cessna_172();
         let mut sim = Simulation::new(ac, State::on_ground());
         let mut airborne = false;
-        for i in 0..(35 * 120) {
-            let t = i as f32 / 120.0;
-            // Volets de décollage, et rotation (manche tiré) une fois lancé.
-            let elevator = if t > 14.0 { 0.5 } else { 0.0 };
+        for _ in 0..(35 * 120) {
+            // Volets de décollage, et rotation (manche tiré) à la vitesse de
+            // rotation (≈ 55 kt = 28 m/s), comme un pilote — pas à un instant fixe.
+            let elevator = if sim.telemetry.airspeed > 28.0 { 0.5 } else { 0.0 };
             let c = Controls { throttle: 1.0, elevator, flaps: 0.3, ..Default::default() };
             sim.step(1.0 / 120.0, c);
             if sim.state.altitude() > 8.0 {

@@ -16,6 +16,8 @@
 //! avant = -Z. La conversion se fait dans `ned_to_bevy`.
 
 use bevy::audio::{AddAudioSource, Decodable, PlaybackMode, Source, Volume};
+use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::input::ButtonState;
 use bevy::prelude::*;
 use bevy::render::camera::ClearColorConfig;
 use bevy::render::mesh::{Indices, PrimitiveTopology};
@@ -327,6 +329,7 @@ fn main() {
         .insert_resource(Ils::default())
         .insert_resource(Menu::default())
         .insert_resource(Classroom::default())
+        .insert_resource(Login::default())
         .add_audio_source::<EngineAudio>()
         .add_systems(
             Startup,
@@ -339,6 +342,7 @@ fn main() {
                 setup_instruments,
                 setup_menu,
                 setup_classroom,
+                setup_login,
             ),
         )
         // Deux groupes chaînés (Bevy limite un tuple à 20 systèmes) ; l'ordre
@@ -347,6 +351,7 @@ fn main() {
             Update,
             (
                 (
+                    login_input,
                     menu_input,
                     classroom_input,
                     read_input,
@@ -371,6 +376,7 @@ fn main() {
                     update_papi,
                     update_menu,
                     update_classroom,
+                    update_login,
                     update_hud,
                 )
                     .chain(),
@@ -709,10 +715,11 @@ fn read_input(
     time: Res<Time>,
     menu: Res<Menu>,
     classroom: Res<Classroom>,
+    login: Res<Login>,
     mut input: ResMut<FlightInput>,
 ) {
-    if menu.open || classroom.open {
-        return; // menu ou salle de classe ouverts : les touches pilotent l'UI
+    if menu.open || classroom.open || login.open {
+        return; // login / menu / salle de classe ouverts : les touches pilotent l'UI
     }
     let dt = time.delta_secs();
     let rate = 1.8 * dt;
@@ -810,9 +817,10 @@ fn step_flight(
     input: Res<FlightInput>,
     menu: Res<Menu>,
     classroom: Res<Classroom>,
+    login: Res<Login>,
     mut sim: ResMut<Sim>,
 ) {
-    if input.paused || menu.open || classroom.open {
+    if input.paused || menu.open || classroom.open || login.open {
         return;
     }
     let brake = if input.parking { 1.0 } else { 0.0 };
@@ -1480,10 +1488,11 @@ fn setup_menu(mut commands: Commands) {
 fn menu_input(
     keys: Res<ButtonInput<KeyCode>>,
     backend: Res<net::Backend>,
+    login: Res<Login>,
     mut menu: ResMut<Menu>,
     mut sim: ResMut<Sim>,
 ) {
-    if !menu.open {
+    if login.open || !menu.open {
         return;
     }
     let (aircraft, scenarios, _) = catalog_lists(&backend);
@@ -1698,10 +1707,11 @@ fn classroom_input(
     menu: Res<Menu>,
     backend: Res<net::Backend>,
     session: Res<net::Session>,
+    login: Res<Login>,
     mut classroom: ResMut<Classroom>,
 ) {
-    if menu.open {
-        return; // pas pendant le menu de sélection
+    if menu.open || login.open {
+        return; // pas pendant le login ni le menu de sélection
     }
     if keys.just_pressed(KeyCode::KeyT) {
         classroom.open = !classroom.open;
@@ -1875,6 +1885,150 @@ fn render_quiz(classroom: &Classroom) -> String {
     }
     s.push_str("\nTape le numéro de ta réponse (1-4)      T fermer");
     s
+}
+
+// ---------------------------------------------------------------------------
+// Écran de connexion (login) dans le jeu : l'élève saisit ses identifiants
+// (ou Échap pour jouer en invité). La saisie passe par les événements clavier.
+// ---------------------------------------------------------------------------
+#[derive(Resource)]
+struct Login {
+    open: bool,
+    username: String,
+    password: String,
+    field: usize, // 0 = identifiant, 1 = mot de passe
+}
+
+impl Default for Login {
+    fn default() -> Self {
+        Self { open: true, username: String::new(), password: String::new(), field: 0 }
+    }
+}
+
+#[derive(Component)]
+struct LoginRoot;
+
+#[derive(Component)]
+struct LoginText;
+
+fn setup_login(mut commands: Commands) {
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                row_gap: Val::Px(16.0),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.03, 0.05, 0.09, 0.98)),
+            LoginRoot,
+        ))
+        .with_children(|p| {
+            p.spawn((
+                Text::new("ACADÉMIE DE PILOTAGE — CONNEXION"),
+                TextFont { font_size: 26.0, ..default() },
+                TextColor(Color::srgb(0.95, 0.95, 0.98)),
+            ));
+            p.spawn((
+                Text::new(""),
+                TextFont { font_size: 18.0, ..default() },
+                TextColor(Color::srgb(0.90, 0.92, 0.96)),
+                Node { width: Val::Px(680.0), ..default() },
+                LoginText,
+            ));
+        });
+}
+
+fn login_input(
+    mut events: EventReader<KeyboardInput>,
+    session: Res<net::Session>,
+    mut login: ResMut<Login>,
+) {
+    if !login.open {
+        return;
+    }
+    for ev in events.read() {
+        if ev.state != ButtonState::Pressed {
+            continue;
+        }
+        match &ev.logical_key {
+            Key::Enter => {
+                if !login.username.is_empty() && !login.password.is_empty() {
+                    session.login(&login.username, &login.password);
+                }
+            }
+            Key::Escape => {
+                login.open = false; // jouer en invité
+            }
+            Key::Tab => {
+                login.field = 1 - login.field;
+            }
+            Key::Backspace => {
+                if login.field == 0 {
+                    login.username.pop();
+                } else {
+                    login.password.pop();
+                }
+            }
+            Key::Space => {
+                if login.field == 0 {
+                    login.username.push(' ');
+                } else {
+                    login.password.push(' ');
+                }
+            }
+            Key::Character(s) => {
+                for c in s.chars().filter(|c| !c.is_control()) {
+                    if login.field == 0 {
+                        login.username.push(c);
+                    } else {
+                        login.password.push(c);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn update_login(
+    mut login: ResMut<Login>,
+    session: Res<net::Session>,
+    mut root_q: Query<&mut Visibility, With<LoginRoot>>,
+    mut text_q: Query<&mut Text, With<LoginText>>,
+) {
+    if login.open && session.auth_status() == net::AuthStatus::Ok {
+        login.open = false; // connexion réussie : on entre dans le jeu
+    }
+    for mut v in &mut root_q {
+        *v = if login.open { Visibility::Visible } else { Visibility::Hidden };
+    }
+    if !login.open {
+        return;
+    }
+
+    let caret = |i: usize| if login.field == i { "_" } else { "" };
+    let masked = "•".repeat(login.password.chars().count());
+    let status = match session.auth_status() {
+        net::AuthStatus::Pending => "Connexion…",
+        net::AuthStatus::Failed => "Échec : identifiants invalides (mot de passe ≥ 8 caractères).",
+        _ => "",
+    };
+    let s = format!(
+        "Identifiant  : {}{}\nMot de passe : {}{}\n\n{}\n\nTab : changer de champ     Entrée : se connecter\n(le compte est créé s'il n'existe pas)     Échap : jouer en invité",
+        login.username,
+        caret(0),
+        masked,
+        caret(1),
+        status
+    );
+    for mut text in &mut text_q {
+        text.0 = s.clone();
+    }
 }
 
 // ---------------------------------------------------------------------------

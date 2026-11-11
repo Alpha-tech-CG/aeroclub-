@@ -235,6 +235,15 @@ struct SyllabusResp {
     progress_percent: i32,
 }
 
+/// État de la dernière tentative d'authentification (pour l'écran de login).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AuthStatus {
+    Idle,
+    Pending,
+    Ok,
+    Failed,
+}
+
 /// Session auprès du backend : jeton JWT + progression, sur threads dédiés.
 #[derive(Resource, Clone)]
 pub struct Session {
@@ -242,22 +251,49 @@ pub struct Session {
     token: Arc<Mutex<Option<String>>>,
     username: Arc<Mutex<String>>,
     syllabus_pct: Arc<Mutex<Option<i32>>>,
+    status: Arc<Mutex<AuthStatus>>,
 }
 
 impl Session {
-    /// Démarre la session : s'authentifie en tâche de fond (login, ou création
-    /// de compte si besoin) puis récupère l'avancement du cursus.
+    /// Démarre la session SANS se connecter (l'écran de login s'en charge). Un
+    /// auto-login de dev a lieu seulement si ACADEMIE_USER + ACADEMIE_PASS sont
+    /// définis dans l'environnement.
     pub fn start() -> Self {
         let base = std::env::var(ENV_BASE_URL).unwrap_or_else(|_| DEFAULT_BASE_URL.to_string());
-        let user = std::env::var("ACADEMIE_USER").unwrap_or_else(|_| "pilote".to_string());
-        let pass = std::env::var("ACADEMIE_PASS").unwrap_or_else(|_| "academie1234".to_string());
         let s = Self {
-            base: base.clone(),
+            base,
             token: Arc::new(Mutex::new(None)),
             username: Arc::new(Mutex::new(String::new())),
             syllabus_pct: Arc::new(Mutex::new(None)),
+            status: Arc::new(Mutex::new(AuthStatus::Idle)),
         };
-        let (token, uname, syl) = (s.token.clone(), s.username.clone(), s.syllabus_pct.clone());
+        if let (Ok(u), Ok(p)) = (std::env::var("ACADEMIE_USER"), std::env::var("ACADEMIE_PASS")) {
+            s.spawn_auth(u, p);
+        }
+        s
+    }
+
+    /// Lance une authentification (login ; crée le compte s'il n'existe pas).
+    pub fn login(&self, user: &str, pass: &str) {
+        self.spawn_auth(user.to_string(), pass.to_string());
+    }
+
+    /// État de la dernière tentative d'authentification.
+    pub fn auth_status(&self) -> AuthStatus {
+        self.status.lock().map(|s| *s).unwrap_or(AuthStatus::Idle)
+    }
+
+    fn spawn_auth(&self, user: String, pass: String) {
+        let base = self.base.clone();
+        let (token, uname, syl, status) = (
+            self.token.clone(),
+            self.username.clone(),
+            self.syllabus_pct.clone(),
+            self.status.clone(),
+        );
+        if let Ok(mut st) = status.lock() {
+            *st = AuthStatus::Pending;
+        }
         thread::spawn(move || {
             if let Some((tok, name)) = authenticate(&base, &user, &pass) {
                 if let Ok(mut t) = token.lock() {
@@ -271,11 +307,13 @@ impl Session {
                         *sp = Some(p);
                     }
                 }
-            } else {
-                info!("Backend : authentification impossible — progression non enregistrée");
+                if let Ok(mut st) = status.lock() {
+                    *st = AuthStatus::Ok;
+                }
+            } else if let Ok(mut st) = status.lock() {
+                *st = AuthStatus::Failed;
             }
         });
-        s
     }
 
     pub fn is_authed(&self) -> bool {

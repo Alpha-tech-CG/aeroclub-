@@ -112,11 +112,14 @@ l'exercice pratique lié, et un **quiz jouable** (**Entrée** pour le lancer,
 touches **1–4** pour répondre, correction et note immédiates, seuil 70 %).
 Objectif : apprendre la théorie et voler au même endroit — tout dans le jeu.
 
-**Progression enregistrée** : au lancement, le jeu s'authentifie auprès du
-backend (identifiants `ACADEMIE_USER`/`ACADEMIE_PASS`, sinon un compte de dev) ;
-chaque **vol** (à l'atterrissage) et chaque **quiz** sont envoyés au backend, et
-l'en-tête de la salle de classe affiche l'élève et son **% d'avancement**. Sans
-backend, le jeu reste jouable (progression non enregistrée).
+**Connexion & progression** : au lancement, un **écran de login** demande
+l'identifiant et le mot de passe (Tab change de champ, Entrée se connecte — le
+compte est créé s'il n'existe pas, **Échap** = jouer en invité). Pour un
+auto-login de dev, définir `ACADEMIE_USER` + `ACADEMIE_PASS` dans l'environnement.
+Une fois connecté, chaque **vol** (à l'atterrissage) et chaque **quiz** sont
+envoyés au backend, et l'en-tête de la salle de classe affiche l'élève et son
+**% d'avancement**. Sans backend / en invité, le jeu reste jouable (progression
+non enregistrée).
 
 ## Liaison backend (optionnelle)
 

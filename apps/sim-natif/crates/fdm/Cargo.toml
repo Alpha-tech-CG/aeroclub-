@@ -7,3 +7,6 @@ description = "Modele de vol (Flight Dynamics Model) 6 degres de liberte, indepe
 
 [dependencies]
 glam = "0.29"
+# Avions décrits par fichiers (avion.toml), voir src/fichier.rs.
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"

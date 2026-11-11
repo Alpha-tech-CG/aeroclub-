@@ -17,7 +17,7 @@
 //! Échap revient toujours à la page précédente.
 
 use bevy::prelude::*;
-use fdm::{Aircraft, Simulation};
+use fdm::Simulation;
 
 use crate::net;
 
@@ -43,6 +43,8 @@ pub enum AppState {
     Mission,
     /// Débriefing d'une mission : note + récompenses — voir `career.rs`.
     Debrief,
+    /// Planification d'un vol (activité, avion, jour, heure) — voir `career.rs`.
+    Planner,
     Carnet,
     Options,
 }
@@ -154,6 +156,8 @@ impl Plugin for PagesPlugin {
             Ok("inscription") => AppState::Register,
             Ok("code") => AppState::Verify,
             Ok("tableau") => AppState::MainMenu,
+            Ok("planifier") => AppState::Planner,
+            Ok("vol") => AppState::Flight,
             _ => AppState::Accueil,
         };
         app.insert_resource(UiFonts { ui })
@@ -163,6 +167,7 @@ impl Plugin for PagesPlugin {
             .init_resource::<GameOptions>()
             .init_resource::<Selection>()
             .init_resource::<Formation>()
+            .init_resource::<OpenLesson>()
             .init_resource::<MenuCursor>()
             .add_plugins(crate::portail::PortailPlugin)
             .add_plugins(crate::career::CareerPlugin)
@@ -333,13 +338,9 @@ fn highlight_menu(cursor: Res<MenuCursor>, mut q: Query<(&MenuItem, &mut Text, &
 // ---------------------------------------------------------------------------
 // Page : Préparation du vol (avion + scénario).
 // ---------------------------------------------------------------------------
-/// Avions locaux par défaut : (libellé affiché, code catalogue).
+/// Avions locaux : la flotte lue dans les fichiers `avion.toml` (voir `fleet.rs`).
 fn default_aircraft() -> Vec<(String, String)> {
-    vec![
-        ("Cessna 172 Skyhawk".to_string(), "C172".to_string()),
-        ("Piper PA-28 Cherokee".to_string(), "PA28".to_string()),
-        ("Diamond DA40".to_string(), "DA40".to_string()),
-    ]
+    crate::fleet::liste()
 }
 
 fn default_scenarios() -> Vec<String> {
@@ -347,7 +348,7 @@ fn default_scenarios() -> Vec<String> {
 }
 
 /// Avions (libellé, code), scénarios et ligne d'état, selon le serveur.
-fn catalog_lists(backend: &net::Backend) -> (Vec<(String, String)>, Vec<String>, String) {
+pub(crate) fn catalog_lists(backend: &net::Backend) -> (Vec<(String, String)>, Vec<String>, String) {
     match &backend.status {
         net::BackendStatus::Online(d) if !d.aircraft.is_empty() => {
             let ac = d.aircraft.iter().map(|a| (a.name.clone(), a.code.clone())).collect();
@@ -415,7 +416,7 @@ fn selection_input(
         sel.chosen_scenario = scenarios.get(sel.scenario_idx.min(ns - 1)).cloned().unwrap_or_default();
 
         // Nouveau vol propre : avion choisi, au sol, commandes et suivi remis à zéro.
-        sim.0 = Simulation::new(Aircraft::from_code(&code), fdm::State::on_ground())
+        sim.0 = Simulation::new(crate::fleet::aircraft(&code), fdm::State::on_ground())
             .with_weather(crate::default_weather());
         *flight = crate::FlightInput::default();
         *landing = crate::Landing::default();
@@ -587,8 +588,40 @@ pub(crate) fn module_label(m: &str) -> &str {
     }
 }
 
-fn enter_formation(mut commands: Commands, fonts: Res<UiFonts>, mut formation: ResMut<Formation>) {
+/// Leçon à ouvrir en entrant dans la Formation (posée par le tableau de bord) :
+/// (code de la leçon, démarrer directement le quiz ?).
+#[derive(Resource, Default)]
+pub(crate) struct OpenLesson(pub Option<(String, bool)>);
+
+/// Nombre de questions du quiz d'une leçon (0 = pas de quiz).
+pub(crate) fn quiz_len(code: &str) -> usize {
+    quiz_for(code).len()
+}
+
+fn enter_formation(
+    mut commands: Commands,
+    fonts: Res<UiFonts>,
+    backend: Res<net::Backend>,
+    mut open: ResMut<OpenLesson>,
+    mut formation: ResMut<Formation>,
+) {
     formation.view = FormationView::Programme;
+    if let Some((code, quiz)) = open.0.take() {
+        let lessons = formation_lessons(&backend);
+        if let Some(idx) = lessons.iter().position(|l| l.code == code) {
+            formation.index = idx;
+            formation.view = FormationView::Lecon;
+            let qs = quiz_for(&code);
+            if quiz && !qs.is_empty() {
+                formation.quiz_code = code;
+                formation.questions = qs;
+                formation.q_current = 0;
+                formation.answers.clear();
+                formation.score = 0;
+                formation.view = FormationView::Quiz;
+            }
+        }
+    }
     let ui = fonts.ui.clone();
     spawn_page(
         &mut commands,
@@ -605,6 +638,7 @@ fn formation_input(
     backend: Res<net::Backend>,
     session: Res<net::Session>,
     mut f: ResMut<Formation>,
+    mut career: ResMut<crate::career::Career>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     let lessons = formation_lessons(&backend);
@@ -675,6 +709,8 @@ fn formation_input(
                         // Envoi au serveur : correction officielle + progression.
                         let answers: Vec<i32> = f.answers.iter().map(|&a| a as i32).collect();
                         session.submit_quiz(&f.quiz_code, answers);
+                        // Suivi local (tableau de bord : quiz en attente, leçon en cours).
+                        career.record_quiz(&f.quiz_code, f.score);
                         f.view = FormationView::Resultat;
                     }
                 }
@@ -838,13 +874,14 @@ fn update_carnet_page(session: Res<net::Session>, mut q: Query<&mut Text, With<P
 // ---------------------------------------------------------------------------
 // Page : Options.
 // ---------------------------------------------------------------------------
-const OPTIONS_COUNT: usize = 3;
+const OPTIONS_COUNT: usize = 4;
 const CONTROLS_HELP: &str = "COMMANDES DE VOL\n\
 ↑ / ↓ tangage   ·   ← / → roulis   ·   Q / E palonnier   ·   Z / X gaz\n\
 F volets   ·   G train   ·   Espace frein de parking   ·   C / V vue cockpit / extérieure\n\
 [ / ] trim   ·   , / . calage QNH   ·   R plein   ·   K panne moteur\n\
 I conditions givrantes   ·   H dégivrer   ·   M interrupteur général   ·   Échap pause\n\
-Manette : sticks, gâchettes (gaz) et Start (pause).";
+Manette : sticks, gâchettes (gaz) et Start (pause).   ·   F3 : images par seconde\n\
+Touches et manette modifiables dans %APPDATA%\\academie-pilotage\\controls.toml (valeurs par défaut ci-dessus).";
 
 fn enter_options(mut commands: Commands, fonts: Res<UiFonts>, mut cursor: ResMut<MenuCursor>) {
     cursor.index = 0;
@@ -856,13 +893,23 @@ fn enter_options(mut commands: Commands, fonts: Res<UiFonts>, mut cursor: ResMut
         "Options",
         "↑ / ↓ : choisir   ·   Entrée : modifier   ·   Échap : retour",
         |p| {
-            menu_items(p, &ui, &["Son", "Compte", "Retour au menu"]);
+            menu_items(p, &ui, &["Son", "Graphismes", "Compte", "Retour au menu"]);
             p.spawn(Node { height: Val::Px(16.0), ..default() });
             p.spawn((
                 Text::new(CONTROLS_HELP),
                 TextFont { font: ui.clone(), font_size: 15.0, ..default() },
                 TextColor(MUTED),
             ));
+            // Crédits des modèles 3D (exigés par leurs licences, ex. CC-BY).
+            let credits = crate::fleet::credits();
+            if !credits.is_empty() {
+                p.spawn(Node { height: Val::Px(10.0), ..default() });
+                p.spawn((
+                    Text::new(format!("CRÉDITS DES MODÈLES 3D\n{}", credits.join("\n"))),
+                    TextFont { font: ui.clone(), font_size: 13.0, ..default() },
+                    TextColor(MUTED),
+                ));
+            }
         },
     );
 }
@@ -871,6 +918,7 @@ fn options_input(
     keys: Res<ButtonInput<KeyCode>>,
     session: Res<net::Session>,
     mut opts: ResMut<GameOptions>,
+    mut gfx: ResMut<crate::render::Graphics>,
     mut cursor: ResMut<MenuCursor>,
     mut next: ResMut<NextState<AppState>>,
 ) {
@@ -882,7 +930,8 @@ fn options_input(
     if enter_pressed(&keys) {
         match cursor.index {
             0 => opts.sound_on = !opts.sound_on,
-            1 => {
+            1 => gfx.preset = gfx.preset.next(),
+            2 => {
                 if session.is_authed() {
                     session.logout();
                     next.set(AppState::Accueil);
@@ -896,11 +945,17 @@ fn options_input(
 }
 
 /// Libellés dynamiques des options (état du son, compte connecté).
-fn options_labels(opts: Res<GameOptions>, session: Res<net::Session>, mut q: Query<&mut MenuItem>) {
+fn options_labels(
+    opts: Res<GameOptions>,
+    gfx: Res<crate::render::Graphics>,
+    session: Res<net::Session>,
+    mut q: Query<&mut MenuItem>,
+) {
     for mut item in &mut q {
         let label = match item.index {
             0 => format!("Son : {}", if opts.sound_on { "activé" } else { "coupé" }),
-            1 => {
+            1 => format!("Graphismes : {}", gfx.preset.label()),
+            2 => {
                 if session.is_authed() {
                     format!("Se déconnecter ({})", session.username())
                 } else {

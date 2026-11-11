@@ -1,0 +1,72 @@
+# Cessna 421 Golden Eagle — bimoteur à pistons pressurisé, 6 à 8 places.
+# Format : voir crates/fdm/src/fichier.rs. Unités SI (kg, m, m², N, m/s, rad).
+# Valeurs approchées pour un vol crédible (pas des données constructeur) :
+# décrochage ≈ 77 kt, vitesse max ≈ 200 kt. Les deux moteurs sont regroupés
+# (poussée totale) : la panne d'UN moteur n'est pas encore simulée.
+
+[identite]
+code = "C421"
+nom = "Cessna 421 Golden Eagle"
+
+[masse]
+masse_kg = 3100.0
+ixx = 9000.0
+iyy = 9500.0
+izz = 17000.0
+
+[geometrie]
+surface_alaire_m2 = 19.97
+envergure_m = 12.53
+corde_m = 1.6
+
+[portance]
+cl0 = 0.25
+cl_alpha = 5.0
+cl_q = 6.0
+cl_de = 0.4
+incidence_decrochage_rad = 0.27   # ≈ 15.5°
+
+[trainee]
+cd0 = 0.027
+k = 0.05
+
+[lateral]
+cy_beta = -0.5
+cy_dr = 0.15
+
+[tangage]
+cm0 = 0.03
+cm_alpha = -1.0
+cm_q = -15.0
+cm_de = -1.2
+
+[roulis]
+clb = -0.08
+clp = -0.5
+cl_da = 0.15
+
+[lacet]
+cnb = 0.08
+cnr = -0.12
+cn_dr = -0.06
+cn_da = -0.01
+
+[moteur]                    # 2 × 375 ch, poussée totale
+poussee_max_n = 8000.0
+vitesse_poussee_nulle_ms = 220.0
+
+[volets]
+gain_cl = 0.9
+gain_cd = 0.09
+
+[train]
+points = [[2.4, 0.0, 1.5], [-0.4, -1.9, 1.5], [-0.4, 1.9, 1.5]]
+raideur_n_m = 450000.0
+amortissement_ns_m = 36000.0
+frottement_roulement = 0.04
+frottement_freinage = 0.5
+frottement_lateral = 0.8
+
+[carburant]
+capacite_l = 780.0
+consommation_plein_gaz_lph = 190.0

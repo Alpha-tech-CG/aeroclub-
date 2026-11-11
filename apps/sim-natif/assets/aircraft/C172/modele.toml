@@ -1,0 +1,28 @@
+# Apparence du C172 : modèle « Cessna 182 Skylane » de VTX — DÉVELOPPEMENT UNIQUEMENT.
+#
+# Licence CC-BY-NC-SA 4.0 : usage commercial INTERDIT. Le modèle vit dans
+# assets/dev-only/ (exclu de git par .gitignore) et ne doit JAMAIS être distribué
+# avec le jeu. S'il est absent, le C172 s'affiche avec ses formes simples.
+# À remplacer par un modèle Blender à nous (ou une licence obtenue de l'auteur).
+# Source : https://sketchfab.com/3d-models/cessna-182-skylane-0bd4834504a24c1ca3c0d7eedc030ef8
+fichier = "dev-only/c182/scene.gltf"
+echelle = 1.0
+rotation_deg = [0.0, 0.0, 0.0]    # déjà nez vers −Z
+decalage_m = [0.0, -0.29, 0.0]    # roues au sol quand le centre de gravité est à 1,5 m
+distribuable = false
+credit = "Cessna 182 Skylane par VTX (sketchfab.com/VTX_car), CC-BY-NC-SA 4.0 — développement uniquement"
+
+[feux]                            # positions dans le repère avion du jeu (m)
+gauche = [-5.05, 0.27, 0.2]
+droite = [5.05, 0.27, 0.2]
+queue = [0.0, 0.05, 5.15]
+balise = [0.0, 0.95, 4.6]
+
+[animation]                       # noms des nœuds du glTF
+aileron_gauche = "aileron_l_23_132"
+aileron_droit = "aileron_r_37_146"
+profondeur = ["elevator_l_35_143", "elevator_r_34_142"]
+direction = "rudder_20_129"
+helice = "prop_1_33_139"
+helice_lente = "prop_1_slow_31_140"
+helice_rapide = "prop_1_fast_32_141"

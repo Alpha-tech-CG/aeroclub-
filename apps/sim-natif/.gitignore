@@ -1,2 +1,6 @@
 # Artefacts de compilation Cargo
 /target
+
+# Modèles sous licence NON commerciale (CC-BY-NC…) : développement local
+# uniquement, jamais versionnés ni distribués. Voir assets/aircraft/C172/modele.toml.
+/assets/dev-only/

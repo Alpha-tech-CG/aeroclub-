@@ -1,0 +1,351 @@
+//! Rendu (renderer) : ciel, brume, sol lointain, HDR, ombres et préréglages
+//! graphiques. Étape « ciel et rendu » de `docs/etude-msfs2020.md` §6, en
+//! version légère (sans nuages volumétriques).
+//!
+//! - **Portée de vue** : la caméra voit jusqu'à 60 km (Bevy coupait à 1 000 m,
+//!   d'où le bord net du terrain à l'horizon).
+//! - **Ciel** : dôme en dégradé horizon → zénith qui suit l'heure du jeu.
+//! - **Brume** : brume atmosphérique dont la couleur suit le ciel ; elle fond le
+//!   lointain dans l'horizon comme l'air réel.
+//! - **Sol lointain** : grand plan sous le relief, pour qu'au loin on voie du sol
+//!   (fondu dans la brume) et non le vide.
+//! - **HDR + tonemapping + bloom** : lumières et feux plus crédibles.
+//! - **Préréglages** Bas / Moyen / Haut (ombres, anticrénelage, bloom, distance).
+//! - **F3** : compteur d'images par seconde (débogage, voir l'étude §6 étape 0).
+
+use bevy::core_pipeline::bloom::Bloom;
+use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
+use bevy::pbr::{CascadeShadowConfigBuilder, DistanceFog, FogFalloff, NotShadowCaster};
+use bevy::prelude::*;
+use bevy::render::mesh::VertexAttributeValues;
+
+use crate::camera::ChaseCam;
+use crate::instruments::InstrumentCam;
+use crate::pages::AppState;
+use crate::world::{GameClock, Sun};
+
+/// Distance de vue maximale (m).
+const FAR: f32 = 60_000.0;
+/// Rayon du dôme de ciel (m), sous la distance de vue.
+const SKY_R: f32 = 40_000.0;
+
+/// Préréglage graphique.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Preset {
+    Bas,
+    Moyen,
+    Haut,
+}
+
+impl Preset {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Preset::Bas => "Bas",
+            Preset::Moyen => "Moyen",
+            Preset::Haut => "Haut",
+        }
+    }
+    pub(crate) fn next(self) -> Self {
+        match self {
+            Preset::Bas => Preset::Moyen,
+            Preset::Moyen => Preset::Haut,
+            Preset::Haut => Preset::Bas,
+        }
+    }
+}
+
+/// Réglages graphiques courants (modifiables dans Options).
+#[derive(Resource)]
+pub(crate) struct Graphics {
+    pub(crate) preset: Preset,
+    /// Visibilité météo (m) : distance à laquelle la brume masque presque tout.
+    pub(crate) visibility_m: f32,
+}
+
+impl Default for Graphics {
+    fn default() -> Self {
+        Self { preset: Preset::Haut, visibility_m: 18_000.0 }
+    }
+}
+
+#[derive(Component)]
+struct SkyDome;
+
+/// Couleurs courantes du ciel (calculées selon l'heure).
+#[derive(Resource, Clone, Copy)]
+pub(crate) struct SkyColors {
+    pub(crate) zenith: Color,
+    pub(crate) horizon: Color,
+    pub(crate) ground_haze: Color,
+}
+
+impl Default for SkyColors {
+    fn default() -> Self {
+        Self {
+            zenith: Color::srgb(0.20, 0.42, 0.80),
+            horizon: Color::srgb(0.70, 0.80, 0.92),
+            ground_haze: Color::srgb(0.62, 0.70, 0.78),
+        }
+    }
+}
+
+#[derive(Component)]
+struct FpsText;
+
+pub(crate) struct RenderPlugin;
+
+impl Plugin for RenderPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins(FrameTimeDiagnosticsPlugin)
+            .init_resource::<Graphics>()
+            .init_resource::<SkyColors>()
+            .add_systems(PostStartup, setup_render)
+            .add_systems(Update, (update_sky, follow_sky, apply_graphics, fps_toggle, fps_update))
+            .add_systems(OnEnter(AppState::Flight), spawn_fps);
+    }
+}
+
+fn lerp(a: Color, b: Color, t: f32) -> Color {
+    let (a, b) = (a.to_linear(), b.to_linear());
+    Color::LinearRgba(LinearRgba::new(
+        a.red + (b.red - a.red) * t,
+        a.green + (b.green - a.green) * t,
+        a.blue + (b.blue - a.blue) * t,
+        1.0,
+    ))
+}
+
+/// Caméra HDR + portée longue + brume ; dôme de ciel ; sol lointain ; ombres.
+fn setup_render(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut cams: Query<(Entity, &mut Camera), With<ChaseCam>>,
+    mut overlays: Query<&mut Camera, (With<InstrumentCam>, Without<ChaseCam>)>,
+    suns: Query<Entity, With<Sun>>,
+    sky: Res<SkyColors>,
+    gfx: Res<Graphics>,
+) {
+    // La caméra des instruments se dessine PAR-DESSUS la vue 3D : elle doit
+    // avoir le même réglage HDR (et le même anticrénelage, voir
+    // apply_graphics), sinon Bevy les rend dans deux images séparées et la
+    // seconde recouvre la première (écran noir sous les instruments).
+    for mut cam in &mut overlays {
+        cam.hdr = true;
+    }
+    for (entity, mut cam) in &mut cams {
+        cam.hdr = true;
+        commands.entity(entity).insert((
+            Projection::Perspective(PerspectiveProjection { far: FAR, ..default() }),
+            Tonemapping::TonyMcMapface,
+            // Brume de la couleur EXACTE du ciel à l'horizon : le lointain se
+            // fond dans le ciel sans démarcation.
+            DistanceFog {
+                color: sky.horizon,
+                directional_light_color: Color::srgba(1.0, 0.92, 0.75, 0.5),
+                directional_light_exponent: 24.0,
+                falloff: FogFalloff::from_visibility_squared(gfx.visibility_m),
+            },
+        ));
+    }
+
+    // Ombres en cascades : nettes près de l'avion, encore présentes au loin.
+    for sun in &suns {
+        commands.entity(sun).insert(
+            CascadeShadowConfigBuilder {
+                num_cascades: 4,
+                first_cascade_far_bound: 40.0,
+                maximum_distance: 3_000.0,
+                ..default()
+            }
+            .build(),
+        );
+    }
+
+    // Dôme de ciel (sphère vue de l'intérieur, sans éclairage ni brume).
+    let mut dome = Sphere::new(1.0).mesh().uv(48, 24);
+    paint_dome(&mut dome, &sky);
+    commands.spawn((
+        Mesh3d(meshes.add(dome)),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::WHITE,
+            unlit: true,
+            fog_enabled: false,
+            cull_mode: None,
+            ..default()
+        })),
+        Transform::from_scale(Vec3::splat(SKY_R)),
+        NotShadowCaster,
+        SkyDome,
+    ));
+
+    // Sol lointain : grand plan juste sous le relief (le relief retombe à 0 au
+    // bord de la zone jouable), couleur de savane, fondu dans la brume.
+    commands.spawn((
+        Mesh3d(meshes.add(Plane3d::default().mesh().size(2.0 * FAR, 2.0 * FAR))),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::srgb(0.30, 0.43, 0.25),
+            perceptual_roughness: 1.0,
+            ..default()
+        })),
+        Transform::from_xyz(0.0, -0.6, 0.0),
+        NotShadowCaster,
+    ));
+}
+
+/// Couleurs de sommet du dôme : dégradé horizon → zénith (sous l'horizon : brume).
+fn paint_dome(mesh: &mut Mesh, sky: &SkyColors) {
+    let Some(VertexAttributeValues::Float32x3(pos)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { return };
+    let colors: Vec<[f32; 4]> = pos
+        .iter()
+        .map(|p| {
+            let y = p[1];
+            let c = if y <= 0.0 {
+                sky.horizon
+            } else {
+                lerp(sky.horizon, sky.zenith, y.powf(0.55))
+            };
+            c.to_linear().to_f32_array()
+        })
+        .collect();
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+}
+
+/// Couleurs du ciel selon l'heure du jeu ; met à jour dôme, brume et fond.
+fn update_sky(
+    clock: Res<GameClock>,
+    mut sky: ResMut<SkyColors>,
+    mut clear: ResMut<ClearColor>,
+    gfx: Res<Graphics>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    domes: Query<&Mesh3d, With<SkyDome>>,
+    mut fogs: Query<&mut DistanceFog>,
+    mut last: Local<f32>,
+) {
+    // Hauteur du soleil (0 la nuit, 1 à midi), comme `update_daynight`.
+    let h = clock.hours;
+    let day = ((h - 6.0) / 12.0).clamp(0.0, 1.0);
+    let elev = if (6.0..=18.0).contains(&h) { (day * std::f32::consts::PI).sin() } else { 0.0 };
+    // Pas besoin de repeindre le dôme à chaque image : seulement si le soleil a bougé.
+    if (elev - *last).abs() < 0.01 && *last != 0.0 {
+        return;
+    }
+    *last = elev.max(1e-4);
+
+    let night = SkyColors {
+        zenith: Color::srgb(0.01, 0.015, 0.05),
+        horizon: Color::srgb(0.04, 0.05, 0.10),
+        ground_haze: Color::srgb(0.03, 0.035, 0.06),
+    };
+    let dawn = SkyColors {
+        zenith: Color::srgb(0.18, 0.26, 0.52),
+        horizon: Color::srgb(0.98, 0.62, 0.40),
+        ground_haze: Color::srgb(0.62, 0.50, 0.46),
+    };
+    let noon = SkyColors::default();
+    let mix = |a: SkyColors, b: SkyColors, t: f32| SkyColors {
+        zenith: lerp(a.zenith, b.zenith, t),
+        horizon: lerp(a.horizon, b.horizon, t),
+        ground_haze: lerp(a.ground_haze, b.ground_haze, t),
+    };
+    *sky = if elev <= 0.01 {
+        night
+    } else if elev < 0.25 {
+        mix(night, dawn, elev / 0.25)
+    } else {
+        mix(dawn, noon, ((elev - 0.25) / 0.5).min(1.0))
+    };
+
+    clear.0 = sky.horizon;
+    for m in &domes {
+        if let Some(mesh) = meshes.get_mut(&m.0) {
+            paint_dome(mesh, &sky);
+        }
+    }
+    for mut fog in &mut fogs {
+        fog.color = sky.horizon;
+        fog.falloff = FogFalloff::from_visibility_squared(gfx.visibility_m);
+    }
+}
+
+/// Le dôme suit la caméra (on n'atteint jamais le « bord » du ciel).
+fn follow_sky(cams: Query<&Transform, (With<ChaseCam>, Without<SkyDome>)>, mut domes: Query<&mut Transform, With<SkyDome>>) {
+    let Ok(cam) = cams.get_single() else { return };
+    for mut t in &mut domes {
+        t.translation = cam.translation;
+    }
+}
+
+/// Applique le préréglage graphique (quand il change).
+fn apply_graphics(
+    gfx: Res<Graphics>,
+    mut commands: Commands,
+    cams: Query<Entity, With<ChaseCam>>,
+    overlays: Query<Entity, With<InstrumentCam>>,
+    mut suns: Query<&mut DirectionalLight, With<Sun>>,
+) {
+    if !gfx.is_changed() {
+        return;
+    }
+    let (shadows, msaa, bloom) = match gfx.preset {
+        Preset::Bas => (false, Msaa::Off, false),
+        Preset::Moyen => (true, Msaa::Sample2, false),
+        Preset::Haut => (true, Msaa::Sample4, true),
+    };
+    for mut s in &mut suns {
+        s.shadows_enabled = shadows;
+    }
+    for cam in &overlays {
+        commands.entity(cam).insert(msaa);
+    }
+    for cam in &cams {
+        let mut e = commands.entity(cam);
+        e.insert(msaa);
+        if bloom {
+            e.insert(Bloom::NATURAL);
+        } else {
+            e.remove::<Bloom>();
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Compteur d'images par seconde (F3), en vol.
+// ---------------------------------------------------------------------------
+fn spawn_fps(mut commands: Commands) {
+    commands.spawn((
+        Text::new(""),
+        TextFont { font_size: 14.0, ..default() },
+        TextColor(Color::srgb(0.6, 1.0, 0.6)),
+        Node { position_type: PositionType::Absolute, bottom: Val::Px(8.0), right: Val::Px(12.0), ..default() },
+        Visibility::Hidden,
+        StateScoped(AppState::Flight),
+        FpsText,
+    ));
+}
+
+fn fps_toggle(keys: Res<ButtonInput<KeyCode>>, mut q: Query<&mut Visibility, With<FpsText>>) {
+    if keys.just_pressed(KeyCode::F3) {
+        for mut v in &mut q {
+            *v = if *v == Visibility::Hidden { Visibility::Visible } else { Visibility::Hidden };
+        }
+    }
+}
+
+fn fps_update(diag: Res<DiagnosticsStore>, gfx: Res<Graphics>, mut q: Query<(&mut Text, &Visibility), With<FpsText>>) {
+    for (mut t, v) in &mut q {
+        if *v == Visibility::Hidden {
+            continue;
+        }
+        let fps = diag
+            .get(&FrameTimeDiagnosticsPlugin::FPS)
+            .and_then(|d| d.smoothed())
+            .unwrap_or(0.0);
+        let ms = diag
+            .get(&FrameTimeDiagnosticsPlugin::FRAME_TIME)
+            .and_then(|d| d.smoothed())
+            .unwrap_or(0.0);
+        t.0 = format!("{fps:.0} i/s · {ms:.1} ms · graphismes {}", gfx.preset.label());
+    }
+}

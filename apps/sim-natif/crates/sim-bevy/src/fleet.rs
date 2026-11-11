@@ -1,0 +1,178 @@
+//! Flotte : les avions disponibles, lus dans des fichiers `avion.toml`
+//! (format dans `fdm/src/fichier.rs`).
+//!
+//! Sources, dans l'ordre (un avion de même code remplace le précédent) :
+//!   1. les avions intégrés au jeu (copie embarquée de `assets/aircraft/`) ;
+//!   2. `assets/aircraft/` du dépôt (développement) ou à côté de l'exécutable ;
+//!   3. `%APPDATA%/academie-pilotage/avions/` : avions ajoutés par le joueur.
+//!
+//! Ajouter un avion = déposer un dossier `<CODE>/avion.toml` : aucune ligne de Rust.
+
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use bevy::log::{info, warn};
+use fdm::{Aircraft, AircraftDef};
+
+const EMBARQUES: &[(&str, &str)] = &[
+    ("C172", include_str!("../../../assets/aircraft/C172/avion.toml")),
+    ("PA28", include_str!("../../../assets/aircraft/PA28/avion.toml")),
+    ("DA40", include_str!("../../../assets/aircraft/DA40/avion.toml")),
+    ("C421", include_str!("../../../assets/aircraft/C421/avion.toml")),
+];
+
+static FLOTTE: OnceLock<Vec<AircraftDef>> = OnceLock::new();
+
+fn ajouter(flotte: &mut Vec<AircraftDef>, def: AircraftDef) {
+    match flotte.iter_mut().find(|d| d.code.eq_ignore_ascii_case(&def.code)) {
+        Some(d) => *d = def,
+        None => flotte.push(def),
+    }
+}
+
+/// Lit tous les `*/avion.toml` d'un dossier.
+fn lire_dossier(dir: &Path, flotte: &mut Vec<AircraftDef>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path().join("avion.toml")).filter(|p| p.is_file()).collect();
+    paths.sort();
+    for p in paths {
+        match std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|t| Aircraft::from_toml(&t)) {
+            Ok(def) => ajouter(flotte, def),
+            Err(e) => warn!("avion ignoré ({}) : {e}", p.display()),
+        }
+    }
+}
+
+fn charger() -> Vec<AircraftDef> {
+    let mut flotte = Vec::new();
+    for (code, text) in EMBARQUES {
+        match Aircraft::from_toml(text) {
+            Ok(def) => ajouter(&mut flotte, def),
+            Err(e) => warn!("avion intégré {code} invalide : {e}"),
+        }
+    }
+    let mut dirs = vec![PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/aircraft"))];
+    if let Some(exe_dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) {
+        dirs.push(exe_dir.join("assets").join("aircraft"));
+    }
+    dirs.push(crate::career::data_dir().join("avions"));
+    for d in dirs {
+        lire_dossier(&d, &mut flotte);
+    }
+    info!("flotte : {}", flotte.iter().map(|d| d.code.as_str()).collect::<Vec<_>>().join(", "));
+    flotte
+}
+
+/// Tous les avions disponibles.
+pub(crate) fn flotte() -> &'static [AircraftDef] {
+    FLOTTE.get_or_init(charger)
+}
+
+/// Paramètres de vol d'un avion par son code (le premier de la flotte si inconnu).
+pub(crate) fn aircraft(code: &str) -> Aircraft {
+    let f = flotte();
+    f.iter()
+        .find(|d| d.code.eq_ignore_ascii_case(code))
+        .or_else(|| f.first())
+        .map(|d| d.aircraft.clone())
+        .unwrap_or_else(Aircraft::cessna_172)
+}
+
+/// (nom affiché, code) de chaque avion, pour les listes de choix.
+pub(crate) fn liste() -> Vec<(String, String)> {
+    flotte().iter().map(|d| (d.nom.clone(), d.code.clone())).collect()
+}
+
+// ---------------------------------------------------------------------------
+// Modèles 3D (`modele.toml` à côté de `avion.toml`) — rendu seulement : `fdm`
+// n'en sait rien.
+// ---------------------------------------------------------------------------
+/// Racine des ressources chargées par Bevy (`assets/` du simulateur) : celle du
+/// dépôt en développement, sinon le dossier `assets` à côté de l'exécutable.
+pub(crate) fn asset_root() -> PathBuf {
+    let dev = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets"));
+    if dev.is_dir() {
+        return dev.canonicalize().unwrap_or(dev);
+    }
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("assets")))
+        .unwrap_or_else(|| PathBuf::from("assets"))
+}
+
+/// Description du modèle 3D d'un avion et de la façon de le poser.
+#[derive(serde::Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ModelSpec {
+    /// glTF, chemin relatif à `asset_root()`.
+    pub(crate) fichier: String,
+    #[serde(default = "un")]
+    pub(crate) echelle: f32,
+    /// Rotations (°) autour de X, Y, Z pour mettre le nez sur −Z et le haut sur +Y.
+    #[serde(default)]
+    pub(crate) rotation_deg: [f32; 3],
+    /// Décalage (m) pour que le centre de gravité du jeu tombe au bon endroit.
+    #[serde(default)]
+    pub(crate) decalage_m: [f32; 3],
+    /// Faux = licence non commerciale : jamais dans une version distribuée.
+    pub(crate) distribuable: bool,
+    #[serde(default)]
+    pub(crate) credit: String,
+    #[serde(default)]
+    pub(crate) feux: Option<Feux>,
+    #[serde(default)]
+    pub(crate) animation: Option<Animation>,
+}
+
+fn un() -> f32 {
+    1.0
+}
+
+/// Positions des feux de navigation (repère avion du jeu, m).
+#[derive(serde::Deserialize, Clone, Copy, Debug)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Feux {
+    pub(crate) gauche: [f32; 3],
+    pub(crate) droite: [f32; 3],
+    pub(crate) queue: [f32; 3],
+    pub(crate) balise: [f32; 3],
+}
+
+/// Noms des nœuds glTF à animer.
+#[derive(serde::Deserialize, Clone, Debug, Default)]
+#[serde(deny_unknown_fields, default)]
+pub(crate) struct Animation {
+    pub(crate) aileron_gauche: Option<String>,
+    pub(crate) aileron_droit: Option<String>,
+    pub(crate) profondeur: Vec<String>,
+    pub(crate) direction: Option<String>,
+    pub(crate) helice: Option<String>,
+    pub(crate) helice_lente: Option<String>,
+    pub(crate) helice_rapide: Option<String>,
+}
+
+/// Modèle 3D d'un avion, s'il est décrit ET présent sur le disque.
+pub(crate) fn modele(code: &str) -> Option<ModelSpec> {
+    let path = asset_root().join("aircraft").join(code.to_ascii_uppercase()).join("modele.toml");
+    let text = std::fs::read_to_string(&path).ok()?;
+    let spec: ModelSpec = match toml::from_str(&text) {
+        Ok(s) => s,
+        Err(e) => {
+            warn!("{} illisible : {e}", path.display());
+            return None;
+        }
+    };
+    if !asset_root().join(&spec.fichier).is_file() {
+        info!("modèle 3D absent pour {code} ({}) : formes simples", spec.fichier);
+        return None;
+    }
+    if !spec.distribuable {
+        warn!("modèle 3D de {code} sous licence NON commerciale : développement uniquement ({})", spec.credit);
+    }
+    Some(spec)
+}
+
+/// Crédits des modèles 3D présents (écran Options), dans l'ordre de la flotte.
+pub(crate) fn credits() -> Vec<String> {
+    flotte().iter().filter_map(|d| modele(&d.code)).map(|m| m.credit).filter(|c| !c.is_empty()).collect()
+}

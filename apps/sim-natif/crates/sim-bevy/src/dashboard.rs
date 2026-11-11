@@ -17,12 +17,14 @@
 
 use bevy::app::AppExit;
 use bevy::image::{CompressedImageFormats, ImageSampler, ImageType};
+use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
+use bevy::input::ButtonState;
 use bevy::prelude::*;
 use bevy::render::render_asset::RenderAssetUsages;
 use bevy::window::PrimaryWindow;
 
-use crate::career::{civil_from_days, today_epoch_day, Career};
+use crate::career::{civil_from_days, relative_day, short_day, today_epoch_day, Career, LaunchRequest, PlannedFlight};
 use crate::net;
 use crate::pages::{self, AppState, UiFonts};
 
@@ -138,6 +140,16 @@ impl Fonts {
 #[derive(Component, Clone, Copy)]
 enum DashAction {
     Go(AppState),
+    /// Lancer le n-ième vol planifié (liste `Career::upcoming`).
+    Launch(usize),
+    /// Annuler le n-ième vol planifié.
+    Cancel(usize),
+    /// Ouvrir la n-ième leçon (et démarrer son quiz si `true`).
+    Lesson(usize, bool),
+    /// Ouvrir la leçon en cours (calculée au moment du clic).
+    ContinueLesson,
+    /// Clic dans le champ de recherche.
+    FocusSearch,
     /// « Quitter » : déconnexion (ou fermeture du jeu en mode invité).
     Quit,
     /// Élément décoratif (pas encore de page derrière).
@@ -171,6 +183,34 @@ struct RecencyPill;
 #[derive(Component)]
 struct RecencyDot;
 
+/// Contenu de la carte « Prochains vols » (reconstruit quand la liste change).
+#[derive(Component)]
+struct UpcomingList;
+
+/// Contenu de la carte « Quiz » (reconstruit quand la liste change).
+#[derive(Component)]
+struct QuizList;
+
+/// État de la recherche de la barre du haut.
+#[derive(Resource, Default)]
+struct SearchState {
+    focused: bool,
+    query: String,
+    /// Premier résultat (ouvert par Entrée).
+    first: Option<DashAction>,
+    /// Action à exécuter (posée par Entrée, exécutée par `dash_clicks`).
+    pending: Option<DashAction>,
+}
+
+#[derive(Component)]
+struct SearchBox;
+
+#[derive(Component)]
+struct SearchText;
+
+#[derive(Component)]
+struct SearchResults;
+
 /// Texte dynamique (valeur lue dans la carrière / la session).
 #[derive(Component, Clone, Copy, PartialEq)]
 enum Dyn {
@@ -192,6 +232,7 @@ enum Dyn {
     ModuleBadge,
     ModuleCategory,
     ModuleTitle,
+    ModuleStatus,
 }
 
 // ---------------------------------------------------------------------------
@@ -214,6 +255,8 @@ impl Plugin for DashboardPlugin {
                         RenderAssetUsages::RENDER_WORLD,
                     )
                     .unwrap_or_else(|e| panic!("image {name} illisible : {e}"));
+                    // Avatar : la photo du joueur si elle est fournie.
+                    let img = if *name == "avatar" { custom_avatar().unwrap_or(img) } else { img };
                     (*name, assets.add(img))
                 })
                 .collect()
@@ -227,12 +270,15 @@ impl Plugin for DashboardPlugin {
             (fonts.add(semi), fonts.add(mono))
         };
         app.insert_resource(DashArt { images, semi, mono })
+            .init_resource::<SearchState>()
             .add_systems(Startup, maximize_window)
             .add_systems(OnEnter(AppState::MainMenu), (enter_dashboard, set_ui_scale::<4>))
             .add_systems(OnExit(AppState::MainMenu), set_ui_scale::<5>)
+            // Capture de dev : fonctionne sur n'importe quelle page.
+            .add_systems(Update, dev_capture)
             .add_systems(
                 Update,
-                (dash_clicks, dash_hover, dash_tooltips, dash_scroll, dash_values, dev_capture)
+                (search_input, dash_clicks, dash_hover, dash_tooltips, dash_scroll, dash_values, dash_lists, search_view)
                     .run_if(in_state(AppState::MainMenu)),
             );
     }
@@ -240,11 +286,13 @@ impl Plugin for DashboardPlugin {
 
 /// Outil de développement : `ACADEMIE_CAPTURE=chemin.png` enregistre une
 /// capture du tableau de bord puis ferme le jeu ; `ACADEMIE_SCROLL=px` fait
-/// défiler la page avant la capture. Sans ces variables : ne fait rien.
+/// défiler la page avant la capture ; `ACADEMIE_SEARCH=texte` pré-remplit la
+/// recherche. Sans ces variables : ne fait rien.
 fn dev_capture(
     mut frame: Local<u32>,
     mut commands: Commands,
     mut scroll: Query<&mut ScrollPosition, With<DashScroll>>,
+    mut search: ResMut<SearchState>,
     mut exit: EventWriter<AppExit>,
 ) {
     let Ok(path) = std::env::var("ACADEMIE_CAPTURE") else { return };
@@ -253,6 +301,11 @@ fn dev_capture(
         let y = std::env::var("ACADEMIE_SCROLL").ok().and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.0);
         for mut sp in &mut scroll {
             sp.offset_y = y;
+        }
+        // `ACADEMIE_SEARCH=texte` : champ de recherche pré-rempli (capture de la liste).
+        if let Ok(q) = std::env::var("ACADEMIE_SEARCH") {
+            search.focused = true;
+            search.query = q;
         }
     }
     if *frame == 90 {
@@ -270,6 +323,57 @@ fn dev_capture(
 /// On revient à 1 (5/5) en quittant le tableau de bord.
 fn set_ui_scale<const N: u32>(mut scale: ResMut<UiScale>) {
     scale.0 = N as f32 / 5.0;
+}
+
+/// Photo du joueur : `<dossier de sauvegarde>/academie-pilotage/avatar.png`
+/// (même dossier que `career.json`), recadrée au centre en carré et découpée
+/// en disque. `None` si le fichier est absent ou illisible.
+fn custom_avatar() -> Option<Image> {
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    let path = crate::career::data_dir().join("avatar.png");
+    let bytes = std::fs::read(&path).ok()?;
+    let img = match Image::from_buffer(
+        &bytes,
+        ImageType::Extension("png"),
+        CompressedImageFormats::NONE,
+        true,
+        ImageSampler::linear(),
+        RenderAssetUsages::RENDER_WORLD,
+    ) {
+        Ok(i) => i,
+        Err(e) => {
+            warn!("avatar {} illisible (PNG attendu) : {e}", path.display());
+            return None;
+        }
+    };
+    if img.texture_descriptor.format != TextureFormat::Rgba8UnormSrgb {
+        warn!("avatar {} : format non pris en charge", path.display());
+        return None;
+    }
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let n = w.min(h);
+    let (ox, oy) = ((w - n) / 2, (h - n) / 2);
+    let r = n as f32 / 2.0;
+    let mut data = vec![0u8; n * n * 4];
+    for y in 0..n {
+        for x in 0..n {
+            let src = ((y + oy) * w + (x + ox)) * 4;
+            let dst = (y * n + x) * 4;
+            data[dst..dst + 4].copy_from_slice(&img.data[src..src + 4]);
+            // Bord du disque adouci sur un pixel.
+            let d = ((x as f32 + 0.5 - r).powi(2) + (y as f32 + 0.5 - r).powi(2)).sqrt();
+            let a = (r - d + 0.5).clamp(0.0, 1.0);
+            data[dst + 3] = (data[dst + 3] as f32 * a).round() as u8;
+        }
+    }
+    info!("avatar personnalisé chargé : {}", path.display());
+    Some(Image::new(
+        Extent3d { width: n as u32, height: n as u32, depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    ))
 }
 
 /// Fenêtre agrandie au lancement : le tableau de bord a la place d'une page web.
@@ -354,7 +458,9 @@ fn enter_dashboard(
     career: Res<Career>,
     session: Res<net::Session>,
     mut images: ResMut<Assets<Image>>,
+    mut search: ResMut<SearchState>,
 ) {
+    *search = SearchState::default();
     let f = Fonts { reg: ui.ui.clone(), semi: art.semi.clone(), mono: art.mono.clone() };
     let radar_data = images.add(radar_data_image(skills(&career, session.syllabus_pct())));
 
@@ -407,7 +513,7 @@ fn enter_dashboard(
                         .with_children(|c| {
                             hero(c, &f, &art);
                             holy_graph(c, &f, &art);
-                            agenda_and_evals(c, &f, &art);
+                            agenda_and_evals(c, &f);
                             logtime_and_expertises(c, &f, &art, &career, radar_data.clone());
                             module_in_progress(c, &f);
                             announcements(c, &f, &art);
@@ -566,6 +672,7 @@ fn topbar(main: &mut ChildBuilder, f: &Fonts, art: &DashArt) {
     .with_children(|bar| {
         // Recherche.
         bar.spawn((
+            Button,
             Node {
                 width: Val::Px(400.0),
                 height: Val::Px(42.0),
@@ -578,10 +685,32 @@ fn topbar(main: &mut ChildBuilder, f: &Fonts, art: &DashArt) {
             BackgroundColor(INPUT),
             BorderColor(LINE),
             BorderRadius::all(Val::Px(10.0)),
+            DashAction::FocusSearch,
+            SearchBox,
         ))
         .with_children(|s| {
             icon(s, art.img("icon_search"), 18.0, FAINT);
-            text(s, "Rechercher...", f.r(17.0), FAINT);
+            s.spawn((Text::new("Rechercher..."), f.r(17.0), TextColor(FAINT), SearchText));
+            // Résultats (sous le champ, au-dessus de la page).
+            s.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    top: Val::Px(48.0),
+                    left: Val::Px(-1.0),
+                    width: Val::Px(480.0),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(2.0),
+                    padding: UiRect::all(Val::Px(6.0)),
+                    border: UiRect::all(Val::Px(1.0)),
+                    display: Display::None,
+                    ..default()
+                },
+                BackgroundColor(PAGE),
+                BorderColor(LINE),
+                BorderRadius::all(Val::Px(12.0)),
+                GlobalZIndex(40),
+                SearchResults,
+            ));
         });
 
         bar.spawn(Node { flex_grow: 1.0, ..default() });
@@ -847,32 +976,18 @@ fn holy_graph(c: &mut ChildBuilder, f: &Fonts, art: &DashArt) {
 }
 
 // --- Agenda + Évaluations --------------------------------------------------
-fn agenda_and_evals(c: &mut ChildBuilder, f: &Fonts, art: &DashArt) {
+fn agenda_and_evals(c: &mut ChildBuilder, f: &Fonts) {
     c.spawn(Node { column_gap: Val::Px(27.0), align_items: AlignItems::FlexStart, flex_shrink: 0.0, ..default() })
         .with_children(|row| {
             row.spawn(Node { flex_grow: 2.0, flex_basis: Val::Px(0.0), flex_direction: FlexDirection::Column, ..default() })
                 .with_children(|col| {
-                    section_header(col, f, "PROCHAINS VOLS", Some(("Réserver", DashAction::Go(AppState::Selection))));
-                    col.spawn(card(UiRect::all(Val::Px(30.0)))).with_children(|k| {
-                        k.spawn(Node { justify_content: JustifyContent::Center, ..default() })
-                            .with_children(|t| text(t, "Aucun vol planifié.", f.r(17.0), SOFT));
-                    });
+                    section_header(col, f, "PROCHAINS VOLS", Some(("Planifier", DashAction::Go(AppState::Planner))));
+                    col.spawn((card(UiRect::all(Val::Px(10.0))), UpcomingList));
                 });
             row.spawn(Node { flex_grow: 1.0, flex_basis: Val::Px(0.0), flex_direction: FlexDirection::Column, ..default() })
                 .with_children(|col| {
                     section_header(col, f, "QUIZ", Some(("Tout voir", DashAction::Go(AppState::Formation))));
-                    col.spawn(card(UiRect::axes(Val::Px(20.0), Val::Px(52.0)))).with_children(|k| {
-                        k.spawn(Node {
-                            flex_direction: FlexDirection::Column,
-                            align_items: AlignItems::Center,
-                            row_gap: Val::Px(14.0),
-                            ..default()
-                        })
-                        .with_children(|t| {
-                            image(t, art.img("emoji_relieved"), 46.0, 46.0);
-                            text(t, "Aucun quiz en attente.", f.r(17.0), SOFT);
-                        });
-                    });
+                    col.spawn((card(UiRect::all(Val::Px(10.0))), QuizList));
                 });
         });
 }
@@ -1072,7 +1187,7 @@ fn module_in_progress(c: &mut ChildBuilder, f: &Fonts) {
                             ))
                             .with_children(|p| {
                                 pill_dot(p, 6.0, AMBER);
-                                text(p, "En cours", f.b(15.0), AMBER);
+                                dyn_text(p, Dyn::ModuleStatus, f.b(15.0), AMBER);
                             });
                         });
                     });
@@ -1088,7 +1203,7 @@ fn module_in_progress(c: &mut ChildBuilder, f: &Fonts) {
                     BackgroundColor(GOLD),
                     BorderRadius::all(Val::Px(8.0)),
                     Hover { base: GOLD, hover: GOLD_HOVER },
-                    DashAction::Go(AppState::Formation),
+                    DashAction::ContinueLesson,
                 ))
                 .with_children(|b| {
                     b.spawn((Text::new("Continuer "), f.b(18.0), TextColor(INK))).with_children(|t| {
@@ -1141,19 +1256,55 @@ fn announcements(c: &mut ChildBuilder, f: &Fonts, art: &DashArt) {
 // ---------------------------------------------------------------------------
 // Systèmes.
 // ---------------------------------------------------------------------------
+#[allow(clippy::too_many_arguments)]
 fn dash_clicks(
     q: Query<(&Interaction, &DashAction), Changed<Interaction>>,
     session: Res<net::Session>,
+    backend: Res<net::Backend>,
+    mut career: ResMut<Career>,
+    mut launch: ResMut<LaunchRequest>,
+    mut open: ResMut<pages::OpenLesson>,
     mut next: ResMut<NextState<AppState>>,
     mut exit: EventWriter<AppExit>,
+    mut search: ResMut<SearchState>,
 ) {
-    for (i, action) in &q {
-        if *i != Interaction::Pressed {
-            continue;
+    let mut actions: Vec<DashAction> =
+        q.iter().filter(|(i, _)| **i == Interaction::Pressed).map(|(_, a)| *a).collect();
+    actions.extend(search.pending.take());
+    for action in actions {
+        // Tout clic hors du champ de recherche le referme.
+        if !matches!(action, DashAction::FocusSearch) && search.focused {
+            search.focused = false;
+            search.query.clear();
         }
-        match *action {
+        match action {
+            DashAction::FocusSearch => search.focused = true,
             DashAction::Go(AppState::MainMenu) | DashAction::Nothing => {}
             DashAction::Go(s) => next.set(s),
+            DashAction::Launch(i) => {
+                if let Some(p) = career.upcoming().get(i) {
+                    launch.0 = Some(p.clone());
+                }
+            }
+            DashAction::Cancel(i) => {
+                if let Some(p) = career.upcoming().get(i).cloned() {
+                    career.cancel_flight(&p);
+                }
+            }
+            DashAction::Lesson(i, quiz) => {
+                if let Some(l) = pages::formation_lessons(&backend).get(i) {
+                    open.0 = Some((l.code.clone(), quiz));
+                    next.set(AppState::Formation);
+                }
+            }
+            DashAction::ContinueLesson => {
+                let lessons = pages::formation_lessons(&backend);
+                let (i, _) = current_lesson(&career, &lessons);
+                if let Some(l) = lessons.get(i) {
+                    open.0 = Some((l.code.clone(), false));
+                }
+                next.set(AppState::Formation);
+            }
             DashAction::Quit => {
                 if session.is_authed() {
                     session.logout();
@@ -1236,7 +1387,8 @@ fn dash_values(
     };
     let licence = career.licence().to_string();
     let lessons = pages::formation_lessons(&backend);
-    let lesson = lessons.first();
+    let (current, status) = current_lesson(&career, &lessons);
+    let lesson = lessons.get(current);
     // Licences obtenues : LAPL à 1500 XP, PPL à 4000 XP (voir `Career::licence`).
     let licences = (career.xp >= 1500) as u32 + (career.xp >= 4000) as u32;
     let recent = career.recent_landings();
@@ -1260,13 +1412,14 @@ fn dash_values(
             Dyn::Level => career.level().to_string(),
             Dyn::LevelPct => format!("{}%", career.level_pct()),
             // Missions restantes + l'annonce de l'académie.
-            Dyn::Notifs => (career.pending_missions() + 1).to_string(),
+            Dyn::Notifs => (career.pending_missions() + pending_quizzes(&career, &lessons).len() + 1).to_string(),
             Dyn::CountMissions => career.completed.len().to_string(),
             Dyn::CountLicences => licences.to_string(),
             Dyn::CountFlights => career.flights.to_string(),
-            Dyn::ModuleBadge => lesson_badge(&lessons, 0),
+            Dyn::ModuleBadge => lesson_badge(&lessons, current),
             Dyn::ModuleCategory => lesson.map(|l| pages::module_label(&l.module).to_string()).unwrap_or_default(),
             Dyn::ModuleTitle => lesson.map(|l| l.title.clone()).unwrap_or_default(),
+            Dyn::ModuleStatus => status.clone(),
         };
         if t.0 != v {
             t.0 = v;
@@ -1388,4 +1541,374 @@ fn radar_data_image(values: [f32; 5]) -> Image {
         TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::RENDER_WORLD,
     )
+}
+
+// ---------------------------------------------------------------------------
+// Quiz, leçon en cours, prochains vols.
+// ---------------------------------------------------------------------------
+/// Leçons dont le quiz n'est pas encore réussi (indices dans la liste des leçons).
+fn pending_quizzes(career: &Career, lessons: &[net::LessonDto]) -> Vec<usize> {
+    lessons
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| pages::quiz_len(&l.code) > 0 && !career.quiz_passed(&l.code))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// Leçon en cours = première leçon dont le quiz n'est pas réussi, et son statut.
+fn current_lesson(career: &Career, lessons: &[net::LessonDto]) -> (usize, String) {
+    match pending_quizzes(career, lessons).first() {
+        Some(&i) => {
+            let status = match career.quiz_score(&lessons[i].code) {
+                Some(s) => format!("En cours · meilleur quiz {s} %"),
+                None => "À commencer".to_string(),
+            };
+            (i, status)
+        }
+        None => (lessons.len().saturating_sub(1), "Programme validé".to_string()),
+    }
+}
+
+/// Petit bouton : plein (or) ou discret (texte).
+fn small_button(p: &mut ChildBuilder, f: &Fonts, label: &str, action: DashAction, primary: bool) {
+    let (bg, hover, color) = if primary { (GOLD, GOLD_HOVER, INK) } else { (Color::NONE, HOVER_BG, MUTED) };
+    p.spawn((
+        Button,
+        Node {
+            padding: UiRect::axes(Val::Px(14.0), Val::Px(8.0)),
+            flex_shrink: 0.0,
+            ..default()
+        },
+        BackgroundColor(bg),
+        BorderRadius::all(Val::Px(8.0)),
+        Hover { base: bg, hover },
+        action,
+    ))
+    .with_children(|b| text(b, label, f.b(15.0), color));
+}
+
+fn upcoming_rows(k: &mut ChildBuilder, f: &Fonts, upcoming: &[PlannedFlight]) {
+    if upcoming.is_empty() {
+        k.spawn(Node {
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            row_gap: Val::Px(6.0),
+            padding: UiRect::axes(Val::Px(20.0), Val::Px(14.0)),
+            ..default()
+        })
+        .with_children(|t| {
+            text(t, "Aucun vol planifié.", f.r(17.0), SOFT);
+            small_button(t, f, "Planifier un vol", DashAction::Go(AppState::Planner), false);
+        });
+        return;
+    }
+    k.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(8.0), ..default() })
+        .with_children(|list| {
+            for (i, p) in upcoming.iter().take(4).enumerate() {
+                list.spawn((
+                    Node {
+                        align_items: AlignItems::Center,
+                        column_gap: Val::Px(16.0),
+                        padding: UiRect::axes(Val::Px(12.0), Val::Px(10.0)),
+                        ..default()
+                    },
+                    BackgroundColor(INPUT),
+                    BorderRadius::all(Val::Px(12.0)),
+                ))
+                .with_children(|row| {
+                    // Bloc date.
+                    row.spawn((
+                        Node {
+                            width: Val::Px(76.0),
+                            flex_shrink: 0.0,
+                            flex_direction: FlexDirection::Column,
+                            align_items: AlignItems::Center,
+                            padding: UiRect::vertical(Val::Px(6.0)),
+                            ..default()
+                        },
+                        BackgroundColor(PAGE),
+                        BorderRadius::all(Val::Px(10.0)),
+                    ))
+                    .with_children(|d| {
+                        text(d, &short_day(p.day), f.b(13.0), GOLD);
+                        text(d, &format!("{:02}:00", p.hour), f.m(16.0), WHITE);
+                    });
+                    // Titre + détail.
+                    row.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(4.0), flex_grow: 1.0, ..default() })
+                        .with_children(|c| {
+                            text(c, &p.title(), f.b(17.0), WHITE);
+                            let kind = if p.is_mission() { "Mission encadrée" } else { "Vol libre" };
+                            text(c, &format!("{} · {} · {}", relative_day(p.day), p.aircraft(), kind), f.r(14.0), MUTED);
+                        });
+                    small_button(row, f, "Lancer", DashAction::Launch(i), true);
+                    small_button(row, f, "Annuler", DashAction::Cancel(i), false);
+                });
+            }
+            if upcoming.len() > 4 {
+                text(list, &format!("+ {} autres vols planifiés", upcoming.len() - 4), f.r(14.0), MUTED);
+            }
+        });
+}
+
+fn quiz_rows(k: &mut ChildBuilder, f: &Fonts, art: &DashArt, career: &Career, lessons: &[net::LessonDto], pending: &[usize]) {
+    if pending.is_empty() {
+        k.spawn(Node {
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            row_gap: Val::Px(14.0),
+            padding: UiRect::axes(Val::Px(10.0), Val::Px(42.0)),
+            ..default()
+        })
+        .with_children(|t| {
+            image(t, art.img("emoji_relieved"), 46.0, 46.0);
+            text(t, "Aucun quiz en attente.", f.r(17.0), SOFT);
+        });
+        return;
+    }
+    k.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(8.0), ..default() })
+        .with_children(|list| {
+            for &i in pending.iter().take(3) {
+                let l = &lessons[i];
+                list.spawn((
+                    Node {
+                        align_items: AlignItems::Center,
+                        column_gap: Val::Px(12.0),
+                        padding: UiRect::axes(Val::Px(12.0), Val::Px(10.0)),
+                        ..default()
+                    },
+                    BackgroundColor(INPUT),
+                    BorderRadius::all(Val::Px(12.0)),
+                ))
+                .with_children(|row| {
+                    row.spawn((
+                        Node {
+                            padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)),
+                            border: UiRect::all(Val::Px(1.0)),
+                            flex_shrink: 0.0,
+                            ..default()
+                        },
+                        BackgroundColor(PAGE),
+                        BorderColor(LINE),
+                        BorderRadius::all(Val::Px(6.0)),
+                    ))
+                    .with_children(|b| text(b, &lesson_badge(lessons, i), f.m(13.0), MUTED));
+                    row.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(3.0), flex_grow: 1.0, ..default() })
+                        .with_children(|c| {
+                            text(c, &l.title, f.b(15.0), WHITE);
+                            let n = pages::quiz_len(&l.code);
+                            let qs = if n > 1 { format!("{n} questions") } else { format!("{n} question") };
+                            let detail = match career.quiz_score(&l.code) {
+                                Some(s) => format!("{qs} · meilleur : {s} %"),
+                                None => format!("{qs} · jamais passé"),
+                            };
+                            text(c, &detail, f.r(13.0), MUTED);
+                        });
+                    small_button(row, f, "Passer", DashAction::Lesson(i, true), true);
+                });
+            }
+            if pending.len() > 3 {
+                text(list, &format!("+ {} autres quiz", pending.len() - 3), f.r(14.0), MUTED);
+            }
+        });
+}
+
+/// Reconstruit les cartes « Prochains vols » et « Quiz » quand leur contenu change
+/// (vol planifié, lancé ou annulé ; quiz réussi ; nouvelle page affichée).
+#[allow(clippy::too_many_arguments)]
+fn dash_lists(
+    mut commands: Commands,
+    career: Res<Career>,
+    backend: Res<net::Backend>,
+    ui: Res<UiFonts>,
+    art: Res<DashArt>,
+    up: Query<Entity, With<UpcomingList>>,
+    quiz: Query<Entity, With<QuizList>>,
+    mut signature: Local<String>,
+) {
+    let upcoming = career.upcoming();
+    let lessons = pages::formation_lessons(&backend);
+    let pending = pending_quizzes(&career, &lessons);
+    let sig = format!(
+        "{:?}{:?}{:?}{:?}{}",
+        up.iter().collect::<Vec<_>>(),
+        quiz.iter().collect::<Vec<_>>(),
+        pending,
+        career.quiz_best,
+        upcoming.iter().map(|p| format!("{}/{}/{}", p.day, p.hour, p.title())).collect::<Vec<_>>().join("|"),
+    );
+    if *signature == sig {
+        return;
+    }
+    *signature = sig;
+
+    let f = Fonts { reg: ui.ui.clone(), semi: art.semi.clone(), mono: art.mono.clone() };
+    for e in &up {
+        commands.entity(e).despawn_descendants().with_children(|k| upcoming_rows(k, &f, &upcoming));
+    }
+    for e in &quiz {
+        commands
+            .entity(e)
+            .despawn_descendants()
+            .with_children(|k| quiz_rows(k, &f, &art, &career, &lessons, &pending));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Recherche : leçons, missions et pages du jeu.
+// ---------------------------------------------------------------------------
+/// Minuscules sans accents (« Décollage » → « decollage »).
+fn fold(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'à' | 'â' | 'ä' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'î' | 'ï' => 'i',
+            'ô' | 'ö' => 'o',
+            'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            _ => c,
+        })
+        .collect()
+}
+
+/// Résultats : (type, libellé, action), au plus 7.
+fn search_results(query: &str, career: &Career, lessons: &[net::LessonDto]) -> Vec<(&'static str, String, DashAction)> {
+    let q = fold(query.trim());
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for (i, l) in lessons.iter().enumerate() {
+        let module = pages::module_label(&l.module).to_string();
+        if fold(&l.title).contains(&q) || fold(&module).contains(&q) || fold(&l.code).contains(&q) {
+            out.push(("Leçon", format!("{} · {}", l.title, module), DashAction::Lesson(i, false)));
+        }
+    }
+    for (_, title) in career.mission_list() {
+        if fold(&title).contains(&q) || "mission".contains(&q) {
+            out.push(("Mission", title, DashAction::Go(AppState::Mission)));
+        }
+    }
+    let pages: [(&str, AppState); 6] = [
+        ("Cours théoriques", AppState::Formation),
+        ("Missions · vol encadré", AppState::Mission),
+        ("Planifier un vol", AppState::Planner),
+        ("Vol libre", AppState::Selection),
+        ("Carnet de vol", AppState::Carnet),
+        ("Options et commandes", AppState::Options),
+    ];
+    for (title, state) in pages {
+        if fold(title).contains(&q) {
+            out.push(("Page", title.to_string(), DashAction::Go(state)));
+        }
+    }
+    out.truncate(7);
+    out
+}
+
+/// Frappe au clavier dans le champ de recherche (quand il a le focus).
+fn search_input(mut events: EventReader<KeyboardInput>, mut search: ResMut<SearchState>) {
+    for ev in events.read() {
+        if !search.focused || ev.state != ButtonState::Pressed {
+            continue;
+        }
+        match &ev.logical_key {
+            Key::Character(c) if search.query.chars().count() < 40 => search.query.push_str(c.as_str()),
+            Key::Space => search.query.push(' '),
+            Key::Backspace => {
+                search.query.pop();
+            }
+            Key::Escape => {
+                search.query.clear();
+                search.focused = false;
+            }
+            Key::Enter => search.pending = search.first,
+            _ => {}
+        }
+    }
+}
+
+/// Affiche la saisie, le cadre actif et la liste des résultats.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn search_view(
+    mut commands: Commands,
+    mut search: ResMut<SearchState>,
+    career: Res<Career>,
+    backend: Res<net::Backend>,
+    ui: Res<UiFonts>,
+    art: Res<DashArt>,
+    mut label: Query<(&mut Text, &mut TextColor), With<SearchText>>,
+    mut frame: Query<&mut BorderColor, With<SearchBox>>,
+    mut panel: Query<(Entity, &mut Node), With<SearchResults>>,
+    mut signature: Local<String>,
+) {
+    let (shown, color) = if search.query.is_empty() {
+        let p = if search.focused { "Une leçon, une mission, une page…" } else { "Rechercher..." };
+        (p.to_string(), FAINT)
+    } else {
+        (format!("{}|", search.query), WHITE)
+    };
+    for (mut t, mut c) in &mut label {
+        if t.0 != shown {
+            t.0 = shown.clone();
+        }
+        if c.0 != color {
+            c.0 = color;
+        }
+    }
+    let border = if search.focused { GOLD } else { LINE };
+    for mut b in &mut frame {
+        if b.0 != border {
+            b.0 = border;
+        }
+    }
+
+    let lessons = pages::formation_lessons(&backend);
+    let results = search_results(&search.query, &career, &lessons);
+    search.first = results.first().map(|(_, _, a)| *a);
+
+    let visible = search.focused && !search.query.trim().is_empty();
+    let sig = format!("{:?}{}{}", panel.iter().map(|(e, _)| e).collect::<Vec<_>>(), visible, search.query);
+    if *signature == sig {
+        return;
+    }
+    *signature = sig;
+
+    let f = Fonts { reg: ui.ui.clone(), semi: art.semi.clone(), mono: art.mono.clone() };
+    for (e, mut node) in &mut panel {
+        node.display = if visible { Display::Flex } else { Display::None };
+        commands.entity(e).despawn_descendants().with_children(|list| {
+            if results.is_empty() {
+                list.spawn(Node { padding: UiRect::all(Val::Px(10.0)), ..default() })
+                    .with_children(|t| text(t, "Aucun résultat.", f.r(15.0), MUTED));
+            }
+            for (i, (kind, title, action)) in results.iter().enumerate() {
+                let base = if i == 0 { HOVER_BG } else { Color::NONE };
+                list.spawn((
+                    Button,
+                    Node {
+                        align_items: AlignItems::Center,
+                        column_gap: Val::Px(12.0),
+                        padding: UiRect::axes(Val::Px(10.0), Val::Px(9.0)),
+                        ..default()
+                    },
+                    BackgroundColor(base),
+                    BorderRadius::all(Val::Px(8.0)),
+                    Hover { base, hover: HOVER_BG },
+                    *action,
+                ))
+                .with_children(|r| {
+                    r.spawn(Node { width: Val::Px(62.0), flex_shrink: 0.0, ..default() })
+                        .with_children(|k| text(k, kind, f.b(12.0), GOLD));
+                    text(r, title, f.r(15.0), WHITE);
+                });
+            }
+            if !results.is_empty() {
+                list.spawn(Node { padding: UiRect::new(Val::Px(10.0), Val::Px(10.0), Val::Px(6.0), Val::Px(4.0)), ..default() })
+                    .with_children(|t| text(t, "Entrée : ouvrir le premier résultat · Échap : fermer", f.r(12.0), FAINT));
+            }
+        });
+    }
 }

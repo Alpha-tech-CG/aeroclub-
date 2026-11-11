@@ -1,0 +1,16 @@
+# Modèle 3D du Cessna 421 (format : crates/sim-bevy/src/fleet.rs, ModelSpec).
+# Licence CC-BY 4.0 : usage commercial permis, l'auteur doit être crédité (voir LICENCE.md).
+fichier = "aircraft/C421/modele/scene.gltf"
+echelle = 1.0
+rotation_deg = [0.0, -90.0, 0.0]  # nez du modèle sur −X → avant du jeu (−Z)
+decalage_m = [0.0, 0.4, 0.0]      # roues au sol quand le centre de gravité est à 1,5 m
+distribuable = true
+credit = "Cessna 421 Golden Eagle par helijah (sketchfab.com/helijah), CC-BY 4.0"
+
+[feux]                            # positions dans le repère avion du jeu (m)
+gauche = [-6.25, 0.15, 0.3]       # réservoir de saumon gauche
+droite = [6.25, 0.15, 0.3]
+queue = [0.0, 0.6, 5.4]
+balise = [0.0, 2.15, 4.9]         # sommet de la dérive
+
+# Pièces animées : aucune (modèle d'un seul bloc).

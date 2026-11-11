@@ -1,0 +1,452 @@
+//! Entrées (engine/input) : clavier et manette → commandes de vol.
+//!
+//! Toutes les affectations (touches, boutons, axes, zone morte, courbe) sont
+//! lues dans `controls.toml`, dans le dossier de sauvegarde du jeu
+//! (`%APPDATA%/academie-pilotage/controls.toml`). Le fichier est créé avec les
+//! valeurs par défaut au premier lancement : le joueur peut le modifier sans
+//! toucher au code. Une entrée inconnue ou absente reprend sa valeur par défaut.
+//!
+//! Les axes (tangage, roulis, lacet, gaz) sont écrits dans `FlightInput` ; les
+//! actions ponctuelles (volets, train, plein, panne…) partent en événements
+//! `SimCommand`, appliqués au modèle de vol par `flight::apply_commands`.
+
+use std::collections::BTreeMap;
+
+use bevy::prelude::*;
+use serde::Deserialize;
+
+use crate::flight::FlightInput;
+
+// ---------------------------------------------------------------------------
+// Actions et commandes.
+// ---------------------------------------------------------------------------
+/// Action ponctuelle du pilote, appliquée à la simulation par `flight.rs`.
+#[derive(Event, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SimCommand {
+    FlapsCycle,
+    GearToggle,
+    ParkingToggle,
+    ViewCockpit,
+    ViewExterior,
+    ViewToggle,
+    Refuel,
+    EngineToggle,
+    IcingToggle,
+    Deice,
+    MasterToggle,
+}
+
+/// Actions affectables à une touche ou un bouton.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Action {
+    Cabrer,
+    Piquer,
+    RoulisGauche,
+    RoulisDroite,
+    LacetGauche,
+    LacetDroite,
+    GazPlus,
+    GazMoins,
+    TrimCabreur,
+    TrimPiqueur,
+    QnhPlus,
+    QnhMoins,
+    Command(SimCommand),
+}
+
+/// (nom dans le fichier, action, touche par défaut, bouton manette par défaut).
+const ACTIONS: &[(&str, Action, &str, &str)] = &[
+    ("cabrer", Action::Cabrer, "ArrowDown", ""),
+    ("piquer", Action::Piquer, "ArrowUp", ""),
+    ("roulis_gauche", Action::RoulisGauche, "ArrowLeft", ""),
+    ("roulis_droite", Action::RoulisDroite, "ArrowRight", ""),
+    ("palonnier_gauche", Action::LacetGauche, "KeyQ", ""),
+    ("palonnier_droite", Action::LacetDroite, "KeyE", ""),
+    ("gaz_plus", Action::GazPlus, "KeyZ", "RightTrigger2"),
+    ("gaz_moins", Action::GazMoins, "KeyX", "LeftTrigger2"),
+    ("trim_cabreur", Action::TrimCabreur, "BracketRight", "DPadDown"),
+    ("trim_piqueur", Action::TrimPiqueur, "BracketLeft", "DPadUp"),
+    ("qnh_plus", Action::QnhPlus, "Period", ""),
+    ("qnh_moins", Action::QnhMoins, "Comma", ""),
+    ("volets", Action::Command(SimCommand::FlapsCycle), "KeyF", "East"),
+    ("train", Action::Command(SimCommand::GearToggle), "KeyG", "West"),
+    ("frein_parking", Action::Command(SimCommand::ParkingToggle), "Space", "Select"),
+    ("vue_cockpit", Action::Command(SimCommand::ViewCockpit), "KeyC", ""),
+    ("vue_exterieure", Action::Command(SimCommand::ViewExterior), "KeyV", ""),
+    ("changer_vue", Action::Command(SimCommand::ViewToggle), "", "South"),
+    ("plein", Action::Command(SimCommand::Refuel), "KeyR", ""),
+    ("panne_moteur", Action::Command(SimCommand::EngineToggle), "KeyK", ""),
+    ("givrage", Action::Command(SimCommand::IcingToggle), "KeyI", ""),
+    ("degivrage", Action::Command(SimCommand::Deice), "KeyH", ""),
+    ("master", Action::Command(SimCommand::MasterToggle), "KeyM", "North"),
+];
+
+// ---------------------------------------------------------------------------
+// Fichier de configuration.
+// ---------------------------------------------------------------------------
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct ControlsFile {
+    clavier: BTreeMap<String, String>,
+    manette: BTreeMap<String, String>,
+    axes: AxesFile,
+}
+
+#[derive(Deserialize)]
+#[serde(default)]
+struct AxesFile {
+    tangage: String,
+    inverser_tangage: bool,
+    roulis: String,
+    inverser_roulis: bool,
+    lacet: String,
+    inverser_lacet: bool,
+    zone_morte: f32,
+    courbe: f32,
+}
+
+impl Default for AxesFile {
+    fn default() -> Self {
+        Self {
+            tangage: "LeftStickY".into(),
+            inverser_tangage: true, // stick poussé vers l'avant = piquer
+            roulis: "LeftStickX".into(),
+            inverser_roulis: false,
+            lacet: "RightStickX".into(),
+            inverser_lacet: false,
+            zone_morte: 0.12,
+            courbe: 1.4,
+        }
+    }
+}
+
+/// Affectations résolues (touches et boutons Bevy).
+#[derive(Resource)]
+pub(crate) struct Bindings {
+    keys: Vec<(Action, KeyCode)>,
+    buttons: Vec<(Action, GamepadButton)>,
+    pitch: Option<(GamepadAxis, bool)>,
+    roll: Option<(GamepadAxis, bool)>,
+    yaw: Option<(GamepadAxis, bool)>,
+    deadzone: f32,
+    curve: f32,
+}
+
+fn key_from_name(name: &str) -> Option<KeyCode> {
+    use KeyCode::*;
+    let k = match name {
+        "ArrowUp" => ArrowUp,
+        "ArrowDown" => ArrowDown,
+        "ArrowLeft" => ArrowLeft,
+        "ArrowRight" => ArrowRight,
+        "Space" => Space,
+        "Enter" => Enter,
+        "Tab" => Tab,
+        "Backspace" => Backspace,
+        "Comma" => Comma,
+        "Period" => Period,
+        "Semicolon" => Semicolon,
+        "Quote" => Quote,
+        "Slash" => Slash,
+        "Backslash" => Backslash,
+        "Minus" => Minus,
+        "Equal" => Equal,
+        "BracketLeft" => BracketLeft,
+        "BracketRight" => BracketRight,
+        "ShiftLeft" => ShiftLeft,
+        "ShiftRight" => ShiftRight,
+        "ControlLeft" => ControlLeft,
+        "ControlRight" => ControlRight,
+        "AltLeft" => AltLeft,
+        "PageUp" => PageUp,
+        "PageDown" => PageDown,
+        "Home" => Home,
+        "End" => End,
+        "Insert" => Insert,
+        "Delete" => Delete,
+        _ => {
+            if let Some(c) = name.strip_prefix("Key").filter(|c| c.len() == 1) {
+                let i = (c.as_bytes()[0] as char).to_ascii_uppercase() as u8;
+                if i.is_ascii_uppercase() {
+                    return Some(
+                        [
+                            KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM, KeyN, KeyO, KeyP,
+                            KeyQ, KeyR, KeyS, KeyT, KeyU, KeyV, KeyW, KeyX, KeyY, KeyZ,
+                        ][(i - b'A') as usize],
+                    );
+                }
+            }
+            let digits = [Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9];
+            let numpad = [Numpad0, Numpad1, Numpad2, Numpad3, Numpad4, Numpad5, Numpad6, Numpad7, Numpad8, Numpad9];
+            let fkeys = [F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12];
+            if let Some(n) = name.strip_prefix("Digit").and_then(|d| d.parse::<usize>().ok()) {
+                return digits.get(n).copied();
+            }
+            if let Some(n) = name.strip_prefix("Numpad").and_then(|d| d.parse::<usize>().ok()) {
+                return numpad.get(n).copied();
+            }
+            if let Some(n) = name.strip_prefix('F').and_then(|d| d.parse::<usize>().ok()) {
+                return fkeys.get(n.wrapping_sub(1)).copied();
+            }
+            return None;
+        }
+    };
+    Some(k)
+}
+
+fn button_from_name(name: &str) -> Option<GamepadButton> {
+    use GamepadButton::*;
+    Some(match name {
+        "South" => South,
+        "East" => East,
+        "North" => North,
+        "West" => West,
+        "LeftTrigger" => LeftTrigger,
+        "LeftTrigger2" => LeftTrigger2,
+        "RightTrigger" => RightTrigger,
+        "RightTrigger2" => RightTrigger2,
+        "Select" => Select,
+        "Start" => Start,
+        "LeftThumb" => LeftThumb,
+        "RightThumb" => RightThumb,
+        "DPadUp" => DPadUp,
+        "DPadDown" => DPadDown,
+        "DPadLeft" => DPadLeft,
+        "DPadRight" => DPadRight,
+        _ => return None,
+    })
+}
+
+fn axis_from_name(name: &str) -> Option<GamepadAxis> {
+    use GamepadAxis::*;
+    Some(match name {
+        "LeftStickX" => LeftStickX,
+        "LeftStickY" => LeftStickY,
+        "RightStickX" => RightStickX,
+        "RightStickY" => RightStickY,
+        "LeftZ" => LeftZ,
+        "RightZ" => RightZ,
+        _ => return None,
+    })
+}
+
+/// Texte du fichier par défaut (écrit au premier lancement, commenté).
+fn default_file_text() -> String {
+    let mut s = String::from(
+        "# Commandes de l'Académie de Pilotage — modifie ce fichier puis relance le jeu.\n\
+         # Une ligne absente ou un nom inconnu reprend la valeur par défaut. \"\" = aucune touche.\n\
+         #\n\
+         # Touches : KeyA..KeyZ, Digit0..Digit9, Numpad0..Numpad9, F1..F12, ArrowUp, ArrowDown,\n\
+         #   ArrowLeft, ArrowRight, Space, Enter, Tab, Comma, Period, Semicolon, Slash, Minus, Equal,\n\
+         #   BracketLeft, BracketRight, ShiftLeft, ControlLeft, PageUp, PageDown, Home, End.\n\
+         # Boutons de manette : South (A / croix), East (B / rond), West (X / carré), North (Y / triangle),\n\
+         #   LeftTrigger, RightTrigger (gâchettes hautes), LeftTrigger2, RightTrigger2 (gâchettes),\n\
+         #   Select, Start, LeftThumb, RightThumb, DPadUp, DPadDown, DPadLeft, DPadRight.\n\
+         # Axes : LeftStickX, LeftStickY, RightStickX, RightStickY, LeftZ, RightZ.\n\
+         # (Échap et Start ouvrent toujours la pause.)\n\n[clavier]\n",
+    );
+    for (name, _, key, _) in ACTIONS {
+        s.push_str(&format!("{name} = \"{key}\"\n"));
+    }
+    s.push_str("\n[manette]\n");
+    for (name, _, _, pad) in ACTIONS {
+        s.push_str(&format!("{name} = \"{pad}\"\n"));
+    }
+    let a = AxesFile::default();
+    s.push_str(&format!(
+        "\n[axes]\ntangage = \"{}\"\ninverser_tangage = {}\nroulis = \"{}\"\ninverser_roulis = {}\n\
+         lacet = \"{}\"\ninverser_lacet = {}\n# Zone morte des sticks (0..0,5) et courbe de réponse (1 = linéaire, 2 = très douce au centre).\n\
+         zone_morte = {}\ncourbe = {}\n",
+        a.tangage, a.inverser_tangage, a.roulis, a.inverser_roulis, a.lacet, a.inverser_lacet, a.zone_morte, a.courbe
+    ));
+    s
+}
+
+/// Construit les affectations à partir du texte du fichier (ou des défauts).
+fn resolve(file: &ControlsFile) -> Bindings {
+    let mut keys = Vec::new();
+    let mut buttons = Vec::new();
+    for (name, action, key_default, pad_default) in ACTIONS {
+        let key_name = file.clavier.get(*name).map(String::as_str).unwrap_or(key_default);
+        if !key_name.is_empty() {
+            match key_from_name(key_name).or_else(|| key_from_name(key_default)) {
+                Some(k) => keys.push((*action, k)),
+                None => warn!("controls.toml : touche inconnue « {key_name} » pour {name}"),
+            }
+        }
+        let pad_name = file.manette.get(*name).map(String::as_str).unwrap_or(pad_default);
+        if !pad_name.is_empty() {
+            match button_from_name(pad_name).or_else(|| button_from_name(pad_default)) {
+                Some(b) => buttons.push((*action, b)),
+                None => warn!("controls.toml : bouton inconnu « {pad_name} » pour {name}"),
+            }
+        }
+    }
+    let a = &file.axes;
+    Bindings {
+        keys,
+        buttons,
+        pitch: axis_from_name(&a.tangage).map(|x| (x, a.inverser_tangage)),
+        roll: axis_from_name(&a.roulis).map(|x| (x, a.inverser_roulis)),
+        yaw: axis_from_name(&a.lacet).map(|x| (x, a.inverser_lacet)),
+        deadzone: a.zone_morte.clamp(0.0, 0.5),
+        curve: a.courbe.clamp(1.0, 3.0),
+    }
+}
+
+/// Charge `controls.toml` (et le crée avec les défauts s'il n'existe pas).
+pub(crate) fn load_bindings() -> Bindings {
+    let path = crate::career::data_dir().join("controls.toml");
+    let text = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(_) => {
+            let t = default_file_text();
+            let _ = std::fs::create_dir_all(crate::career::data_dir());
+            if std::fs::write(&path, &t).is_ok() {
+                info!("commandes par défaut écrites dans {}", path.display());
+            }
+            t
+        }
+    };
+    let file: ControlsFile = toml::from_str(&text).unwrap_or_else(|e| {
+        warn!("controls.toml illisible ({e}) : commandes par défaut");
+        ControlsFile::default()
+    });
+    resolve(&file)
+}
+
+/// Fait passer les volets au cran suivant (0 → 0.5 → 1 → 0).
+pub(crate) fn cycle_flaps(flaps: f32) -> f32 {
+    match flaps {
+        f if f < 0.25 => 0.5,
+        f if f < 0.75 => 1.0,
+        _ => 0.0,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Lecture des périphériques (chaque image).
+// ---------------------------------------------------------------------------
+pub(crate) fn read_input(
+    keys: Res<ButtonInput<KeyCode>>,
+    gamepads: Query<&Gamepad>,
+    time: Res<Time>,
+    bindings: Res<Bindings>,
+    mut input: ResMut<FlightInput>,
+    mut commands: EventWriter<SimCommand>,
+) {
+    let dt = time.delta_secs();
+    let rate = 1.8 * dt;
+    let approach = |v: f32, target: f32| -> f32 {
+        if v < target {
+            (v + rate).min(target)
+        } else {
+            (v - rate).max(target)
+        }
+    };
+
+    let pad = gamepads.iter().next();
+    // Action maintenue / déclenchée, au clavier ou à la manette.
+    let held = |a: Action| {
+        bindings.keys.iter().any(|(x, k)| *x == a && keys.pressed(*k))
+            || pad.is_some_and(|g| bindings.buttons.iter().any(|(x, b)| *x == a && g.pressed(*b)))
+    };
+    let pressed: Vec<SimCommand> = ACTIONS
+        .iter()
+        .filter_map(|(_, a, _, _)| match a {
+            Action::Command(c) => Some((*a, *c)),
+            _ => None,
+        })
+        .filter(|(a, _)| {
+            bindings.keys.iter().any(|(x, k)| x == a && keys.just_pressed(*k))
+                || pad.is_some_and(|g| bindings.buttons.iter().any(|(x, b)| x == a && g.just_pressed(*b)))
+        })
+        .map(|(_, c)| c)
+        .collect();
+
+    let mut e_tgt = (held(Action::Cabrer) as i32 - held(Action::Piquer) as i32) as f32;
+    let mut a_tgt = (held(Action::RoulisDroite) as i32 - held(Action::RoulisGauche) as i32) as f32;
+    let mut r_tgt = (held(Action::LacetDroite) as i32 - held(Action::LacetGauche) as i32) as f32;
+
+    // Manette : axes avec zone morte et courbe (plus douce au centre).
+    if let Some(g) = pad {
+        let shape = |v: f32| {
+            let dz = bindings.deadzone;
+            if v.abs() < dz {
+                0.0
+            } else {
+                let x = (v.abs() - dz) / (1.0 - dz);
+                v.signum() * x.powf(bindings.curve)
+            }
+        };
+        let read = |ax: Option<(GamepadAxis, bool)>| {
+            ax.map(|(a, inv)| {
+                let v = shape(g.get(a).unwrap_or(0.0));
+                if inv {
+                    -v
+                } else {
+                    v
+                }
+            })
+            .unwrap_or(0.0)
+        };
+        let (p, r, y) = (read(bindings.pitch), read(bindings.roll), read(bindings.yaw));
+        if p != 0.0 {
+            e_tgt = p;
+        }
+        if r != 0.0 {
+            a_tgt = r;
+        }
+        if y != 0.0 {
+            r_tgt = y;
+        }
+    }
+
+    // Lissage vers la cible (ressenti « manche » au clavier).
+    input.elevator = approach(input.elevator, e_tgt);
+    input.aileron = approach(input.aileron, a_tgt);
+    input.rudder = approach(input.rudder, r_tgt);
+    if held(Action::GazPlus) {
+        input.throttle = (input.throttle + 0.5 * dt).min(1.0);
+    }
+    if held(Action::GazMoins) {
+        input.throttle = (input.throttle - 0.5 * dt).max(0.0);
+    }
+    // Commandes continues appliquées au pas fixe (trim, calage altimétrique).
+    input.trim_cmd = (held(Action::TrimCabreur) as i32 - held(Action::TrimPiqueur) as i32) as f32;
+    input.qnh_cmd = (held(Action::QnhPlus) as i32 - held(Action::QnhMoins) as i32) as f32;
+
+    for c in pressed {
+        commands.send(c);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fichier_par_defaut_relu_a_l_identique() {
+        let file: ControlsFile = toml::from_str(&default_file_text()).expect("TOML valide");
+        let b = resolve(&file);
+        assert!(b.keys.iter().any(|(a, k)| *a == Action::Command(SimCommand::FlapsCycle) && *k == KeyCode::KeyF));
+        assert!(b.buttons.iter().any(|(a, k)| *a == Action::GazPlus && *k == GamepadButton::RightTrigger2));
+        assert_eq!(b.pitch, Some((GamepadAxis::LeftStickY, true)));
+    }
+
+    #[test]
+    fn touche_inconnue_reprend_le_defaut() {
+        let file: ControlsFile = toml::from_str("[clavier]\nvolets = \"Banane\"\ntrain = \"KeyT\"\n").unwrap();
+        let b = resolve(&file);
+        assert!(b.keys.iter().any(|(a, k)| *a == Action::Command(SimCommand::FlapsCycle) && *k == KeyCode::KeyF));
+        assert!(b.keys.iter().any(|(a, k)| *a == Action::Command(SimCommand::GearToggle) && *k == KeyCode::KeyT));
+    }
+
+    #[test]
+    fn noms_de_touches() {
+        assert_eq!(key_from_name("KeyQ"), Some(KeyCode::KeyQ));
+        assert_eq!(key_from_name("Digit7"), Some(KeyCode::Digit7));
+        assert_eq!(key_from_name("F12"), Some(KeyCode::F12));
+        assert_eq!(key_from_name("Inconnue"), None);
+    }
+}

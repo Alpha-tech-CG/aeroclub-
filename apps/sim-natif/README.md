@@ -12,12 +12,27 @@ réellement**.
 
 ```
 apps/sim-natif/
+├── assets/aircraft/<CODE>/avion.toml ← les avions, en fichiers (C172, PA28, DA40, C421)
+├── assets/aircraft/<CODE>/modele.toml← leur modèle 3D (glTF), crédit et licence
+├── assets/dev-only/  ← modèles sous licence NON commerciale : local seulement, hors git
+├── tools/          ← génération des images de l'interface (Python)
 ├── crates/
 │   ├── fdm/        ← LE CŒUR : modèle de vol (physique), zéro rendu, testé
-│   ├── sim-bevy/   ← client Bevy + wgpu (cible spec) : terrain 3D, avion, caméras, HUD
+│   │   ├── src/lib.rs, src/fichier.rs (lecture des avion.toml)
+│   │   └── tests/vols_de_reference.rs (performances comparées à un C172 réel)
+│   ├── sim-bevy/   ← client Bevy + wgpu (cible spec), un module par rôle :
+│   │     main.rs (assemblage) · flight.rs (pont fdm, pas fixe 120 Hz) ·
+│   │     simvars.rs (bus de variables) · input.rs (clavier/manette, controls.toml) ·
+│   │     fleet.rs (flotte d'avions) · world.rs (terrain, aérodrome, jour/nuit) ·
+│   │     aircraft_view.rs · camera.rs · render.rs (ciel, brume, HDR, préréglages) ·
+│   │     instruments.rs · hud.rs · audio.rs · pages.rs / portail.rs / dashboard.rs /
+│   │     career.rs (interface, carrière) · net.rs (backend)
 │   └── sim-app/    ← ancien prototype macroquad (conservé comme référence)
 └── Cargo.toml      ← workspace
 ```
+
+Architecture et choix détaillés : [`docs/etude-msfs2020.md`](../../docs/etude-msfs2020.md) et
+[`docs/mise-a-jour-architecture-2026-11.md`](../../docs/mise-a-jour-architecture-2026-11.md).
 
 > La spécification (`nouvelle restructurtaion.txt`) vise un moteur **Bevy + wgpu**.
 > `sim-bevy` est le client aligné sur cette cible ; `sim-app` (macroquad) reste
@@ -44,6 +59,12 @@ toute seule (`cargo test -p fdm`, instantané, sans ouvrir de fenêtre).
 - **Trois avions** aux coefficients distincts : **Cessna 172**, **Piper PA-28**
   (plus traînant/lent) et **Diamond DA40** (plus lisse/rapide). Le choix au menu
   charge réellement l'avion → le comportement de vol change (testé).
+- **Avions décrits par fichiers** : `assets/aircraft/<CODE>/avion.toml` (masse,
+  géométrie, aéro, moteur, train, carburant). Ajouter un avion = déposer un
+  dossier, ici ou dans `%APPDATA%/academie-pilotage/avions/` : aucune ligne de Rust.
+- **Vols de référence** : `cargo test -p fdm --test vols_de_reference -- --nocapture`
+  fait voler le C172 (décrochage, décollage, montée, vitesse max, plané) et
+  affiche l'écart avec un vrai C172.
 - **Carburant** : réservoir qui se vide selon le régime, masse qui diminue
   (l'avion s'allège), et **panne sèche** qui coupe le moteur (testé). Jauge au
   HUD, **R** pour refaire le plein.
@@ -95,6 +116,15 @@ cargo run -p sim-app   # ancien client macroquad (léger, compile vite)
 | Menu pause (reprendre / menu principal) | Échap |
 
 *(Démarrage à l'arrêt sur la piste, frein de parking serré : Z pour les gaz, puis ↓ pour cabrer.)*
+
+Toutes ces touches, les boutons de manette, les axes, la zone morte et la courbe
+des sticks se modifient dans `%APPDATA%/academie-pilotage/controls.toml` (créé au
+premier lancement, commenté). **F3** affiche les images par seconde ; **Options →
+Graphismes** choisit Bas / Moyen / Haut.
+
+Outils de développement : `ACADEMIE_PAGE=vol|tableau|planifier` ouvre directement
+une page, `ACADEMIE_VOL=air` démarre en approche finale, `ACADEMIE_CAPTURE=x.png`
+enregistre une capture puis ferme le jeu.
 
 ## Navigation : une page à la fois
 

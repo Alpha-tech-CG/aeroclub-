@@ -33,6 +33,9 @@
 
 use glam::{Quat, Vec3};
 
+mod fichier;
+pub use fichier::AircraftDef;
+
 /// Accélération de la pesanteur (m/s²).
 pub const G: f32 = 9.80665;
 
@@ -68,7 +71,7 @@ pub const QNH_STANDARD: f32 = 1013.25;
 /// approximatif. Les coefficients sont des dérivées de stabilité classiques :
 /// ce sont les mêmes grandeurs que celles qu'utilise un vrai simulateur, juste
 /// simplifiées (pas de compressibilité, effet de sol, souplesse, etc.).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Aircraft {
     pub mass: f32,       // masse (kg)
     pub wing_area: f32,  // surface alaire S (m²)
@@ -965,7 +968,11 @@ impl Simulation {
             lift,
             drag,
             thrust,
-            stalled: alpha.abs() > ac.alpha_stall && v > 1.0,
+            // Décrochage = aile au-delà de l'incidence critique EN VOL. Au sol (ou
+            // presque à l'arrêt), un vent de travers donne une « incidence » sans
+            // signification : on ne signale rien (sinon alarme et pénalité de
+            // mission dès le parking).
+            stalled: alpha.abs() > ac.alpha_stall && v > 5.0 && !on_ground,
             on_ground,
             fuel_l: fuel,
             out_of_fuel: fuel <= 0.0,
@@ -1023,6 +1030,18 @@ mod tests {
         assert!(sim.state.airspeed() < 2.0, "l'avion ne devrait pas rouler tout seul");
         assert!(sim.telemetry.on_ground, "les roues devraient toucher le sol");
         assert!(sim.state.pitch_deg().abs() < 5.0, "l'avion ne devrait pas basculer");
+    }
+
+    #[test]
+    fn pas_de_decrochage_signale_au_parking_par_vent_de_travers() {
+        // Avion arrêté au sol, vent de travers de 6 m/s : l'« incidence » mesurée
+        // n'a pas de sens, l'alarme de décrochage ne doit pas se déclencher.
+        let mut sim = Simulation::new(Aircraft::cessna_172(), State::on_ground()).with_wind(270.0, 6.0, 0.0);
+        let c = Controls { brake: 1.0, ..Controls::default() };
+        for _ in 0..(3 * 120) {
+            sim.step(1.0 / 120.0, c);
+            assert!(!sim.telemetry.stalled, "décrochage signalé au sol");
+        }
     }
 
     #[test]

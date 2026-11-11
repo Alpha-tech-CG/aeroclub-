@@ -14,3 +14,5 @@ ureq = { version = "2.10", features = ["json"] }
 serde = { version = "1", features = ["derive"] }
 # Persistance locale de la carrière du pilote (XP, crédits, missions) en JSON.
 serde_json = "1"
+# Fichiers de configuration lisibles (commandes, avions).
+toml = "0.8"

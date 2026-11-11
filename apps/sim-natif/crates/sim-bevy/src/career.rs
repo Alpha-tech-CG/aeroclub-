@@ -19,7 +19,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use bevy::prelude::*;
-use fdm::{Aircraft, Simulation};
+use fdm::Simulation;
 use serde::{Deserialize, Serialize};
 
 use crate::pages::{self, body_text, enter_pressed, set_body, spawn_page, AppState, PageBody, UiFonts, BORDER, TEXT};
@@ -56,6 +56,12 @@ pub struct Career {
     /// dans les 90 derniers jours pour emmener des passagers).
     #[serde(default)]
     pub landing_days: Vec<i64>,
+    /// Meilleur score (0..100) obtenu à chaque quiz, par code de leçon.
+    #[serde(default)]
+    pub quiz_best: Vec<(String, u32)>,
+    /// Vols planifiés (carte « Prochains vols » du tableau de bord).
+    #[serde(default)]
+    pub planned: Vec<PlannedFlight>,
 }
 
 impl Default for Career {
@@ -69,9 +75,63 @@ impl Default for Career {
             flight_minutes: 0.0,
             flights: 0,
             landing_days: Vec::new(),
+            quiz_best: Vec::new(),
+            planned: Vec::new(),
         }
     }
 }
+
+/// Un vol planifié : une mission encadrée ou un vol libre, à un jour et une heure.
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+pub struct PlannedFlight {
+    /// Jour (depuis le 1er janv. 1970) et heure de départ (0..24).
+    pub day: i64,
+    pub hour: u32,
+    pub kind: FlightKind,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+pub enum FlightKind {
+    /// Mission encadrée (identifiant du catalogue).
+    Mission(String),
+    /// Vol libre : avion (code + libellé) et scénario.
+    Free { aircraft_code: String, aircraft_label: String, scenario: String },
+}
+
+impl PlannedFlight {
+    /// Titre affiché (« Mission : … » ou le scénario).
+    pub fn title(&self) -> String {
+        match &self.kind {
+            FlightKind::Mission(id) => missions()
+                .into_iter()
+                .find(|m| &m.id == id)
+                .map(|m| m.title)
+                .unwrap_or_else(|| id.clone()),
+            FlightKind::Free { scenario, .. } => format!("Vol libre · {scenario}"),
+        }
+    }
+
+    /// Avion utilisé.
+    pub fn aircraft(&self) -> String {
+        match &self.kind {
+            FlightKind::Mission(id) => missions()
+                .into_iter()
+                .find(|m| &m.id == id)
+                .map(|m| m.aircraft_label)
+                .unwrap_or_default(),
+            FlightKind::Free { aircraft_label, .. } => aircraft_label.clone(),
+        }
+    }
+
+    pub fn is_mission(&self) -> bool {
+        matches!(self.kind, FlightKind::Mission(_))
+    }
+}
+
+/// Demande de départ en vol (posée par le tableau de bord ou le planificateur,
+/// exécutée par `launch_requested_flight`).
+#[derive(Resource, Default)]
+pub struct LaunchRequest(pub Option<PlannedFlight>);
 
 impl Career {
     /// Niveau entier (0 au départ, +1 tous les `XP_PER_LEVEL`).
@@ -108,6 +168,51 @@ impl Career {
     /// Nombre total de missions du catalogue.
     pub fn mission_total(&self) -> usize {
         missions().len()
+    }
+
+    /// Enregistre le résultat d'un quiz (on garde le meilleur score).
+    pub fn record_quiz(&mut self, lesson: &str, score: u32) {
+        match self.quiz_best.iter_mut().find(|(c, _)| c == lesson) {
+            Some((_, best)) => *best = (*best).max(score),
+            None => self.quiz_best.push((lesson.to_string(), score)),
+        }
+        self.save();
+    }
+
+    /// Meilleur score obtenu à ce quiz, s'il a été passé.
+    pub fn quiz_score(&self, lesson: &str) -> Option<u32> {
+        self.quiz_best.iter().find(|(c, _)| c == lesson).map(|(_, s)| *s)
+    }
+
+    /// Quiz réussi (70 % ou plus) ?
+    pub fn quiz_passed(&self, lesson: &str) -> bool {
+        self.quiz_score(lesson).is_some_and(|s| s >= 70)
+    }
+
+    /// Ajoute un vol planifié (trié par date) et sauvegarde.
+    pub fn plan_flight(&mut self, f: PlannedFlight) {
+        self.planned.push(f);
+        self.planned.sort_by_key(|p| (p.day, p.hour));
+        self.save();
+    }
+
+    /// Retire un vol planifié et sauvegarde.
+    pub fn cancel_flight(&mut self, f: &PlannedFlight) {
+        if let Some(i) = self.planned.iter().position(|p| p == f) {
+            self.planned.remove(i);
+            self.save();
+        }
+    }
+
+    /// Vols planifiés à venir (aujourd'hui compris), dans l'ordre.
+    pub fn upcoming(&self) -> Vec<PlannedFlight> {
+        let today = today_epoch_day();
+        self.planned.iter().filter(|p| p.day >= today).cloned().collect()
+    }
+
+    /// Identifiants et titres des missions (pour la recherche et le planificateur).
+    pub fn mission_list(&self) -> Vec<(String, String)> {
+        missions().into_iter().map(|m| (m.id, m.title)).collect()
     }
 
     /// Rang affiché à côté de la sphère verte.
@@ -167,7 +272,7 @@ impl Career {
     }
 }
 
-fn data_dir() -> PathBuf {
+pub fn data_dir() -> PathBuf {
     let base = std::env::var_os("APPDATA")
         .or_else(|| std::env::var_os("XDG_DATA_HOME"))
         .or_else(|| std::env::var_os("HOME"))
@@ -344,6 +449,8 @@ impl Plugin for CareerPlugin {
         app.insert_resource(Career::load())
             .init_resource::<ActiveMission>()
             .init_resource::<MissionCursor>()
+            .init_resource::<LaunchRequest>()
+            .add_systems(Update, launch_requested_flight)
             // (Le tableau de bord lui-même est dans `dashboard.rs`.)
             // Vol encadré : briefing.
             .add_systems(OnEnter(AppState::Mission), enter_mission)
@@ -362,8 +469,190 @@ impl Plugin for CareerPlugin {
             .add_systems(
                 Update,
                 (debrief_input, update_debrief).chain().run_if(in_state(AppState::Debrief)),
+            )
+            // Planification d'un vol.
+            .init_resource::<PlannerForm>()
+            .add_systems(OnEnter(AppState::Planner), enter_planner)
+            .add_systems(
+                Update,
+                (planner_input, update_planner_page).chain().run_if(in_state(AppState::Planner)),
             );
     }
+}
+
+// ===========================================================================
+// Dates lisibles (jour depuis 1970 → « jeu. 12 nov. »).
+// ===========================================================================
+const WEEKDAYS: [&str; 7] = ["lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim."];
+const MONTHS: [&str; 12] =
+    ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
+
+/// Jour de la semaine (0 = lundi). Le 1er janvier 1970 était un jeudi.
+pub fn weekday(day: i64) -> usize {
+    (day + 3).rem_euclid(7) as usize
+}
+
+/// « jeu. 12 nov. »
+pub fn format_day(day: i64) -> String {
+    let (_, m, d) = civil_from_days(day);
+    format!("{} {} {}", WEEKDAYS[weekday(day)], d, MONTHS[(m - 1) as usize])
+}
+
+/// « JEU 12 » (bloc de date des cartes).
+pub fn short_day(day: i64) -> String {
+    let (_, _, d) = civil_from_days(day);
+    format!("{} {}", WEEKDAYS[weekday(day)].trim_end_matches('.').to_uppercase(), d)
+}
+
+/// « Aujourd'hui », « Demain » ou la date.
+pub fn relative_day(day: i64) -> String {
+    match day - today_epoch_day() {
+        0 => "Aujourd'hui".to_string(),
+        1 => "Demain".to_string(),
+        _ => format_day(day),
+    }
+}
+
+// ===========================================================================
+// Planifier un vol : activité (mission ou vol libre), avion, jour, heure.
+// ===========================================================================
+#[derive(Resource)]
+struct PlannerForm {
+    /// Ligne sélectionnée : 0 activité, 1 avion, 2 jour, 3 heure.
+    row: usize,
+    activity: usize,
+    aircraft: usize,
+    /// Décalage en jours à partir d'aujourd'hui (0..=13).
+    day_offset: i64,
+    hour: u32,
+}
+
+impl Default for PlannerForm {
+    fn default() -> Self {
+        Self { row: 0, activity: 0, aircraft: 0, day_offset: 1, hour: 9 }
+    }
+}
+
+/// Activités planifiables : les missions puis les scénarios de vol libre.
+fn planner_activities(backend: &crate::net::Backend) -> Vec<(String, Option<String>)> {
+    let mut v: Vec<(String, Option<String>)> =
+        missions().into_iter().map(|m| (format!("Mission · {}", m.title), Some(m.id))).collect();
+    let (_, scenarios, _) = pages::catalog_lists(backend);
+    v.extend(scenarios.into_iter().map(|s| (s, None)));
+    v
+}
+
+fn enter_planner(mut commands: Commands, fonts: Res<UiFonts>, mut form: ResMut<PlannerForm>) {
+    form.row = 0;
+    let ui = fonts.ui.clone();
+    spawn_page(
+        &mut commands,
+        &fonts,
+        AppState::Planner,
+        "Planifier un vol",
+        "↑ / ↓ : ligne   ·   ← / → : changer   ·   Entrée : planifier   ·   Échap : retour",
+        |p| body_text(p, &ui, 19.0),
+    );
+}
+
+fn planner_input(
+    keys: Res<ButtonInput<KeyCode>>,
+    backend: Res<crate::net::Backend>,
+    mut form: ResMut<PlannerForm>,
+    mut career: ResMut<Career>,
+    mut next: ResMut<NextState<AppState>>,
+) {
+    if keys.just_pressed(KeyCode::Escape) {
+        next.set(AppState::MainMenu);
+        return;
+    }
+    let acts = planner_activities(&backend);
+    let (aircraft, _, _) = pages::catalog_lists(&backend);
+    let is_mission = acts.get(form.activity).is_some_and(|(_, id)| id.is_some());
+
+    if keys.just_pressed(KeyCode::ArrowDown) {
+        form.row = (form.row + 1) % 4;
+        if form.row == 1 && is_mission {
+            form.row = 2; // l'avion est imposé par la mission
+        }
+    }
+    if keys.just_pressed(KeyCode::ArrowUp) {
+        form.row = (form.row + 3) % 4;
+        if form.row == 1 && is_mission {
+            form.row = 0;
+        }
+    }
+    let step: i64 = if keys.just_pressed(KeyCode::ArrowRight) {
+        1
+    } else if keys.just_pressed(KeyCode::ArrowLeft) {
+        -1
+    } else {
+        0
+    };
+    if step != 0 {
+        let wrap = |v: usize, n: usize| ((v as i64 + step).rem_euclid(n.max(1) as i64)) as usize;
+        match form.row {
+            0 => form.activity = wrap(form.activity, acts.len()),
+            1 => form.aircraft = wrap(form.aircraft, aircraft.len()),
+            2 => form.day_offset = (form.day_offset + step).clamp(0, 13),
+            _ => form.hour = (form.hour as i64 + step).clamp(6, 20) as u32,
+        }
+    }
+
+    if enter_pressed(&keys) {
+        let Some((label, id)) = acts.get(form.activity).cloned() else { return };
+        let kind = match id {
+            Some(id) => FlightKind::Mission(id),
+            None => {
+                let (al, ac) = aircraft
+                    .get(form.aircraft)
+                    .cloned()
+                    .unwrap_or_else(|| ("Cessna 172 Skyhawk".to_string(), "C172".to_string()));
+                FlightKind::Free { aircraft_code: ac, aircraft_label: al, scenario: label }
+            }
+        };
+        career.plan_flight(PlannedFlight { day: today_epoch_day() + form.day_offset, hour: form.hour, kind });
+        next.set(AppState::MainMenu);
+    }
+}
+
+fn update_planner_page(
+    form: Res<PlannerForm>,
+    backend: Res<crate::net::Backend>,
+    mut q: Query<&mut Text, With<PageBody>>,
+) {
+    let acts = planner_activities(&backend);
+    let (aircraft, _, _) = pages::catalog_lists(&backend);
+    let act = acts.get(form.activity);
+    let mission = act.and_then(|(_, id)| id.as_ref()).and_then(|id| missions().into_iter().find(|m| &m.id == id));
+
+    let avion = match &mission {
+        Some(m) => format!("{}   (imposé par la mission)", m.aircraft_label),
+        None => aircraft.get(form.aircraft).map(|(l, c)| format!("{l}   ({c})")).unwrap_or_default(),
+    };
+    let day = today_epoch_day() + form.day_offset;
+    let jour = match form.day_offset {
+        0 | 1 => format!("{} · {}", relative_day(day), format_day(day)),
+        _ => format_day(day),
+    };
+    let rows = [
+        ("Activité", act.map(|(l, _)| l.clone()).unwrap_or_default()),
+        ("Avion", avion),
+        ("Jour", jour),
+        ("Heure", format!("{:02}:00", form.hour)),
+    ];
+
+    let mut s = String::from("NOUVEAU VOL\n\n");
+    for (i, (label, value)) in rows.iter().enumerate() {
+        let mark = if i == form.row { "▶" } else { "  " };
+        s.push_str(&format!("{mark}   {label:<10}   ‹  {value}  ›\n\n"));
+    }
+    if let Some(m) = &mission {
+        s.push_str(&format!("Mission encadrée : {}\nRécompense : {} XP · {} crédits", m.brief, m.reward_xp, m.reward_credits));
+    } else {
+        s.push_str("Vol libre : aucun objectif imposé, le vol compte dans ton carnet et ta récence.");
+    }
+    set_body(&mut q, s);
 }
 
 // ===========================================================================
@@ -382,15 +671,10 @@ fn enter_mission(mut commands: Commands, fonts: Res<UiFonts>, mut cursor: ResMut
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 fn mission_input(
     keys: Res<ButtonInput<KeyCode>>,
     mut cursor: ResMut<MissionCursor>,
-    mut am: ResMut<ActiveMission>,
-    mut sel: ResMut<pages::Selection>,
-    mut sim: ResMut<crate::Sim>,
-    mut flight: ResMut<crate::FlightInput>,
-    mut landing: ResMut<crate::Landing>,
+    mut launch: ResMut<LaunchRequest>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     let list = missions();
@@ -407,29 +691,64 @@ fn mission_input(
     }
     if enter_pressed(&keys) {
         let idx = cursor.0.min(list.len().saturating_sub(1));
-        let Some(m) = list.get(idx) else { return };
-
-        // Arme la mission : objectifs remis à zéro, chrono prêt.
-        *am = ActiveMission {
-            idx: Some(idx),
-            active: true,
-            done: vec![false; m.objectives.len()],
-            prev_ground: true,
-            ..Default::default()
-        };
-
-        // Renseigne la sélection (utilisée par le HUD et le carnet de vol).
-        sel.chosen_aircraft = m.aircraft_label.clone();
-        sel.chosen_aircraft_code = m.aircraft_code.clone();
-        sel.chosen_scenario = format!("Mission : {}", m.title);
-
-        // Nouveau vol propre, au sol.
-        sim.0 = Simulation::new(Aircraft::from_code(&m.aircraft_code), fdm::State::on_ground())
-            .with_weather(crate::default_weather());
-        *flight = crate::FlightInput::default();
-        *landing = crate::Landing::default();
-        next.set(AppState::Flight);
+        if let Some(m) = list.get(idx) {
+            // Départ immédiat, en milieu de matinée.
+            launch.0 = Some(PlannedFlight { day: today_epoch_day(), hour: 9, kind: FlightKind::Mission(m.id.clone()) });
+        }
     }
+}
+
+/// Exécute une demande de départ : arme la mission (ou la désarme pour un vol
+/// libre), prépare l'avion au sol, règle l'heure du jeu, puis passe en vol.
+/// Un vol planifié lancé est retiré de la liste des prochains vols.
+#[allow(clippy::too_many_arguments)]
+fn launch_requested_flight(
+    mut req: ResMut<LaunchRequest>,
+    mut am: ResMut<ActiveMission>,
+    mut sel: ResMut<pages::Selection>,
+    mut sim: ResMut<crate::Sim>,
+    mut flight: ResMut<crate::FlightInput>,
+    mut landing: ResMut<crate::Landing>,
+    mut clock: ResMut<crate::GameClock>,
+    mut career: ResMut<Career>,
+    mut next: ResMut<NextState<AppState>>,
+) {
+    let Some(p) = req.0.take() else { return };
+    career.cancel_flight(&p);
+
+    let (code, label) = match &p.kind {
+        FlightKind::Mission(id) => {
+            let list = missions();
+            let Some(idx) = list.iter().position(|m| &m.id == id) else { return };
+            let m = &list[idx];
+            // Mission armée : objectifs remis à zéro, chrono prêt.
+            *am = ActiveMission {
+                idx: Some(idx),
+                active: true,
+                done: vec![false; m.objectives.len()],
+                prev_ground: true,
+                ..Default::default()
+            };
+            sel.chosen_scenario = format!("Mission : {}", m.title);
+            (m.aircraft_code.clone(), m.aircraft_label.clone())
+        }
+        FlightKind::Free { aircraft_code, aircraft_label, scenario } => {
+            *am = ActiveMission::default();
+            sel.chosen_scenario = scenario.clone();
+            (aircraft_code.clone(), aircraft_label.clone())
+        }
+    };
+    // Sélection (lue par le HUD et le carnet de vol).
+    sel.chosen_aircraft = label;
+    sel.chosen_aircraft_code = code.clone();
+
+    // Nouveau vol propre, au sol, à l'heure prévue.
+    sim.0 = Simulation::new(crate::fleet::aircraft(&code), fdm::State::on_ground())
+        .with_weather(crate::default_weather());
+    *flight = crate::FlightInput::default();
+    *landing = crate::Landing::default();
+    clock.hours = p.hour as f32;
+    next.set(AppState::Flight);
 }
 
 fn update_mission_page(
@@ -562,7 +881,11 @@ fn track_mission(
     am.prev_ground = on_ground;
 }
 
-fn update_mission_hud(am: Res<ActiveMission>, mut q: Query<&mut Text, With<MissionHud>>) {
+fn update_mission_hud(
+    am: Res<ActiveMission>,
+    mut q: Query<(&mut Text, &Parent), With<MissionHud>>,
+    mut panels: Query<&mut Node>,
+) {
     let s = if am.active && !am.finished {
         if let Some(idx) = am.idx {
             let m = missions()[idx].clone();
@@ -578,9 +901,16 @@ fn update_mission_hud(am: Res<ActiveMission>, mut q: Query<&mut Text, With<Missi
     } else {
         String::new()
     };
-    for mut t in &mut q {
+    for (mut t, parent) in &mut q {
         if t.0 != s {
             t.0 = s.clone();
+        }
+        // Pas de mission (vol libre) : le panneau disparaît au lieu de rester vide.
+        if let Ok(mut node) = panels.get_mut(parent.get()) {
+            let d = if s.is_empty() { Display::None } else { Display::Flex };
+            if node.display != d {
+                node.display = d;
+            }
         }
     }
 }

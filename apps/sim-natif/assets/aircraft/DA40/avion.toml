@@ -1,0 +1,72 @@
+# Diamond DA40 — Monomoteur composite moderne, plus fin et plus rapide en croisière.
+# Format : voir crates/fdm/src/fichier.rs. Unités SI (kg, m, m², N, m/s, rad).
+# Valeurs approchées, réglées pour un vol crédible (pas des données constructeur).
+# Ajouter un avion = copier ce dossier, changer le code et les valeurs : aucune ligne de Rust.
+
+[identite]
+code = "DA40"
+nom = "Diamond DA40"
+
+[masse]
+masse_kg = 1150.0          # masse à vide + équipage, sans carburant
+ixx = 1300.0               # inerties (kg·m²) : roulis, tangage, lacet
+iyy = 1800.0
+izz = 2600.0
+
+[geometrie]
+surface_alaire_m2 = 13.5
+envergure_m = 11.6
+corde_m = 1.16
+
+[portance]                  # CL = cl0 + cl_alpha·α + cl_q·q̂ + cl_de·δe
+cl0 = 0.25
+cl_alpha = 5.3
+cl_q = 3.9
+cl_de = 0.43
+incidence_decrochage_rad = 0.3   # ≈ 17.2°
+
+[trainee]                   # CD = cd0 + k·CL²
+cd0 = 0.022
+k = 0.045
+
+[lateral]                   # CY = cy_beta·β + cy_dr·δr
+cy_beta = -0.31
+cy_dr = 0.187
+
+[tangage]                   # Cm = cm0 + cm_alpha·α + cm_q·q̂ + cm_de·δe (cm_alpha < 0 : stable)
+cm0 = 0.04
+cm_alpha = -0.89
+cm_q = -12.4
+cm_de = -1.28
+
+[roulis]                    # Cl = clb·β + clp·p̂ + cl_da·δa
+clb = -0.089
+clp = -0.47
+cl_da = 0.178
+
+[lacet]                     # Cn = cnb·β + cnr·r̂ + cn_dr·δr + cn_da·δa
+cnb = 0.065
+cnr = -0.099
+cn_dr = -0.0657
+cn_da = -0.053
+
+[moteur]                    # hélice à pas fixe : poussée qui décroît avec la vitesse
+poussee_max_n = 2800.0
+vitesse_poussee_nulle_ms = 210.0
+
+[volets]                    # gains à pleins volets
+gain_cl = 0.8
+gain_cd = 0.07
+
+[train]
+# [x avant, y droite, z bas] en m : roulette de nez, principal gauche, principal droit
+points = [[1.1, 0.0, 1.5], [-0.5, -1.2, 1.5], [-0.5, 1.2, 1.5]]
+raideur_n_m = 150000.0
+amortissement_ns_m = 12000.0
+frottement_roulement = 0.04
+frottement_freinage = 0.5
+frottement_lateral = 0.8
+
+[carburant]
+capacite_l = 148.0
+consommation_plein_gaz_lph = 30.0

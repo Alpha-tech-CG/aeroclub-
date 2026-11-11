@@ -244,6 +244,46 @@ pub enum AuthStatus {
     Failed,
 }
 
+/// Synthèse du carnet de vol (GET /api/me/flights/stats).
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct FlightStatsDto {
+    pub flights: i64,
+    pub total_hours: f64,
+    #[serde(default)]
+    pub best_landing_fpm: Option<f64>,
+    pub scenarios_completed: i64,
+}
+
+/// Un vol du carnet (GET /api/me/flights).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlightLogDto {
+    pub aircraft_code: String,
+    #[serde(default)]
+    pub scenario_code: Option<String>,
+    pub duration_minutes: f64,
+    #[serde(default)]
+    pub landing_sink_fpm: Option<f64>,
+    #[serde(default)]
+    pub at: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct CarnetData {
+    pub stats: FlightStatsDto,
+    pub flights: Vec<FlightLogDto>,
+}
+
+/// État du chargement du carnet de vol.
+#[derive(Debug, Clone)]
+pub enum CarnetState {
+    Idle,
+    Loading,
+    Ready(CarnetData),
+    Error,
+}
+
 /// Session auprès du backend : jeton JWT + progression, sur threads dédiés.
 #[derive(Resource, Clone)]
 pub struct Session {
@@ -252,6 +292,8 @@ pub struct Session {
     username: Arc<Mutex<String>>,
     syllabus_pct: Arc<Mutex<Option<i32>>>,
     status: Arc<Mutex<AuthStatus>>,
+    auth_error: Arc<Mutex<String>>,
+    carnet: Arc<Mutex<CarnetState>>,
 }
 
 impl Session {
@@ -266,16 +308,86 @@ impl Session {
             username: Arc::new(Mutex::new(String::new())),
             syllabus_pct: Arc::new(Mutex::new(None)),
             status: Arc::new(Mutex::new(AuthStatus::Idle)),
+            auth_error: Arc::new(Mutex::new(String::new())),
+            carnet: Arc::new(Mutex::new(CarnetState::Idle)),
         };
         if let (Ok(u), Ok(p)) = (std::env::var("ACADEMIE_USER"), std::env::var("ACADEMIE_PASS")) {
-            s.spawn_auth(u, p);
+            s.spawn_auth(u, p, AuthMode::Login);
         }
         s
     }
 
-    /// Lance une authentification (login ; crée le compte s'il n'existe pas).
+    /// Déconnexion locale : oublie le jeton et les données de l'élève.
+    pub fn logout(&self) {
+        if let Ok(mut t) = self.token.lock() {
+            *t = None;
+        }
+        if let Ok(mut u) = self.username.lock() {
+            u.clear();
+        }
+        if let Ok(mut p) = self.syllabus_pct.lock() {
+            *p = None;
+        }
+        if let Ok(mut s) = self.status.lock() {
+            *s = AuthStatus::Idle;
+        }
+        if let Ok(mut c) = self.carnet.lock() {
+            *c = CarnetState::Idle;
+        }
+    }
+
+    /// Charge le carnet de vol (synthèse + vols) en tâche de fond.
+    pub fn fetch_carnet(&self) {
+        let Some(tok) = self.token.lock().ok().and_then(|t| t.clone()) else {
+            return;
+        };
+        let (base, slot, syl) = (self.base.clone(), self.carnet.clone(), self.syllabus_pct.clone());
+        if let Ok(mut c) = slot.lock() {
+            *c = CarnetState::Loading;
+        }
+        thread::spawn(move || {
+            let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(4)).build();
+            let auth = format!("Bearer {tok}");
+            let stats = agent
+                .get(&format!("{base}/api/me/flights/stats"))
+                .set("Authorization", &auth)
+                .call()
+                .ok()
+                .and_then(|r| r.into_json::<FlightStatsDto>().ok());
+            let flights = agent
+                .get(&format!("{base}/api/me/flights"))
+                .set("Authorization", &auth)
+                .call()
+                .ok()
+                .and_then(|r| r.into_json::<Vec<FlightLogDto>>().ok());
+            let state = match (stats, flights) {
+                (Some(stats), Some(flights)) => CarnetState::Ready(CarnetData { stats, flights }),
+                _ => CarnetState::Error,
+            };
+            if let Ok(mut c) = slot.lock() {
+                *c = state;
+            }
+            if let Some(p) = fetch_syllabus_pct(&base, &tok) {
+                if let Ok(mut sp) = syl.lock() {
+                    *sp = Some(p);
+                }
+            }
+        });
+    }
+
+    /// Instantané de l'état du carnet de vol.
+    pub fn carnet(&self) -> CarnetState {
+        self.carnet.lock().map(|c| c.clone()).unwrap_or(CarnetState::Idle)
+    }
+
+    /// Lance une connexion (compte existant).
     pub fn login(&self, user: &str, pass: &str) {
-        self.spawn_auth(user.to_string(), pass.to_string());
+        self.spawn_auth(user.to_string(), pass.to_string(), AuthMode::Login);
+    }
+
+    /// Lance une création de compte élève.
+    pub fn register(&self, user: &str, pass: &str) {
+        self.spawn_auth(user.to_string(), pass.to_string(), AuthMode::Register);
     }
 
     /// État de la dernière tentative d'authentification.
@@ -283,19 +395,34 @@ impl Session {
         self.status.lock().map(|s| *s).unwrap_or(AuthStatus::Idle)
     }
 
-    fn spawn_auth(&self, user: String, pass: String) {
+    /// Message de la dernière erreur d'authentification (vide sinon).
+    pub fn auth_error(&self) -> String {
+        self.auth_error.lock().map(|e| e.clone()).unwrap_or_default()
+    }
+
+    fn spawn_auth(&self, user: String, pass: String, mode: AuthMode) {
         let base = self.base.clone();
-        let (token, uname, syl, status) = (
+        let (token, uname, syl, status, err) = (
             self.token.clone(),
             self.username.clone(),
             self.syllabus_pct.clone(),
             self.status.clone(),
+            self.auth_error.clone(),
         );
         if let Ok(mut st) = status.lock() {
             *st = AuthStatus::Pending;
         }
+        if let Ok(mut e) = err.lock() {
+            e.clear();
+        }
         thread::spawn(move || {
-            if let Some((tok, name)) = authenticate(&base, &user, &pass) {
+            let result = authenticate(&base, &user, &pass, mode);
+            if let Err(msg) = &result {
+                if let Ok(mut e) = err.lock() {
+                    *e = msg.clone();
+                }
+            }
+            if let Ok((tok, name)) = result {
                 if let Ok(mut t) = token.lock() {
                     *t = Some(tok.clone());
                 }
@@ -372,21 +499,38 @@ impl Session {
     }
 }
 
-/// Login, ou création de compte si le login échoue. Renvoie (jeton, nom).
-fn authenticate(base: &str, user: &str, pass: &str) -> Option<(String, String)> {
-    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(4)).build();
+/// Connexion (`Login`) ou création de compte (`Register`) — deux actions
+/// distinctes, comme sur les pages « Se connecter » / « Créer un compte ».
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AuthMode {
+    Login,
+    Register,
+}
+
+/// Appelle /api/auth/login ou /api/auth/register. Renvoie (jeton, nom) ou un
+/// message d'erreur lisible par l'élève.
+fn authenticate(base: &str, user: &str, pass: &str, mode: AuthMode) -> Result<(String, String), String> {
+    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(5)).build();
     let creds = Creds { username: user.to_string(), password: pass.to_string() };
-    if let Ok(resp) = agent.post(&format!("{base}/api/auth/login")).send_json(&creds) {
-        if let Ok(a) = resp.into_json::<AuthResp>() {
-            return Some((a.token, a.username.unwrap_or_else(|| user.to_string())));
-        }
+    let path = match mode {
+        AuthMode::Login => "login",
+        AuthMode::Register => "register",
+    };
+    match agent.post(&format!("{base}/api/auth/{path}")).send_json(&creds) {
+        Ok(resp) => resp
+            .into_json::<AuthResp>()
+            .map(|a| (a.token, a.username.unwrap_or_else(|| user.to_string())))
+            .map_err(|_| "Réponse du serveur illisible.".to_string()),
+        Err(ureq::Error::Status(code, _)) => Err(match (mode, code) {
+            (AuthMode::Login, 400 | 401 | 403) => "Identifiant ou mot de passe incorrect.".into(),
+            (AuthMode::Register, 409) => "Cet identifiant est déjà pris.".into(),
+            (AuthMode::Register, 400) => {
+                "Identifiant : 3 à 40 caractères · mot de passe : 8 caractères minimum.".into()
+            }
+            _ => format!("Le serveur a refusé la demande (code {code})."),
+        }),
+        Err(_) => Err("Serveur injoignable — vous pouvez continuer en invité.".into()),
     }
-    if let Ok(resp) = agent.post(&format!("{base}/api/auth/register")).send_json(&creds) {
-        if let Ok(a) = resp.into_json::<AuthResp>() {
-            return Some((a.token, a.username.unwrap_or_else(|| user.to_string())));
-        }
-    }
-    None
 }
 
 fn fetch_syllabus_pct(base: &str, token: &str) -> Option<i32> {

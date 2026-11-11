@@ -92,34 +92,53 @@ cargo run -p sim-app   # ancien client macroquad (léger, compile vite)
 | Interrupteur général (master) | M |
 | Trim (piqueur / cabreur) | [ / ] |
 | Calage altimétrique QNH | , / . |
-| Pause | Échap |
+| Menu pause (reprendre / menu principal) | Échap |
 
 *(Démarrage à l'arrêt sur la piste, frein de parking serré : Z pour les gaz, puis ↓ pour cabrer.)*
 
-## Écran de sélection (au lancement)
+## Navigation : une page à la fois
 
-Au démarrage, un menu liste les **avions** et **scénarios** du catalogue
-(récupérés du backend, ou liste locale par défaut en mode hors ligne). On choisit
-avec **↑/↓** (avion) et **←/→** (scénario), puis **Entrée** lance le vol. Tant
-que le menu est ouvert, les commandes et la physique sont gelées ; l'avion et le
-scénario choisis s'affichent ensuite au HUD.
+L'interface est faite de **pages distinctes** (un état Bevy par page, créée en
+entrant et détruite en sortant, fond opaque) — jamais deux écrans superposés.
+Le HUD et les instruments n'existent que pendant le vol. **Échap** revient
+toujours à la page précédente.
 
-## Salle de classe (formation, dans le jeu)
+```text
+Accueil ─► Connexion / Création de compte (ou invité)
+                │
+                ▼
+             Menu principal ─┬─ Voler ──► Préparation du vol ──► Vol ◄─► Pause
+                             ├─ Formation (programme ► leçon ► quiz ► résultat)
+                             ├─ Carnet de vol
+                             ├─ Options (son, compte, rappel des commandes)
+                             └─ Quitter
+```
 
-La touche **T** ouvre la **salle de classe** : le programme (leçons par module,
-servies par le backend ou en secours local hors ligne), la lecture du cours avec
-l'exercice pratique lié, et un **quiz jouable** (**Entrée** pour le lancer,
-touches **1–4** pour répondre, correction et note immédiates, seuil 70 %).
-Objectif : apprendre la théorie et voler au même endroit — tout dans le jeu.
+- **Accueil** (« APV Flight Academy », comme les pages web) : bandeau station
+  FCBB, en-tête, photo cockpit, boutons *Commencer gratuitement* / *J'ai déjà un
+  compte*, chiffres clés. Souris ou clavier (Entrée : connexion, N : nouveau
+  compte, G : invité).
+- **Connexion** et **Création de compte** : deux pages distinctes (carte
+  scindée photo | formulaire), souris ou clavier (Tab change de champ, Entrée
+  valide, Échap revient à l'accueil). Messages d'erreur précis (identifiant
+  déjà pris, mot de passe trop court, serveur injoignable…). La pastille
+  indique l'état réel du serveur.
+  Auto-login de dev possible avec `ACADEMIE_USER` + `ACADEMIE_PASS` ; ouvrir
+  directement une page : `ACADEMIE_PAGE=connexion` ou `inscription`.
+- **Préparation du vol** : ↑/↓ avion, ←/→ scénario (catalogue du serveur ou
+  local hors ligne), Entrée décolle avec un vol remis à zéro.
+- **Formation** (salle de classe) : programme par module, lecture du cours avec
+  l'exercice pratique lié, **quiz** (touches 1–4, seuil 70 %).
+- **Carnet de vol** : synthèse (vols, heures, meilleur poser, scénarios, % du
+  cursus) et derniers vols — pour un élève connecté.
 
-**Connexion & progression** : au lancement, un **écran de login** demande
-l'identifiant et le mot de passe (Tab change de champ, Entrée se connecte — le
-compte est créé s'il n'existe pas, **Échap** = jouer en invité). Pour un
-auto-login de dev, définir `ACADEMIE_USER` + `ACADEMIE_PASS` dans l'environnement.
 Une fois connecté, chaque **vol** (à l'atterrissage) et chaque **quiz** sont
-envoyés au backend, et l'en-tête de la salle de classe affiche l'élève et son
-**% d'avancement**. Sans backend / en invité, le jeu reste jouable (progression
+envoyés au backend. En invité / sans backend, le jeu reste jouable (progression
 non enregistrée).
+
+Polices : **Inter** (pages) et **FiraMono** (HUD), sous licence SIL OFL 1.1,
+embarquées dans le binaire (voir `crates/sim-bevy/assets/fonts/`). La police par
+défaut de Bevy ne couvrait que l'ASCII : les accents s'affichaient en carrés.
 
 ## Liaison backend (optionnelle)
 

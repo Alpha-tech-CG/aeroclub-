@@ -148,11 +148,12 @@ impl Plugin for PagesPlugin {
             fonts.add(inter)
         };
 
-        // Page de départ : l'accueil, sauf ACADEMIE_PAGE=connexion|inscription (dev).
+        // Page de départ : l'accueil, sauf ACADEMIE_PAGE=connexion|inscription|code|tableau (dev).
         let initial = match std::env::var("ACADEMIE_PAGE").as_deref() {
             Ok("connexion") => AppState::Login,
             Ok("inscription") => AppState::Register,
             Ok("code") => AppState::Verify,
+            Ok("tableau") => AppState::MainMenu,
             _ => AppState::Accueil,
         };
         app.insert_resource(UiFonts { ui })
@@ -165,6 +166,7 @@ impl Plugin for PagesPlugin {
             .init_resource::<MenuCursor>()
             .add_plugins(crate::portail::PortailPlugin)
             .add_plugins(crate::career::CareerPlugin)
+            .add_plugins(crate::dashboard::DashboardPlugin)
             .add_systems(OnEnter(AppState::Selection), enter_selection)
             .add_systems(OnEnter(AppState::Pause), enter_pause)
             .add_systems(OnEnter(AppState::Formation), enter_formation)
@@ -567,14 +569,14 @@ fn fallback_lessons() -> Vec<net::LessonDto> {
     ]
 }
 
-fn formation_lessons(backend: &net::Backend) -> Vec<net::LessonDto> {
+pub(crate) fn formation_lessons(backend: &net::Backend) -> Vec<net::LessonDto> {
     match &backend.status {
         net::BackendStatus::Online(d) if !d.lessons.is_empty() => d.lessons.clone(),
         _ => fallback_lessons(),
     }
 }
 
-fn module_label(m: &str) -> &str {
+pub(crate) fn module_label(m: &str) -> &str {
     match m {
         "AERODYNAMIQUE" => "Aérodynamique",
         "METEO" => "Météorologie",

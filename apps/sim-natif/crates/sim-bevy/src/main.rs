@@ -29,6 +29,7 @@ mod net;
 mod portail;
 mod pages;
 mod career;
+mod dashboard;
 
 use pages::AppState;
 
@@ -812,6 +813,7 @@ fn detect_landing(
     sel: Res<pages::Selection>,
     session: Res<net::Session>,
     mut landing: ResMut<Landing>,
+    mut career: ResMut<career::Career>,
 ) {
     let now = sim.0.telemetry.on_ground;
     if !now {
@@ -834,6 +836,8 @@ fn detect_landing(
                 (landing.air_secs / 60.0) as f64,
                 Some(sink as f64),
             );
+            // Carnet local (heures, vols, récence) : marche aussi hors ligne.
+            career.log_flight((landing.air_secs / 60.0) as f64);
         }
         landing.air_secs = 0.0;
     }

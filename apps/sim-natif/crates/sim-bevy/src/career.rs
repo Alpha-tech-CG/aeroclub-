@@ -18,16 +18,11 @@
 use std::fs;
 use std::path::PathBuf;
 
-use bevy::app::AppExit;
 use bevy::prelude::*;
 use fdm::{Aircraft, Simulation};
 use serde::{Deserialize, Serialize};
 
-use crate::net;
-use crate::pages::{
-    self, body_text, enter_pressed, menu_items, set_body, spawn_page, AppState, MenuCursor,
-    PageBody, UiFonts, ACCENT, BG, BORDER, CARD, MUTED, TEXT,
-};
+use crate::pages::{self, body_text, enter_pressed, set_body, spawn_page, AppState, PageBody, UiFonts, BORDER, TEXT};
 
 const M_TO_FT: f32 = 3.280_84;
 const MS_TO_KT: f32 = 1.943_84;
@@ -47,23 +42,104 @@ pub struct Career {
     pub credits: u32,
     /// Identifiants des missions déjà réussies (note ≥ 70).
     pub completed: Vec<String>,
+    /// XP gagnée par jour (jour = nombre de jours depuis le 1er janv. 1970),
+    /// pour le graphe « Logtime · XP » du tableau de bord.
+    #[serde(default)]
+    pub xp_log: Vec<(i64, u32)>,
+    /// Temps de vol cumulé (minutes).
+    #[serde(default)]
+    pub flight_minutes: f64,
+    /// Nombre de vols effectués (décollage → atterrissage).
+    #[serde(default)]
+    pub flights: u32,
+    /// Jours des atterrissages récents (pour la règle de récence : 3 atterrissages
+    /// dans les 90 derniers jours pour emmener des passagers).
+    #[serde(default)]
+    pub landing_days: Vec<i64>,
 }
 
 impl Default for Career {
     fn default() -> Self {
-        // Petit pécule de départ pour amorcer la carrière.
-        Self { xp: 0, credits: 150, completed: Vec::new() }
+        // On démarre à zéro : niveau 0, 0 crédit, aucun vol.
+        Self {
+            xp: 0,
+            credits: 0,
+            completed: Vec::new(),
+            xp_log: Vec::new(),
+            flight_minutes: 0.0,
+            flights: 0,
+            landing_days: Vec::new(),
+        }
     }
 }
 
 impl Career {
+    /// Niveau entier (0 au départ, +1 tous les `XP_PER_LEVEL`).
     pub fn level(&self) -> u32 {
-        1 + self.xp / XP_PER_LEVEL
+        self.xp / XP_PER_LEVEL
     }
 
-    /// XP acquise à l'intérieur du niveau courant et XP nécessaire au niveau.
-    fn level_progress(&self) -> (u32, u32) {
-        (self.xp % XP_PER_LEVEL, XP_PER_LEVEL)
+    /// Avancement dans le niveau courant, en pourcentage (0..100).
+    pub fn level_pct(&self) -> u32 {
+        (self.xp % XP_PER_LEVEL) * 100 / XP_PER_LEVEL
+    }
+
+    /// Note un vol terminé (appelé au toucher des roues) et l'enregistre.
+    pub fn log_flight(&mut self, minutes: f64) {
+        let today = today_epoch_day();
+        self.flight_minutes += minutes;
+        self.flights += 1;
+        self.landing_days.push(today);
+        self.landing_days.retain(|d| today - d < 90);
+        self.save();
+    }
+
+    /// Atterrissages des 90 derniers jours (récence).
+    pub fn recent_landings(&self) -> usize {
+        let today = today_epoch_day();
+        self.landing_days.iter().filter(|d| today - **d < 90).count()
+    }
+
+    /// Ids des missions réussies parmi `ids` (pour le radar des compétences).
+    pub fn has_completed(&self, id: &str) -> bool {
+        self.completed.iter().any(|c| c == id)
+    }
+
+    /// Nombre total de missions du catalogue.
+    pub fn mission_total(&self) -> usize {
+        missions().len()
+    }
+
+    /// Rang affiché à côté de la sphère verte.
+    pub fn rank(&self) -> &'static str {
+        match self.level() {
+            0..=1 => "Débutant",
+            2..=3 => "Cadet",
+            4..=6 => "Pilote",
+            _ => "Commandant",
+        }
+    }
+
+    /// Ajoute de l'XP et la note dans le journal du jour.
+    fn add_xp(&mut self, amount: u32) {
+        self.xp += amount;
+        let today = today_epoch_day();
+        match self.xp_log.iter_mut().find(|(d, _)| *d == today) {
+            Some((_, x)) => *x += amount,
+            None => self.xp_log.push((today, amount)),
+        }
+        // On ne garde que les 60 derniers jours.
+        self.xp_log.retain(|(d, _)| today - d < 60);
+    }
+
+    /// XP gagnée un jour donné.
+    pub fn xp_on(&self, day: i64) -> u32 {
+        self.xp_log.iter().filter(|(d, _)| *d == day).map(|(_, x)| *x).sum()
+    }
+
+    /// Nombre de missions encore à réussir.
+    pub fn pending_missions(&self) -> usize {
+        missions().iter().filter(|m| !self.completed.contains(&m.id)).count()
     }
 
     pub fn licence(&self) -> &'static str {
@@ -102,6 +178,30 @@ fn data_dir() -> PathBuf {
 
 fn save_file() -> PathBuf {
     data_dir().join("career.json")
+}
+
+/// Jour courant (UTC) en nombre de jours depuis le 1er janvier 1970.
+pub fn today_epoch_day() -> i64 {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    secs.div_euclid(86_400)
+}
+
+/// Convertit un jour (depuis 1970) en date civile (année, mois, jour).
+/// Algorithme « days_from_civil » inverse de H. Hinnant.
+pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    (y, m, d)
 }
 
 // ===========================================================================
@@ -244,12 +344,7 @@ impl Plugin for CareerPlugin {
         app.insert_resource(Career::load())
             .init_resource::<ActiveMission>()
             .init_resource::<MissionCursor>()
-            // Tableau de bord (hub).
-            .add_systems(OnEnter(AppState::MainMenu), enter_dashboard)
-            .add_systems(
-                Update,
-                (dashboard_input, update_dashboard).chain().run_if(in_state(AppState::MainMenu)),
-            )
+            // (Le tableau de bord lui-même est dans `dashboard.rs`.)
             // Vol encadré : briefing.
             .add_systems(OnEnter(AppState::Mission), enter_mission)
             .add_systems(
@@ -268,188 +363,6 @@ impl Plugin for CareerPlugin {
                 Update,
                 (debrief_input, update_debrief).chain().run_if(in_state(AppState::Debrief)),
             );
-    }
-}
-
-// ===========================================================================
-// Tableau de bord (hub) : menu burger + profil.
-// ===========================================================================
-const ACTIVITIES: [&str; 6] = [
-    "Vol encadré",
-    "Cours théoriques",
-    "Vol libre",
-    "Carnet de vol",
-    "Options",
-    "Quitter",
-];
-const ACT_DESC: [&str; 6] = [
-    "Missions guidées avec objectifs et note. Gagne de l'XP et des crédits.",
-    "Salle de classe : cours puis quiz de validation du cursus.",
-    "Choisir librement un avion et un scénario, puis décoller.",
-    "Tes vols enregistrés et ton avancement dans le cursus.",
-    "Son, compte élève et rappel des commandes.",
-    "Fermer le simulateur.",
-];
-
-#[derive(Component)]
-struct DashProfile;
-
-fn enter_dashboard(mut commands: Commands, fonts: Res<UiFonts>, mut cursor: ResMut<MenuCursor>) {
-    cursor.index = 0;
-    let ui = fonts.ui.clone();
-    let font = |size: f32| TextFont { font: ui.clone(), font_size: size, ..default() };
-
-    commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                row_gap: Val::Px(14.0),
-                ..default()
-            },
-            BackgroundColor(BG),
-            StateScoped(AppState::MainMenu),
-        ))
-        .with_children(|root| {
-            root.spawn((Text::new("ACADÉMIE DE PILOTAGE"), font(15.0), TextColor(ACCENT)));
-            root.spawn((Text::new("Tableau de bord"), font(36.0), TextColor(TEXT)));
-
-            // Deux colonnes : menu burger (gauche) + profil (droite).
-            root.spawn(Node {
-                width: Val::Px(960.0),
-                column_gap: Val::Px(20.0),
-                ..default()
-            })
-            .with_children(|row| {
-                // Colonne menu.
-                row.spawn((
-                    Node {
-                        width: Val::Px(360.0),
-                        min_height: Val::Px(320.0),
-                        padding: UiRect::all(Val::Px(26.0)),
-                        flex_direction: FlexDirection::Column,
-                        row_gap: Val::Px(14.0),
-                        border: UiRect::all(Val::Px(1.0)),
-                        ..default()
-                    },
-                    BackgroundColor(CARD),
-                    BorderColor(BORDER),
-                    BorderRadius::all(Val::Px(14.0)),
-                ))
-                .with_children(|col| {
-                    col.spawn((Text::new("☰   MENU PILOTE"), font(16.0), TextColor(MUTED)));
-                    col.spawn(Node { height: Val::Px(4.0), ..default() });
-                    menu_items(col, &ui, &ACTIVITIES);
-                });
-
-                // Colonne profil.
-                row.spawn((
-                    Node {
-                        flex_grow: 1.0,
-                        min_height: Val::Px(320.0),
-                        padding: UiRect::all(Val::Px(26.0)),
-                        flex_direction: FlexDirection::Column,
-                        row_gap: Val::Px(10.0),
-                        border: UiRect::all(Val::Px(1.0)),
-                        ..default()
-                    },
-                    BackgroundColor(CARD),
-                    BorderColor(BORDER),
-                    BorderRadius::all(Val::Px(14.0)),
-                ))
-                .with_children(|col| {
-                    col.spawn((Text::new("PROFIL"), font(16.0), TextColor(ACCENT)));
-                    col.spawn((Text::new(""), font(18.0), TextColor(TEXT), DashProfile));
-                    col.spawn(Node { flex_grow: 1.0, ..default() });
-                    col.spawn((Text::new(""), font(15.0), TextColor(MUTED), PageBody));
-                });
-            });
-
-            root.spawn((
-                Text::new("↑ / ↓ : choisir   ·   Entrée : valider"),
-                font(14.0),
-                TextColor(MUTED),
-            ));
-        });
-}
-
-fn dashboard_input(
-    keys: Res<ButtonInput<KeyCode>>,
-    mut cursor: ResMut<MenuCursor>,
-    mut next: ResMut<NextState<AppState>>,
-    mut exit: EventWriter<AppExit>,
-) {
-    let n = ACTIVITIES.len();
-    if keys.just_pressed(KeyCode::ArrowDown) {
-        cursor.index = (cursor.index + 1) % n;
-    }
-    if keys.just_pressed(KeyCode::ArrowUp) {
-        cursor.index = (cursor.index + n - 1) % n;
-    }
-    if enter_pressed(&keys) {
-        match cursor.index {
-            0 => next.set(AppState::Mission),
-            1 => next.set(AppState::Formation),
-            2 => next.set(AppState::Selection),
-            3 => next.set(AppState::Carnet),
-            4 => next.set(AppState::Options),
-            _ => {
-                exit.send(AppExit::Success);
-            }
-        }
-    }
-}
-
-fn update_dashboard(
-    career: Res<Career>,
-    session: Res<net::Session>,
-    cursor: Res<MenuCursor>,
-    mut profile: Query<&mut Text, (With<DashProfile>, Without<PageBody>)>,
-    mut desc: Query<&mut Text, (With<PageBody>, Without<DashProfile>)>,
-) {
-    let name = if session.is_authed() {
-        session.username()
-    } else {
-        "Invité (progression locale)".to_string()
-    };
-    let (within, span) = career.level_progress();
-    let filled = (within * 20 / span.max(1)) as usize;
-    let bar: String = "█".repeat(filled) + &"░".repeat(20 - filled);
-    let next_mission = missions()
-        .into_iter()
-        .find(|m| !career.completed.contains(&m.id))
-        .map(|m| m.title)
-        .unwrap_or_else(|| "Toutes validées 🎉".to_string());
-    let cursus = session.syllabus_pct().map(|p| format!("{p} %")).unwrap_or_else(|| "—".to_string());
-
-    let s = format!(
-        "Pilote : {}\nLicence : {}\n\nNiveau {}\n{}   {} / {} XP\n\nCrédits : {}\nMissions réussies : {}\nCursus théorique : {}\n\nProchaine mission : {}",
-        name,
-        career.licence(),
-        career.level(),
-        bar,
-        within,
-        span,
-        career.credits,
-        career.completed.len(),
-        cursus,
-        next_mission,
-    );
-    for mut t in &mut profile {
-        if t.0 != s {
-            t.0 = s.clone();
-        }
-    }
-
-    let d = ACT_DESC[cursor.index.min(ACT_DESC.len() - 1)].to_string();
-    for mut t in &mut desc {
-        if t.0 != d {
-            t.0 = d.clone();
-        }
     }
 }
 
@@ -720,7 +633,7 @@ fn finalize_mission(am: &mut ActiveMission, career: &mut Career, m: &Mission, si
     let base_credits = if first { m.reward_credits } else { m.reward_credits / 5 };
     let gained_credits = base_credits * note / 100;
 
-    career.xp += gained_xp;
+    career.add_xp(gained_xp);
     career.credits += gained_credits;
     if note >= 70 && !career.completed.contains(&m.id) {
         career.completed.push(m.id.clone());

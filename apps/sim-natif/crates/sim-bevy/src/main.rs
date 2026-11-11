@@ -28,6 +28,7 @@ use std::time::Duration;
 mod net;
 mod portail;
 mod pages;
+mod career;
 
 use pages::AppState;
 

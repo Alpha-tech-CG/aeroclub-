@@ -16,7 +16,6 @@
 //! ```
 //! Échap revient toujours à la page précédente.
 
-use bevy::app::AppExit;
 use bevy::prelude::*;
 use fdm::{Aircraft, Simulation};
 
@@ -34,11 +33,16 @@ pub enum AppState {
     Register,
     /// Saisie du code de confirmation reçu par e-mail ou SMS.
     Verify,
+    /// Tableau de bord du pilote (hub) : menu burger + profil (carrière).
     MainMenu,
     Selection,
     Flight,
     Pause,
     Formation,
+    /// Choix et briefing d'un vol encadré (mission à objectifs) — voir `career.rs`.
+    Mission,
+    /// Débriefing d'une mission : note + récompenses — voir `career.rs`.
+    Debrief,
     Carnet,
     Options,
 }
@@ -97,13 +101,13 @@ struct Formation {
 
 /// Élément sélectionné dans les pages de type menu.
 #[derive(Resource, Default)]
-struct MenuCursor {
-    index: usize,
+pub(crate) struct MenuCursor {
+    pub index: usize,
 }
 
 /// Texte principal (dynamique) de la page courante.
 #[derive(Component)]
-struct PageBody;
+pub(crate) struct PageBody;
 
 /// Ligne d'état sous le titre (élève connecté, serveur…).
 #[derive(Component)]
@@ -116,12 +120,12 @@ struct MenuItem {
     label: String,
 }
 
-const BG: Color = Color::srgb(0.035, 0.05, 0.085);
-const CARD: Color = Color::srgb(0.075, 0.10, 0.16);
-const BORDER: Color = Color::srgb(0.17, 0.24, 0.36);
-const TEXT: Color = Color::srgb(0.93, 0.95, 0.98);
-const MUTED: Color = Color::srgb(0.58, 0.64, 0.74);
-const ACCENT: Color = Color::srgb(0.36, 0.70, 1.0);
+pub(crate) const BG: Color = Color::srgb(0.035, 0.05, 0.085);
+pub(crate) const CARD: Color = Color::srgb(0.075, 0.10, 0.16);
+pub(crate) const BORDER: Color = Color::srgb(0.17, 0.24, 0.36);
+pub(crate) const TEXT: Color = Color::srgb(0.93, 0.95, 0.98);
+pub(crate) const MUTED: Color = Color::srgb(0.58, 0.64, 0.74);
+pub(crate) const ACCENT: Color = Color::srgb(0.36, 0.70, 1.0);
 
 // ---------------------------------------------------------------------------
 // Plugin.
@@ -160,17 +164,13 @@ impl Plugin for PagesPlugin {
             .init_resource::<Formation>()
             .init_resource::<MenuCursor>()
             .add_plugins(crate::portail::PortailPlugin)
-            .add_systems(OnEnter(AppState::MainMenu), enter_main_menu)
+            .add_plugins(crate::career::CareerPlugin)
             .add_systems(OnEnter(AppState::Selection), enter_selection)
             .add_systems(OnEnter(AppState::Pause), enter_pause)
             .add_systems(OnEnter(AppState::Formation), enter_formation)
             .add_systems(OnEnter(AppState::Carnet), enter_carnet)
             .add_systems(OnEnter(AppState::Options), enter_options)
             .add_systems(Update, (track_in_flight, update_subtitle, highlight_menu))
-            .add_systems(
-                Update,
-                (main_menu_input, update_main_menu_desc).chain().run_if(in_state(AppState::MainMenu)),
-            )
             .add_systems(
                 Update,
                 (selection_input, update_selection_page).chain().run_if(in_state(AppState::Selection)),
@@ -190,7 +190,7 @@ impl Plugin for PagesPlugin {
 // Cadre commun d'une page : fond opaque plein écran, titre, ligne d'état,
 // carte centrale (contenu), aide en bas.
 // ---------------------------------------------------------------------------
-fn spawn_page(
+pub(crate) fn spawn_page(
     commands: &mut Commands,
     fonts: &UiFonts,
     state: AppState,
@@ -238,7 +238,7 @@ fn spawn_page(
         });
 }
 
-fn body_text(p: &mut ChildBuilder, ui: &Handle<Font>, size: f32) {
+pub(crate) fn body_text(p: &mut ChildBuilder, ui: &Handle<Font>, size: f32) {
     p.spawn((
         Text::new(""),
         TextFont { font: ui.clone(), font_size: size, ..default() },
@@ -247,7 +247,7 @@ fn body_text(p: &mut ChildBuilder, ui: &Handle<Font>, size: f32) {
     ));
 }
 
-fn menu_items(p: &mut ChildBuilder, ui: &Handle<Font>, labels: &[&str]) {
+pub(crate) fn menu_items(p: &mut ChildBuilder, ui: &Handle<Font>, labels: &[&str]) {
     for (i, label) in labels.iter().enumerate() {
         p.spawn((
             Text::new(*label),
@@ -259,7 +259,7 @@ fn menu_items(p: &mut ChildBuilder, ui: &Handle<Font>, labels: &[&str]) {
 }
 
 /// N'écrit le texte que s'il a changé (évite de refaire la mise en page).
-fn set_body(q: &mut Query<&mut Text, With<PageBody>>, s: String) {
+pub(crate) fn set_body(q: &mut Query<&mut Text, With<PageBody>>, s: String) {
     for mut t in q.iter_mut() {
         if t.0 != s {
             t.0 = s.clone();
@@ -277,11 +277,11 @@ fn nav(keys: &ButtonInput<KeyCode>, cursor: &mut MenuCursor, n: usize) {
     }
 }
 
-fn enter_pressed(keys: &ButtonInput<KeyCode>) -> bool {
+pub(crate) fn enter_pressed(keys: &ButtonInput<KeyCode>) -> bool {
     keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter)
 }
 
-fn decimal(x: f64, digits: usize) -> String {
+pub(crate) fn decimal(x: f64, digits: usize) -> String {
     format!("{x:.digits$}").replace('.', ",")
 }
 
@@ -326,65 +326,6 @@ fn highlight_menu(cursor: Res<MenuCursor>, mut q: Query<(&MenuItem, &mut Text, &
             color.0 = c;
         }
     }
-}
-
-// ---------------------------------------------------------------------------
-// Page : Menu principal.
-// ---------------------------------------------------------------------------
-const MAIN_ITEMS: [&str; 5] = ["Voler", "Formation", "Carnet de vol", "Options", "Quitter"];
-const MAIN_DESC: [&str; 5] = [
-    "Choisir un avion et un scénario, puis décoller.",
-    "Cours théoriques en salle de classe et quiz de validation.",
-    "Tes vols enregistrés et ton avancement dans le cursus.",
-    "Son, compte élève et rappel des commandes.",
-    "Fermer le simulateur.",
-];
-
-fn enter_main_menu(mut commands: Commands, fonts: Res<UiFonts>, mut cursor: ResMut<MenuCursor>) {
-    cursor.index = 0;
-    let ui = fonts.ui.clone();
-    spawn_page(
-        &mut commands,
-        &fonts,
-        AppState::MainMenu,
-        "Menu principal",
-        "↑ / ↓ : choisir   ·   Entrée : valider",
-        |p| {
-            menu_items(p, &ui, &MAIN_ITEMS);
-            p.spawn(Node { height: Val::Px(14.0), ..default() });
-            p.spawn((
-                Text::new(""),
-                TextFont { font: ui.clone(), font_size: 17.0, ..default() },
-                TextColor(MUTED),
-                PageBody,
-            ));
-        },
-    );
-}
-
-fn main_menu_input(
-    keys: Res<ButtonInput<KeyCode>>,
-    mut cursor: ResMut<MenuCursor>,
-    mut next: ResMut<NextState<AppState>>,
-    mut exit: EventWriter<AppExit>,
-) {
-    nav(&keys, &mut cursor, MAIN_ITEMS.len());
-    if enter_pressed(&keys) {
-        match cursor.index {
-            0 => next.set(AppState::Selection),
-            1 => next.set(AppState::Formation),
-            2 => next.set(AppState::Carnet),
-            3 => next.set(AppState::Options),
-            _ => {
-                exit.send(AppExit::Success);
-            }
-        }
-    }
-}
-
-fn update_main_menu_desc(cursor: Res<MenuCursor>, mut q: Query<&mut Text, With<PageBody>>) {
-    let i = cursor.index.min(MAIN_DESC.len() - 1);
-    set_body(&mut q, MAIN_DESC[i].to_string());
 }
 
 // ---------------------------------------------------------------------------

@@ -1,0 +1,820 @@
+# Game Design Document — Simulateur de vol école
+
+## 1. Vision du jeu
+
+Créer un simulateur de vol PC original, réaliste, téléchargeable et jouable hors ligne.
+
+Le joueur commence comme élève pilote, progresse à travers des cours théoriques, des vols encadrés, des quiz, des plans de vol et des challenges. Il peut ensuite voler librement, acheter du carburant, débloquer des avions et participer à des compétitions.
+
+Le jeu doit être :
+
+- Immersif.
+- Progressif.
+- Réaliste sans être inaccessible.
+- Optimisé pour PC moyens.
+- Jouable hors ligne.
+- Extensible par packs régionaux et avions.
+- Orienté carrière, formation et compétition.
+
+## 2. Boucle de gameplay principale
+
+```text
+Menu / connexion
+        ↓
+Dashboard aéroport
+        ↓
+Choisir une activité
+        ↓
+┌────────────────────────────┐
+│ Cours théorique            │
+│ Vol encadré                │
+│ Vol libre                  │
+│ Challenges                 │
+│ Hangar / avions            │
+│ Paramètres                 │
+└────────────────────────────┘
+        ↓
+Récompenses / XP / argent / licences
+        ↓
+Progression du pilote
+```
+
+## 3. Structure des écrans
+
+### 3.1 Écran de démarrage
+
+Au lancement du jeu :
+
+1. Logo du studio.
+2. Générique cinématique.
+3. Fond animé : aéroport, avions, lever de soleil, météo dynamique.
+4. Bouton “Se connecter”.
+5. Bouton “Jouer hors ligne”.
+6. Version du jeu.
+7. Chargement des données locales.
+
+Le joueur peut choisir :
+
+- Se connecter à un compte.
+- Jouer en mode hors ligne.
+- Créer un profil local.
+
+### 3.2 Dashboard principal
+
+Après connexion, le joueur arrive dans un **hub 3D** : un aéroport vivant.
+
+Au premier plan :
+
+- Personnage du joueur.
+- Avion actuel.
+- Heures de vol.
+- Niveau.
+- Argent / crédits.
+- Licence en cours.
+- Prochaine mission.
+- Progression.
+
+En arrière-plan :
+
+- Aéroport animé.
+- Avions qui décollent et atterrissent.
+- Trafic au sol.
+- Passagers, bagages, véhicules.
+- Météo dynamique.
+- Cycle jour/nuit.
+- Sons d’aéroport.
+
+Le joueur peut se déplacer librement dans le hub, comme dans un petit monde 3D.
+
+### 3.3 Menu latéral
+
+Une barre de menu apparaît sur la gauche, style menu burger.
+
+Elle contient :
+
+- Accueil.
+- Cours théoriques.
+- Vols encadrés.
+- Vol libre.
+- Challenges.
+- Hangar.
+- Progression.
+- Boutique.
+- Carte.
+- Paramètres.
+- Profil.
+- Quitter.
+
+Le menu doit être accessible à tout moment, mais pas pendant un vol critique.
+
+## 4. Progression du pilote
+
+Le joueur possède :
+
+- Niveau.
+- XP.
+- Heures de vol.
+- Argent virtuel.
+- Licences.
+- Certificats.
+- Avions débloqués.
+- Récompenses.
+- Statistiques.
+- Historique de vols.
+- Réputation.
+
+### 4.1 Licences
+
+| Licence | Condition | Débloque |
+|---|---|---|
+| Élève pilote | Création du compte | Cessna / avion école de base |
+| PPL théorique | Quiz réussis | Vols encadrés |
+| PPL pratique | Heures de vol + évaluation | Vol libre local |
+| Navigation | Cours + quiz | Vols longue distance |
+| Vol de nuit | Cours + quiz | Vols de nuit |
+| IFR | Cours avancés | Vol aux instruments |
+| Multi-moteur | Formation spécifique | Avions bimoteurs |
+| Jet privé | Formation avancée | Jets légers |
+| Professionnel | Carrière complète | Avions de ligne |
+
+### 4.2 Récompenses
+
+Le joueur peut recevoir :
+
+- XP.
+- Argent virtuel.
+- Carburant gratuit.
+- Nouveaux avions.
+- Liveries.
+- Accessoires.
+- Certificats.
+- Badges.
+- Missions bonus.
+- Skins de personnage.
+- Décorations de hangar.
+
+## 5. Mode cours théorique
+
+Le mode cours théorique est le cœur de la progression.
+
+Le joueur se réveille dans son appartement ou dans une chambre près de l’aéroport.
+
+### 5.1 Séquence “réveil”
+
+1. Le joueur ouvre les yeux.
+2. Il voit son personnage.
+3. Il peut se lever, marcher et interagir.
+4. Il consulte son téléphone ou son planning.
+5. Il voit le cours du jour.
+6. Il part vers l’aéroport.
+7. Il peut marcher, prendre un véhicule ou utiliser un point de téléportation.
+8. Il arrive à l’école de pilotage.
+9. Il s’assoit en salle de cours.
+10. Le cours commence.
+
+### 5.2 Salle de cours
+
+Dans la salle de cours, le joueur voit :
+
+- Un instructeur 3D.
+- Un écran de projection.
+- Des sièges.
+- Une fenêtre donnant sur l’aéroport.
+- Des avions qui décollent à l’extérieur.
+
+L’écran affiche :
+
+- Titre du cours.
+- Schémas.
+- Animations.
+- Textes.
+- Questions.
+- Options de réponse.
+
+L’instructeur parle avec une voix synthétique ou enregistrée.
+
+### 5.3 Contenu des cours
+
+Chaque cours contient :
+
+- Introduction.
+- Explication théorique.
+- Schémas animés.
+- Exemples.
+- Questions interactives.
+- Résumé.
+- Quiz final.
+
+Exemples de cours :
+
+- Bases de l’aérodynamique.
+- Les commandes de vol.
+- Instruments de bord.
+- Météorologie.
+- Navigation.
+- Communication radio.
+- Règlementation.
+- Masse et centrage.
+- Carburant.
+- Météo et nuages.
+- Atterrissage.
+- Urgences.
+- Plan de vol.
+
+### 5.4 Quiz
+
+Après chaque cours, le joueur passe un quiz.
+
+Types de questions :
+
+- Choix multiples.
+- Vrai / faux.
+- Association.
+- Calcul simple.
+- Lecture de carte.
+- Identification d’instruments.
+- Scénario de vol.
+
+Réussite requise :
+
+- 70 % minimum pour valider un cours.
+- Possibilité de recommencer.
+- Récompense si bonne note.
+- Malus léger si échec répété.
+
+### 5.5 Plan de vol
+
+Après le quiz, le joueur doit créer un plan de vol.
+
+Il doit choisir :
+
+- Aéroport de départ.
+- Aéroport d’arrivée.
+- Route.
+- Altitude.
+- Carburant.
+- Météo.
+- Heure de départ.
+- Avion.
+- Passagers éventuels.
+
+Le jeu vérifie :
+
+- Carburant suffisant.
+- Route valide.
+- Météo acceptable.
+- Poids de l’avion.
+- Distance.
+- Autonomie.
+
+### 5.6 Visite prévol
+
+Avant de voler, le joueur effectue une visite prévol :
+
+- Vérification du carburant.
+- Vérification des hélices.
+- Vérification des pneus.
+- Vérification des commandes.
+- Vérification des feux.
+- Vérification des instruments.
+- Nettoyage du pare-brise.
+- Fermeture des portes.
+- Briefing.
+
+Chaque étape peut être interactive.
+
+## 6. Vol encadré
+
+Après le cours et la visite prévol, le joueur peut voler avec ou sans instructeur.
+
+### 6.1 Règle de progression
+
+| Niveau du joueur | Instructeur |
+|---|---|
+| Débutant | Obligatoire |
+| Quelques heures | Recommandé |
+| Pilote confirmé | Optionnel |
+| Expert | Non nécessaire |
+
+### 6.2 Rôle de l’instructeur
+
+L’instructeur peut :
+
+- Expliquer les procédures.
+- Donner des consignes vocales.
+- Corriger les erreurs.
+- Noter le vol.
+- Prendre le contrôle en cas d’urgence.
+- Donner des conseils.
+- Valider la compétence.
+
+### 6.3 Évaluation du vol
+
+À la fin du vol, le jeu calcule une note.
+
+Critères :
+
+- Respect du plan de vol.
+- Altitude.
+- Vitesse.
+- Cap.
+- Atterrissage.
+- Consommation.
+- Sécurité.
+- Communication radio.
+- Gestion des urgences.
+- Précision de navigation.
+
+Note possible :
+
+- A : Excellent.
+- B : Bon.
+- C : Moyen.
+- D : À améliorer.
+- E : Échec.
+
+Récompenses selon la note :
+
+- XP.
+- Argent.
+- Badge.
+- Déblocage de licence.
+- Nouvelle mission.
+
+## 7. Vol libre
+
+Le vol libre est destiné aux joueurs plus expérimentés.
+
+Le joueur choisit :
+
+- Son avion.
+- Son aéroport.
+- Sa destination.
+- L’heure.
+- La météo.
+- Le type de vol.
+
+Il doit payer le carburant.
+
+### 7.1 Économie du carburant
+
+Le carburant coûte des centimes par litre.
+
+Exemple :
+
+```text
+Avgas : 0,85 € / litre
+Jet A : 0,95 € / litre
+```
+
+Le joueur possède un solde virtuel.
+
+Il peut gagner de l’argent via :
+
+- Missions.
+- Challenges.
+- Transport de passagers.
+- Transport de fret.
+- Enseignement.
+- Compétitions.
+- Récompenses quotidiennes.
+
+### 7.2 Conséquences
+
+Si le joueur n’a pas assez de carburant :
+
+- Il ne peut pas décoller.
+- Il doit acheter du carburant.
+- Il peut demander une assistance virtuelle.
+- Il peut perdre de la réputation.
+
+Si le joueur atterrit sans carburant :
+
+- Pénalité.
+- Frais de remorquage.
+- Perte de réputation.
+- Mission échouée.
+
+## 8. Challenges et compétitions
+
+Les challenges reproduisent des compétitions aériennes réalistes.
+
+### 8.1 Types de challenges
+
+- Course de précision.
+- Slalom entre pylônes.
+- Atterrissage de précision.
+- Navigation chronométrée.
+- Vol de nuit.
+- Vol en montagne.
+- Search and rescue.
+- Transport de fret.
+- Transport médical.
+- Course entre aéroports.
+- Défi météo.
+- Défi carburant.
+- Défi sans instruments.
+
+### 8.2 Classement
+
+Chaque challenge possède :
+
+- Classement local.
+- Classement mondial.
+- Récompenses.
+- Médailles.
+- Records personnels.
+- Temps.
+- Score.
+- Précision d’atterrissage.
+
+### 8.3 Saisons
+
+Les challenges peuvent être organisés par saison :
+
+- Saison printemps.
+- Saison été.
+- Saison automne.
+- Saison hiver.
+
+Chaque saison propose :
+
+- Nouveaux défis.
+- Nouvelles récompenses.
+- Nouveaux avions.
+- Nouveaux aéroports.
+
+## 9. Hangar et avions
+
+Le hangar permet de :
+
+- Voir ses avions.
+- Changer de livrée.
+- Réparer.
+- Acheter du carburant.
+- Voir les statistiques.
+- Personnaliser.
+- Choisir l’avion actif.
+
+### 9.1 Statistiques d’un avion
+
+Chaque avion possède :
+
+- Heures de vol.
+- Kilomètres parcourus.
+- Nombre de vols.
+- Carburant consommé.
+- Atterrissages.
+- Pannes.
+- État général.
+- Niveau d’usure.
+
+## 10. Interface utilisateur
+
+### 10.1 Dashboard
+
+Le dashboard doit afficher :
+
+- Avatar.
+- Niveau.
+- XP.
+- Heures de vol.
+- Argent.
+- Avion actuel.
+- Licence.
+- Prochaine mission.
+- Progression.
+- Notifications.
+
+### 10.2 Menu burger
+
+Le menu burger doit être :
+
+- Sur la gauche.
+- Rétractable.
+- Rapide.
+- Lisible.
+- Accessible au clavier et à la manette.
+
+### 10.3 HUD de vol
+
+Pendant le vol :
+
+- Vitesse.
+- Altitude.
+- Cap.
+- Variomètre.
+- Carburant.
+- Moteur.
+- Volets.
+- Train.
+- Alertes.
+- Waypoint.
+- Carte minimale.
+
+## 11. Architecture logicielle
+
+### 11.1 Client Rust
+
+Le client Rust gère :
+
+- Rendu.
+- Simulation.
+- Physique.
+- Monde.
+- UI.
+- Audio.
+- Sauvegarde.
+- Missions.
+- Progression.
+- Réseaux futurs.
+
+### 11.2 Backend Java
+
+Le backend Java gère :
+
+- Comptes.
+- Progression cloud.
+- Catalogue.
+- Mises à jour.
+- Challenges.
+- Classements.
+- Télémétrie.
+- Boutique.
+- Multijoueur futur.
+
+### 11.3 Base de données
+
+PostgreSQL stocke :
+
+- Utilisateurs.
+- Profils.
+- Progression.
+- Licences.
+- Avions possédés.
+- Historique de vols.
+- Scores.
+- Challenges.
+- Récompenses.
+- Transactions.
+
+## 12. Structure du projet
+
+```text
+flight-school-sim/
+├── client/
+│   ├── engine/
+│   │   ├── renderer/
+│   │   ├── world/
+│   │   ├── physics/
+│   │   ├── flight/
+│   │   ├── input/
+│   │   ├── audio/
+│   │   ├── ui/
+│   │   └── assets/
+│   ├── game/
+│   │   ├── player/
+│   │   ├── progression/
+│   │   ├── school/
+│   │   ├── missions/
+│   │   ├── challenges/
+│   │   ├── economy/
+│   │   ├── weather/
+│   │   └── scenarios/
+│   └── tools/
+│
+├── backend/
+│   ├── auth/
+│   ├── profile/
+│   ├── progression/
+│   ├── catalog/
+│   ├── updates/
+│   ├── challenges/
+│   ├── economy/
+│   └── telemetry/
+│
+├── tools/
+│   ├── course-editor/
+│   ├── mission-editor/
+│   ├── challenge-editor/
+│   └── airport-editor/
+│
+├── assets/
+│   ├── aircraft/
+│   ├── airports/
+│   ├── characters/
+│   ├── ui/
+│   ├── audio/
+│   ├── courses/
+│   └── missions/
+│
+└── docs/
+```
+
+## 13. Plugins Rust recommandés
+
+| Besoin | Crate / plugin |
+|---|---|
+| Moteur de jeu | Bevy |
+| Rendu | wgpu |
+| Interface | bevy_egui |
+| Chargement d’assets | bevy_asset_loader |
+| Audio | bevy_kira_audio |
+| Physique | Avian Physics ou Rapier |
+| Réseau | bevy_renet |
+| Sérialisation | serde |
+| Fichiers config | serde + toml |
+| Sauvegarde | serde + bincode |
+| Logs | tracing |
+| Erreurs | anyhow / thiserror |
+
+`bevy_asset_loader` permet de charger automatiquement des collections d’assets selon un état de jeu, réduisant le code de chargement. [125]  
+`bevy_kira_audio` supporte OGG, MP3, FLAC et WAV et est conçu pour l’audio dynamique dans Bevy. [124]  
+`bevy_renet` ajoute l’authentification, la gestion de connexion et les canaux réseau fiables ou non fiables pour le multijoueur. [128][134]
+
+## 14. Plugins Java recommandés
+
+| Besoin | Technologie |
+|---|---|
+| API REST | Spring Boot |
+| Sécurité | Spring Security |
+| JWT | Spring Security OAuth2 Resource Server |
+| Base de données | Spring Data JPA + PostgreSQL |
+| Migrations | Flyway |
+| Documentation API | springdoc-openapi |
+| Tests | JUnit 5 + Testcontainers |
+| Cache | Redis |
+| Stockage | MinIO / S3 |
+| Monitoring | Actuator + Micrometer |
+
+Spring Security sécurise les applications par défaut lorsque la dépendance est présente, et supporte notamment les JWT via OAuth2 Resource Server. [122][123]
+
+## 15. Dépendances Rust initiales
+
+```toml
+[dependencies]
+bevy = "0.16"
+bevy_egui = "0.36"
+bevy_asset_loader = "0.28"
+bevy_kira_audio = "0.27"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.9"
+anyhow = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = "0.3"
+```
+
+Adapter les versions à la version de Bevy utilisée.
+
+## 16. Dépendances Java initiales
+
+```xml
+<dependencies>
+    <dependency>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-web</artifactId>
+    </dependency>
+
+    <dependency>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-security</artifactId>
+    </dependency>
+
+    <dependency>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-data-jpa</artifactId>
+    </dependency>
+
+    <dependency>
+        <groupId>org.postgresql</groupId>
+        <artifactId>postgresql</artifactId>
+    </dependency>
+
+    <dependency>
+        <groupId>org.flywaydb</groupId>
+        <artifactId>flyway-core</artifactId>
+    </dependency>
+
+    <dependency>
+        <groupId>org.springdoc</groupId>
+        <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+    </dependency>
+</dependencies>
+```
+
+## 17. Modèle de données initial
+
+### Utilisateur
+
+```json
+{
+  "id": "uuid",
+  "username": "pilot",
+  "email": "pilot@example.com",
+  "level": 12,
+  "xp": 4500,
+  "flight_hours": 38.5,
+  "credits": 1250,
+  "reputation": 82,
+  "current_aircraft": "trainer_01",
+  "licenses": ["student", "ppl_theory"],
+  "created_at": "2026-11-11T20:00:00Z"
+}
+```
+
+### Vol
+
+```json
+{
+  "id": "uuid",
+  "user_id": "uuid",
+  "aircraft_id": "trainer_01",
+  "departure": "LIRN",
+  "arrival": "LIRP",
+  "duration_minutes": 47,
+  "distance_nm": 82,
+  "fuel_used_l": 38,
+  "score": 88,
+  "grade": "B",
+  "completed_at": "2026-11-11T21:00:00Z"
+}
+```
+
+### Cours
+
+```json
+{
+  "id": "aerodynamics_basics",
+  "title": "Bases de l’aérodynamique",
+  "duration_minutes": 12,
+  "required_level": 1,
+  "quiz_required": true,
+  "reward_xp": 250,
+  "reward_credits": 100
+}
+```
+
+## 18. MVP prioritaire
+
+Le premier MVP doit contenir :
+
+1. Écran de démarrage.
+2. Connexion ou mode hors ligne.
+3. Dashboard aéroport.
+4. Personnage visible.
+5. Avion actuel.
+6. Heures de vol.
+7. Menu burger.
+8. Premier cours théorique.
+9. Quiz simple.
+10. Plan de vol simplifié.
+11. Visite prévol.
+12. Vol encadré.
+13. Note de vol.
+14. Récompenses.
+15. Vol libre basique.
+16. Carburant payant.
+17. Sauvegarde locale.
+
+## 19. Règles pour Claude Code
+
+- Créer une architecture modulaire.
+- Séparer rendu, simulation, UI, audio et données.
+- Ne pas mettre la logique de jeu dans le renderer.
+- Utiliser ECS.
+- Créer un mode headless pour tester sans GPU.
+- Créer un mode low-quality pour PC faible.
+- Ajouter des presets graphiques.
+- Sauvegarder la progression localement.
+- Synchroniser avec le backend uniquement si connecté.
+- Ne pas bloquer le jeu si le backend est indisponible.
+- Prévoir le multijoueur plus tard, mais ne pas l’implémenter au début.
+- Créer des tests pour la physique, la progression et les missions.
+- Ne pas utiliser d’assets MSFS, X-Plane ou autres simulateurs.
+- Utiliser uniquement des assets sous licence claire.
+- Privilégier les avions fictifs au début.
+
+## 20. Definition of Done du MVP
+
+Le MVP est terminé lorsque :
+
+- Le joueur peut lancer le jeu.
+- Il voit le générique.
+- Il peut se connecter ou jouer hors ligne.
+- Il arrive dans le dashboard aéroport.
+- Il voit son personnage et son avion.
+- Il voit ses heures de vol et sa progression.
+- Il peut ouvrir le menu burger.
+- Il peut suivre un cours théorique.
+- Il peut répondre à un quiz.
+- Il peut créer un plan de vol.
+- Il peut faire une visite prévol.
+- Il peut voler avec un instructeur.
+- Il reçoit une note.
+- Il reçoit des récompenses.
+- Il peut faire un vol libre.
+- Il peut payer le carburant.
+- Le jeu sauvegarde sa progression.
+- Le jeu fonctionne hors ligne.

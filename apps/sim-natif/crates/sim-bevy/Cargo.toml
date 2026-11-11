@@ -12,3 +12,5 @@ bevy = "0.15"
 # dédié, jamais dans la boucle de jeu.
 ureq = { version = "2.10", features = ["json"] }
 serde = { version = "1", features = ["derive"] }
+# Persistance locale de la carrière du pilote (XP, crédits, missions) en JSON.
+serde_json = "1"

@@ -106,7 +106,10 @@ cargo run -p sim-app   # ancien client macroquad (léger, compile vite)
 | Train (sorti/rentré) | G |
 | Frein de parking | Espace |
 | Vue cockpit / externe | C / V |
+| Regarder autour (cockpit) | clic droit maintenu + souris, clic molette = devant |
 | Refaire le plein | R |
+| Robinet carburant (BOTH → LEFT → RIGHT → OFF) | T |
+| Infos du lieu survolé (POI) | P |
 | Panne / redémarrage moteur | K |
 | Conditions givrantes (on/off) | I |
 | Dégivrer | H |
@@ -115,7 +118,7 @@ cargo run -p sim-app   # ancien client macroquad (léger, compile vite)
 | Calage altimétrique QNH | , / . |
 | Menu pause (reprendre / menu principal) | Échap |
 
-*(Démarrage à l'arrêt sur la piste, frein de parking serré : Z pour les gaz, puis ↓ pour cabrer.)*
+*(Démarrage à l'arrêt au seuil de la piste 05 de FCBB, cap 050, frein de parking serré : Z pour les gaz, puis ↓ pour cabrer.)*
 
 Toutes ces touches, les boutons de manette, les axes, la zone morte et la courbe
 des sticks se modifient dans `%APPDATA%/academie-pilotage/controls.toml` (créé au
@@ -123,7 +126,9 @@ premier lancement, commenté). **F3** affiche les images par seconde ; **Options
 Graphismes** choisit Bas / Moyen / Haut.
 
 Outils de développement : `ACADEMIE_PAGE=vol|tableau|planifier` ouvre directement
-une page, `ACADEMIE_VOL=air` démarre en approche finale, `ACADEMIE_CAPTURE=x.png`
+une page, `ACADEMIE_VOL=air` démarre en finale piste 05 (4 km, 250 m), `ACADEMIE_VUE=cockpit`
+(+ `ACADEMIE_REGARD=lacet,tangage`) en vue intérieure, `ACADEMIE_CARBURANT=20,70,LEFT`
+(litres gauche, droite, robinet), `ACADEMIE_DEPART=lat,lon,hauteur,cap` (en vol n'importe où), `ACADEMIE_CAPTURE=x.png`
 enregistre une capture puis ferme le jeu.
 
 ## Navigation : une page à la fois
@@ -220,9 +225,55 @@ ACADEMIE_BACKEND_URL=http://mon-serveur:8080 cargo run -p sim-bevy
   plané ; aucun fichier audio externe → zéro problème de licence), **instruments
   de cockpit** (le « six-pack » :
   anémomètre, horizon artificiel, altimètre 2 aiguilles, variomètre, compas —
-  rendu 2D en surimpression) et **guidage ILS** : approche cap Nord avec croix
+  rendu 2D en surimpression) et **guidage ILS** : approche piste 05 avec croix
   localizer/glide sur l'horizon, ligne LOC/GS au HUD, et **feux PAPI** (rouge/
-  blanc selon la pente) près du seuil.
+  blanc selon la pente) au point de visée.
+- ✅ **Cockpit 3D** (`cockpit.rs`) : vue pilote place gauche (champ 70°), tableau
+  de bord avec les **vrais instruments** (la caméra des instruments rend dans une
+  texture, réutilisée par le bandeau de la vue extérieure), auvent, capot,
+  montants de pare-brise, aile haute et hauban visibles par les vitres, deux
+  manches qui suivent ailerons et profondeur, regard libre à la souris. Le
+  modèle extérieur est masqué en vue intérieure.
+- ✅ **Tableau de bord type Cessna 172** (`instruments.rs`) : six-pack sur deux
+  rangées — anémomètre (arcs blanc/vert/jaune, trait rouge VNE 163 kt), horizon
+  artificiel (échelle d'inclinaison, croix ILS), altimètre chiffré / bille-aiguille
+  (maquette au taux standard 3°/s + bille de dérapage), conservateur de cap à rose
+  chiffrée, variomètre — plus compte-tours (arc vert 2 100–2 700 tr/min) et jauge
+  carburant. En vue extérieure, le tableau est réduit en bas à droite.
+- ✅ **Deux réservoirs + robinet carburant** (`fdm`) : réservoirs d'aile gauche et
+  droit, robinet BOTH / LEFT / RIGHT / OFF (touche T), consommation sur le(s)
+  réservoir(s) choisi(s), ~12 s de carburant dans les canalisations avant l'arrêt
+  du moteur (robinet fermé ou réservoir choisi vide, même si l'autre est plein).
+  Jauge double G/D au tableau avec la position du robinet, HUD et SimVars
+  `carburant.gauche` / `carburant.droite` / `carburant.selecteur`.
+- ✅ **Carte jouable par chunks** (`carte.rs`, voir [`../../docs/carte-regions.md`](../../docs/carte-regions.md)) :
+  POI et zones en JSON (Brazzaville et Pointe-Noire, coordonnées OSM/Wikipedia,
+  jamais Google), bâtiments et routes **OpenStreetMap** convertis par Blender
+  (`tools/blender/osm_vers_glb.py`) en chunks de 3 km × 3 LOD, chargés selon la
+  distance (LOD agressif, culling, hystérésis), monuments séparés (GLB ou forme
+  simple), POI interactifs (touche P), ouverture de la carte en 5 phases.
+  Les chunks (234 Mo pour Brazzaville phase 1) sont **hors du dépôt** : packs
+  zip par phase (`tools/pack_region.py creer|installer|verifier`, 75 Mo).
+- ✅ **Région de Brazzaville réelle** (`region.rs`, `tools/gen_region.py`) :
+  fleuve Congo et Pool Malebo (île Mbamou comprise) tracés d'après
+  **OpenStreetMap** (© contributeurs OpenStreetMap, ODbL — crédit dans
+  Paramètres), berges qui descendent du plateau (319 m) au fleuve (271 m),
+  amerrissage possible ; relief détaillé sur 48 × 36 km. Brazzaville et Kinshasa
+  procédurales (~55 000 bâtiments regroupés par tuiles de 3 km, centres
+  d'affaires plus hauts au Plateau et à Gombe, bâtiments bas sous les axes
+  d'approche) et **tour Nabemba** (106 m) à sa vraie position.
+- ✅ **Aérodrome FCBB (Brazzaville Maya-Maya)** (`aerodrome.rs`, `decor.rs`) :
+  piste **05/23 de 3 300 m × 45 m** orientée au 050°, marquages OACI (seuils,
+  numéros, point de visée, zone de toucher, axe, bords), feux de bord/seuil/
+  extrémité, PAPI 4 boîtiers à gauche, taxiway parallèle (ancienne piste) avec
+  points d'attente, aire de trafic, aérogare, tour, hangars de l'aéroclub,
+  caserne, manche à air. Textures procédurales avec mipmaps (asphalte, béton,
+  savane), ~2 500 arbres hors trouées d'approche, cumulus à 1 500–1 900 m.
+  Le relief est aplani sous tout l'aérodrome (même fonction pour la physique).
+  Terrain à l'**élévation réelle, 319 m / 1 048 ft** : au sol, l'altimètre
+  affiche ≈ 1 050 ft ; les objectifs d'altitude des missions sont relevés
+  d'autant (2 000 / 2 500 / 3 500 ft). Disposition des bâtiments simplifiée. Repère d'affichage corrigé : `ned_to_bevy` est désormais
+  une vraie rotation (z Bevy = Sud) — l'ancien repère affichait le monde en miroir.
 - 🟡 **Jalon 3 (fondation posée)** : backend **Java** dans
   [`../backend-java`](../backend-java) — Spring Boot, auth JWT, catalogue
   (avions/scénarios), endpoint de mises à jour différentielles, H2 par défaut +

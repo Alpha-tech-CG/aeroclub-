@@ -470,7 +470,7 @@ pub(crate) fn quiz_len(code: &str) -> usize {
 pub(crate) const CONTROLS_HELP: &str = "COMMANDES DE VOL\n\
 ↑ / ↓ tangage   ·   ← / → roulis   ·   Q / E palonnier   ·   Z / X gaz\n\
 F volets   ·   G train   ·   Espace frein de parking   ·   C / V vue cockpit / extérieure\n\
-[ / ] trim   ·   , / . calage QNH   ·   R plein   ·   K panne moteur\n\
+[ / ] trim   ·   , / . calage QNH   ·   R plein   ·   T robinet carburant   ·   P infos du lieu   ·   B vue satellite   ·   K panne moteur\n\
 I conditions givrantes   ·   H dégivrer   ·   M interrupteur général   ·   Échap pause\n\
 Manette : sticks, gâchettes (gaz) et Start (pause).   ·   F3 : images par seconde\n\
 Touches et manette modifiables dans %APPDATA%\\academie-pilotage\\controls.toml (valeurs par défaut ci-dessus).";

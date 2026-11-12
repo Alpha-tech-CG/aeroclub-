@@ -1,0 +1,15 @@
+{
+  "description": "Ouverture progressive de la carte. Une phase est débloquée quand l'élève a l'XP demandée ET les missions listées réussies. Les zones d'une phase verrouillée restent en relief + ville procédurale (niveau 0), sans bâtiments OSM, monuments ni POI interactifs.",
+  "phases": [
+    { "numero": 1, "nom": "Brazzaville centre", "region": "brazzaville", "xp_min": 0, "missions": [],
+      "zones": ["bzv-aeroport", "bzv-centre", "bzv-poto-poto-moungali", "bzv-bacongo-makelekele", "bzv-mpila-industriel", "bzv-fleuve"] },
+    { "numero": 2, "nom": "Brazzaville périphérie", "region": "brazzaville", "xp_min": 600, "missions": ["circuit"],
+      "zones": ["bzv-ouenze-talangai", "bzv-mfilou-ouest", "bzv-djiri-kintele", "bzv-madibou-djoue", "kinshasa-rive-gauche"] },
+    { "numero": 3, "nom": "Pointe-Noire centre", "region": "pointe-noire", "xp_min": 1500, "missions": ["circuit", "montee"],
+      "zones": ["pnr-aeroport", "pnr-centre", "pnr-port", "pnr-cote-sauvage", "pnr-lumumba-tie-tie"] },
+    { "numero": 4, "nom": "Pointe-Noire périphérie", "region": "pointe-noire", "xp_min": 2500, "missions": ["circuit", "montee", "approche"],
+      "zones": ["pnr-loandjili-nord", "pnr-ngoyo-sud", "pnr-raffinerie"] },
+    { "numero": 5, "nom": "Routes entre les deux villes", "region": "pointe-noire", "xp_min": 4000, "missions": ["circuit", "montee", "approche"],
+      "zones": ["corridor-rn1"] }
+  ]
+}

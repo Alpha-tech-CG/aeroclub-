@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "academie-pilotage/zone.schema.json",
+  "title": "Zones d'une région (zones.json)",
+  "type": "object",
+  "required": ["region", "zones"],
+  "properties": {
+    "region": { "type": "string" },
+    "zones": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "nom", "bbox", "niveau_detail", "terrain", "densite_batiments", "densite_vegetation", "routes_principales", "phase"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+          "nom": { "type": "string" },
+          "bbox": {
+            "type": "array", "minItems": 4, "maxItems": 4, "items": { "type": "number" },
+            "description": "[lat_min, lon_min, lat_max, lon_max] en degrés."
+          },
+          "niveau_detail": { "type": "integer", "minimum": 0, "maximum": 3, "description": "0 = procédural seul … 3 = bâtiments OSM + monuments." },
+          "terrain": { "enum": ["urbain", "residentiel", "industriel", "aeroport", "port", "savane", "foret", "eau", "plage", "mixte"] },
+          "densite_batiments": { "type": "number", "minimum": 0, "maximum": 1 },
+          "densite_vegetation": { "type": "number", "minimum": 0, "maximum": 1 },
+          "routes_principales": { "type": "array", "items": { "type": "string" } },
+          "phase": { "type": "integer", "minimum": 1, "maximum": 5, "description": "Phase de progression qui débloque la zone." }
+        }
+      }
+    }
+  }
+}

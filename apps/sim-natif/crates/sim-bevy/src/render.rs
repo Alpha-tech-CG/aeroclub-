@@ -122,18 +122,13 @@ fn setup_render(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut cams: Query<(Entity, &mut Camera), With<ChaseCam>>,
-    mut overlays: Query<&mut Camera, (With<InstrumentCam>, Without<ChaseCam>)>,
     suns: Query<Entity, With<Sun>>,
     sky: Res<SkyColors>,
     gfx: Res<Graphics>,
+    tex: Option<Res<crate::decor::Textures>>,
 ) {
-    // La caméra des instruments se dessine PAR-DESSUS la vue 3D : elle doit
-    // avoir le même réglage HDR (et le même anticrénelage, voir
-    // apply_graphics), sinon Bevy les rend dans deux images séparées et la
-    // seconde recouvre la première (écran noir sous les instruments).
-    for mut cam in &mut overlays {
-        cam.hdr = true;
-    }
+    // (La caméra des instruments rend dans sa propre texture : elle ne partage
+    // plus le réglage HDR de la vue 3D.)
     for (entity, mut cam) in &mut cams {
         cam.hdr = true;
         commands.entity(entity).insert((
@@ -180,18 +175,27 @@ fn setup_render(
         SkyDome,
     ));
 
-    // Sol lointain : grand plan juste sous le relief (le relief retombe à 0 au
+    // Sol lointain : grand plan juste sous le relief (le relief retombe à l'élévation du terrain au
     // bord de la zone jouable), couleur de savane, fondu dans la brume.
-    commands.spawn((
-        Mesh3d(meshes.add(Plane3d::default().mesh().size(2.0 * FAR, 2.0 * FAR))),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgb(0.30, 0.43, 0.25),
-            perceptual_roughness: 1.0,
-            ..default()
-        })),
-        Transform::from_xyz(0.0, -0.6, 0.0),
-        NotShadowCaster,
-    ));
+    // Cadre de 4 bandes AUTOUR de la région détaillée (sinon il masquerait le
+    // fleuve, plus bas que le plateau).
+    use crate::region::{REGION_E, REGION_N};
+    // Couleur moyenne de l'image satellite si elle existe (raccord sans couture).
+    let lointain = tex.as_ref().and_then(|t| t.sol.as_ref().map(|(_, c)| *c)).unwrap_or(Color::srgb(0.30, 0.43, 0.25));
+    let ground_mat = materials.add(StandardMaterial {
+        base_color: lointain,
+        perceptual_roughness: 1.0,
+        ..default()
+    });
+    let (w, s, e, n) = (REGION_E[0], REGION_N[0], REGION_E[1], REGION_N[1]);
+    for (x0, x1, n0, n1) in [(-FAR, w, -FAR, FAR), (e, FAR, -FAR, FAR), (w, e, -FAR, s), (w, e, n, FAR)] {
+        commands.spawn((
+            Mesh3d(meshes.add(Plane3d::default().mesh().size(x1 - x0, n1 - n0))),
+            MeshMaterial3d(ground_mat.clone()),
+            Transform::from_xyz((x0 + x1) / 2.0, crate::world::FIELD_ELEV_M - 0.6, -(n0 + n1) / 2.0),
+            NotShadowCaster,
+        ));
+    }
 }
 
 /// Couleurs de sommet du dôme : dégradé horizon → zénith (sous l'horizon : brume).
@@ -288,10 +292,12 @@ fn apply_graphics(
     if !gfx.is_changed() {
         return;
     }
-    let (shadows, msaa, bloom) = match gfx.preset {
-        Preset::Bas => (false, Msaa::Off, false),
-        Preset::Moyen => (true, Msaa::Sample2, false),
-        Preset::Haut => (true, Msaa::Sample4, true),
+    // Haut : occlusion ambiante (ombres de contact entre bâtiments) + SMAA
+    // (le SSAO exige l'anticrénelage hors MSAA).
+    let (shadows, msaa, bloom, ssao) = match gfx.preset {
+        Preset::Bas => (false, Msaa::Off, false, false),
+        Preset::Moyen => (true, Msaa::Sample2, false, false),
+        Preset::Haut => (true, Msaa::Off, true, true),
     };
     for mut s in &mut suns {
         s.shadows_enabled = shadows;
@@ -302,6 +308,14 @@ fn apply_graphics(
     for cam in &cams {
         let mut e = commands.entity(cam);
         e.insert(msaa);
+        if ssao {
+            e.insert((
+                bevy::pbr::ScreenSpaceAmbientOcclusion::default(),
+                bevy::core_pipeline::smaa::Smaa::default(),
+            ));
+        } else {
+            e.remove::<(bevy::pbr::ScreenSpaceAmbientOcclusion, bevy::core_pipeline::smaa::Smaa)>();
+        }
         if bloom {
             e.insert(Bloom::NATURAL);
         } else {

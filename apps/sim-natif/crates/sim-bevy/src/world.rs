@@ -1,12 +1,14 @@
-//! Monde (engine/world) : terrain en relief, aérodrome (piste, balisage, PAPI),
-//! soleil et cycle jour/nuit.
+//! Monde (engine/world) : terrain en relief, soleil et cycle jour/nuit.
+//! L'aérodrome FCBB est dans `aerodrome.rs`, arbres et nuages dans `decor.rs`.
 
 
 use bevy::prelude::*;
 use bevy::render::mesh::{Indices, PrimitiveTopology};
 use bevy::render::render_asset::RenderAssetUsages;
 
-use crate::flight::*;
+use crate::aerodrome::airfield_distance;
+use crate::decor::{Textures, GRASS_TILE_M};
+use crate::region::{ground_tint, with_river, REGION_E, REGION_N, WATER_LEVEL_M};
 
 // ---------------------------------------------------------------------------
 // Terrain (engine/world) : relief procédural, MÊME fonction que la physique.
@@ -16,64 +18,143 @@ pub(crate) fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Altitude du sol (m) à une position horizontale (nord, est).
+/// Élévation de l'aérodrome FCBB (m) : 319 m / 1 048 ft. Toutes les altitudes
+/// de la simulation sont des altitudes au-dessus du niveau de la mer.
+pub(crate) const FIELD_ELEV_M: f32 = 319.0;
+
+/// Altitude du sol (m, au-dessus de la mer) à une position horizontale (nord,
+/// est) : plateau à l'altitude du terrain + collines procédurales, vallée du
+/// fleuve Congo (données réelles, `region.rs`), aérodrome aplani.
 pub(crate) fn terrain_height(north: f32, east: f32) -> f32 {
     let h = 28.0 * (north * 0.0016).sin() * (east * 0.0013).cos()
         + 12.0 * ((north + east) * 0.0032).sin()
         + 6.0 * (north * 0.006).cos() * (east * 0.005).sin();
-    let d = (north * north + east * east).sqrt();
-    let flat = smoothstep(300.0, 700.0, d); // aéroport plat autour de l'origine
-    // Le relief retombe au niveau du sol au bord de la zone jouable (≈ 6 km) :
-    // au-delà, le « sol lointain » de render.rs prend le relais sans falaise.
-    let edge = 1.0 - smoothstep(4500.0, 5800.0, d);
-    (h * flat * edge).max(0.0)
+    // Le relief s'efface au bord de la région détaillée : au-delà, le « sol
+    // lointain » de render.rs prend le relais sans falaise.
+    let border = (east - REGION_E[0]).min(REGION_E[1] - east).min(north - REGION_N[0]).min(REGION_N[1] - north);
+    let edge = smoothstep(0.0, 3000.0, border);
+    let natural = with_river(FIELD_ELEV_M + h.max(0.0) * edge, north, east);
+    // Aérodrome plat (piste 05/23, taxiway, aire de trafic), raccord en 500 m.
+    let flat = smoothstep(0.0, 500.0, airfield_distance(north, east));
+    FIELD_ELEV_M + (natural - FIELD_ELEV_M) * flat
+}
+
+/// Écrit le relief de la région dans un fichier, pour que les outils hors jeu
+/// (script Blender) posent routes et bâtiments sur EXACTEMENT le même sol.
+/// Format : « RELF », u32 nx, u32 ny, f32 est0, f32 nord0, f32 pas, puis nx × ny
+/// f32 (rangées du Sud vers le Nord), petit-boutiste.
+pub(crate) fn export_relief(path: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    const STEP: f32 = 30.0;
+    let nx = ((REGION_E[1] - REGION_E[0]) / STEP) as u32 + 1;
+    let ny = ((REGION_N[1] - REGION_N[0]) / STEP) as u32 + 1;
+    let mut buf = Vec::with_capacity(24 + (nx * ny * 4) as usize);
+    buf.extend_from_slice(b"RELF");
+    buf.extend_from_slice(&nx.to_le_bytes());
+    buf.extend_from_slice(&ny.to_le_bytes());
+    for v in [REGION_E[0], REGION_N[0], STEP] {
+        buf.extend_from_slice(&v.to_le_bytes());
+    }
+    for j in 0..ny {
+        for i in 0..nx {
+            let h = terrain_height(REGION_N[0] + j as f32 * STEP, REGION_E[0] + i as f32 * STEP);
+            buf.extend_from_slice(&h.to_le_bytes());
+        }
+    }
+    if let Some(dir) = std::path::Path::new(path).parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::File::create(path)?.write_all(&buf)
+}
+
+/// Sol pour la physique : le relief, ou la surface du fleuve (amerrissage)
+/// là où il est plus bas que l'eau.
+pub(crate) fn ground_height(north: f32, east: f32) -> f32 {
+    terrain_height(north, east).max(WATER_LEVEL_M)
 }
 
 pub(crate) fn terrain_color(elev: f32) -> [f32; 4] {
     let t = (elev / 45.0).clamp(0.0, 1.0);
     let (lo, hi, k) = if t < 0.5 {
-        ([0.26, 0.45, 0.24], [0.45, 0.38, 0.26], t * 2.0)
+        // Savane herbeuse (vert-jaune) → terre latéritique sur les pentes.
+        ([0.50, 0.58, 0.30], [0.62, 0.52, 0.34], t * 2.0)
     } else {
-        ([0.45, 0.38, 0.26], [0.78, 0.78, 0.80], (t - 0.5) * 2.0)
+        // Collines boisées.
+        ([0.62, 0.52, 0.34], [0.32, 0.44, 0.22], (t - 0.5) * 2.0)
     };
     let c = |a: f32, b: f32| a + (b - a) * k;
     [c(lo[0], hi[0]), c(lo[1], hi[1]), c(lo[2], hi[2]), 1.0]
 }
 
-/// Construit un pavé de terrain 4 km × 4 km centré sur l'origine (1 chunk).
-pub(crate) fn build_terrain_mesh() -> Mesh {
-    const N: usize = 300; // cellules par côté (40 m)
-    const SPAN: f32 = 12000.0; // couvre toute la zone où le relief existe
-    let cell = SPAN / N as f32;
-    let half = SPAN / 2.0;
+/// Pas du maillage du relief (m).
+pub(crate) const TERRAIN_CELL: f32 = 80.0;
 
-    let mut positions = Vec::with_capacity((N + 1) * (N + 1));
-    let mut normals = Vec::with_capacity((N + 1) * (N + 1));
-    let mut colors = Vec::with_capacity((N + 1) * (N + 1));
+/// Altitude du maillage AFFICHÉ du relief (interpolée sur ses triangles, et
+/// non la fonction lisse) : ce qu'on pose dessus ne le traverse pas.
+pub(crate) fn terrain_mesh_height(north: f32, east: f32) -> f32 {
+    let c = TERRAIN_CELL;
+    let x = ((east - REGION_E[0]) / c).max(0.0);
+    let y = ((north - REGION_N[0]) / c).max(0.0);
+    let (i, j) = (x.floor(), y.floor());
+    let (fx, fy) = (x - i, y - j);
+    let node = |di: f32, dj: f32| terrain_height(REGION_N[0] + (j + dj) * c, REGION_E[0] + (i + di) * c);
+    let (a, b, cc, d) = (node(0.0, 0.0), node(1.0, 0.0), node(0.0, 1.0), node(1.0, 1.0));
+    // Mêmes triangles que build_terrain_mesh : (a, b, c) puis (b, d, c).
+    if fx + fy <= 1.0 {
+        a + (b - a) * fx + (cc - a) * fy
+    } else {
+        d + (cc - d) * (1.0 - fx) + (b - d) * (1.0 - fy)
+    }
+}
 
-    for j in 0..=N {
-        for i in 0..=N {
-            let east = -half + i as f32 * cell;
-            let north = -half + j as f32 * cell;
+/// Construit le relief de toute la région de Brazzaville (48 × 36 km, mailles
+/// de 80 m).
+/// Avec `satellite`, les couleurs viennent de l'image Sentinel-2 (UV 0 =
+/// position dans la région) : sommets blancs. Sinon, couleurs procédurales et
+/// texture de savane répétée (UV 1).
+pub(crate) fn build_terrain_mesh(satellite: bool) -> Mesh {
+    const CELL: f32 = TERRAIN_CELL;
+    let nx = ((REGION_E[1] - REGION_E[0]) / CELL) as usize;
+    let ny = ((REGION_N[1] - REGION_N[0]) / CELL) as usize;
+
+    let n_verts = (nx + 1) * (ny + 1);
+    let mut positions = Vec::with_capacity(n_verts);
+    let mut normals = Vec::with_capacity(n_verts);
+    let mut colors = Vec::with_capacity(n_verts);
+    let mut uvs = Vec::with_capacity(n_verts);
+    let mut uvs_tuile = Vec::with_capacity(n_verts);
+    let (w, h) = (REGION_E[1] - REGION_E[0], REGION_N[1] - REGION_N[0]);
+
+    for j in 0..=ny {
+        for i in 0..=nx {
+            let east = REGION_E[0] + i as f32 * CELL;
+            let north = REGION_N[0] + j as f32 * CELL;
             let elev = terrain_height(north, east);
-            positions.push([east, elev, north]);
-            colors.push(terrain_color(elev));
+            positions.push([east, elev, -north]); // z Bevy = Sud
+            colors.push(if satellite {
+                [1.0, 1.0, 1.0, 1.0]
+            } else {
+                ground_tint(north, east, terrain_color(elev - FIELD_ELEV_M))
+            });
+            // Image satellite : Nord en haut (v = 0 au bord nord).
+            uvs.push([(east - REGION_E[0]) / w, (REGION_N[1] - north) / h]);
+            uvs_tuile.push([east / GRASS_TILE_M, north / GRASS_TILE_M]);
             // Normale par gradient du relief (différences finies).
             let d = 2.0;
             let dh_de = (terrain_height(north, east + d) - terrain_height(north, east - d)) / (2.0 * d);
             let dh_dn = (terrain_height(north + d, east) - terrain_height(north - d, east)) / (2.0 * d);
-            let n = Vec3::new(-dh_de, 1.0, -dh_dn).normalize();
+            let n = Vec3::new(-dh_de, 1.0, dh_dn).normalize();
             normals.push([n.x, n.y, n.z]);
         }
     }
 
-    let mut indices = Vec::with_capacity(N * N * 6);
-    let w = (N + 1) as u32;
-    for j in 0..N as u32 {
-        for i in 0..N as u32 {
+    let mut indices = Vec::with_capacity(nx * ny * 6);
+    let w = (nx + 1) as u32;
+    for j in 0..ny as u32 {
+        for i in 0..nx as u32 {
             let a = j * w + i;
             let (b, c, d) = (a + 1, a + w, a + w + 1);
-            indices.extend_from_slice(&[a, c, b, b, c, d]);
+            indices.extend_from_slice(&[a, b, c, b, d, c]);
         }
     }
 
@@ -81,6 +162,8 @@ pub(crate) fn build_terrain_mesh() -> Mesh {
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, uvs_tuile);
     mesh.insert_indices(Indices::U32(indices));
     mesh
 }
@@ -113,6 +196,7 @@ pub(crate) fn setup_world(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    tex: Res<Textures>,
 ) {
     // Soleil.
     commands.spawn((
@@ -121,136 +205,23 @@ pub(crate) fn setup_world(
         Sun,
     ));
 
-    // Terrain en relief (couleurs par sommet → matériau blanc qui les laisse passer).
+    // Terrain en relief : image satellite Sentinel-2 si elle est installée,
+    // sinon couleurs par sommet × texture de savane répétée.
+    let satellite = tex.sol.as_ref().map(|(h, _)| h.clone());
     let terrain_mat = materials.add(StandardMaterial {
         base_color: Color::WHITE,
+        base_color_channel: if satellite.is_some() { bevy::pbr::UvChannel::Uv0 } else { bevy::pbr::UvChannel::Uv1 },
+        base_color_texture: Some(satellite.clone().unwrap_or_else(|| tex.grass.clone())),
         perceptual_roughness: 0.95,
         ..default()
     });
     commands.spawn((
-        Mesh3d(meshes.add(build_terrain_mesh())),
+        Mesh3d(meshes.add(build_terrain_mesh(satellite.is_some()))),
         MeshMaterial3d(terrain_mat),
         Transform::default(),
     ));
 
-    // Piste (bande sombre Nord-Sud à l'origine).
-    let runway_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.16, 0.16, 0.18),
-        perceptual_roughness: 1.0,
-        ..default()
-    });
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(15.0, 0.2, 600.0))),
-        MeshMaterial3d(runway_mat),
-        Transform::from_xyz(0.0, 0.1, 0.0),
-    ));
-
-    // --- Marquages et aérodrome (Jalon 2). ---
-    let white = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.95, 0.95, 0.95),
-        perceptual_roughness: 1.0,
-        ..default()
-    });
-    let light_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(1.0, 1.0, 0.7),
-        emissive: LinearRgba::rgb(5.0, 5.0, 2.0), // émissif → brille la nuit
-        ..default()
-    });
-    let taxi_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.22, 0.22, 0.24),
-        perceptual_roughness: 1.0,
-        ..default()
-    });
-    let building_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.80, 0.78, 0.70),
-        ..default()
-    });
-    let sock_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.95, 0.45, 0.10),
-        ..default()
-    });
-
-    let dash = meshes.add(Cuboid::new(0.5, 0.02, 12.0));
-    let bar = meshes.add(Cuboid::new(1.0, 0.02, 6.0));
-    let light = meshes.add(Cuboid::new(0.4, 0.4, 0.4));
-
-    // Ligne d'axe (pointillés) + seuils.
-    for i in -5..=5 {
-        commands.spawn((
-            Mesh3d(dash.clone()),
-            MeshMaterial3d(white.clone()),
-            Transform::from_xyz(0.0, 0.22, i as f32 * 45.0),
-        ));
-    }
-    for end in [-287.0_f32, 287.0] {
-        for k in -3..=3 {
-            commands.spawn((
-                Mesh3d(bar.clone()),
-                MeshMaterial3d(white.clone()),
-                Transform::from_xyz(k as f32 * 2.0, 0.22, end),
-            ));
-        }
-    }
-
-    // Feux de bord de piste (émissifs, visibles la nuit).
-    for i in -6..=6 {
-        for side in [-8.2_f32, 8.2] {
-            commands.spawn((
-                Mesh3d(light.clone()),
-                MeshMaterial3d(light_mat.clone()),
-                Transform::from_xyz(side, 0.4, i as f32 * 48.0),
-            ));
-        }
-    }
-
-    // Taxiway + apron.
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(60.0, 0.15, 10.0))),
-        MeshMaterial3d(taxi_mat.clone()),
-        Transform::from_xyz(37.0, 0.08, -200.0),
-    ));
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(45.0, 0.15, 45.0))),
-        MeshMaterial3d(taxi_mat.clone()),
-        Transform::from_xyz(78.0, 0.08, -200.0),
-    ));
-
-    // Terminal.
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(22.0, 8.0, 12.0))),
-        MeshMaterial3d(building_mat.clone()),
-        Transform::from_xyz(92.0, 4.0, -182.0),
-    ));
-
-    // Manche à air (mât + manche orange).
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(0.3, 5.0, 0.3))),
-        MeshMaterial3d(building_mat.clone()),
-        Transform::from_xyz(18.0, 2.5, -250.0),
-    ));
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(1.6, 1.2, 0.8))),
-        MeshMaterial3d(sock_mat.clone()),
-        Transform::from_xyz(19.2, 4.6, -250.0),
-    ));
-
-    // Feux PAPI : rampe de 4 feux à gauche de la piste, abeam la zone de
-    // toucher. La couleur (blanc/rouge) est mise à jour par `update_papi`
-    // selon la pente d'approche vue par l'avion.
-    let papi_light = meshes.add(Cuboid::new(1.1, 0.5, 1.1));
-    for (i, ang) in [2.5_f32, 2.83, 3.17, 3.5].into_iter().enumerate() {
-        let mat = materials.add(StandardMaterial {
-            base_color: Color::WHITE,
-            emissive: LinearRgba::rgb(6.0, 6.0, 6.0),
-            ..default()
-        });
-        commands.spawn((
-            Mesh3d(papi_light.clone()),
-            MeshMaterial3d(mat),
-            Transform::from_xyz(-14.0 - i as f32 * 3.0, 0.8, RWY_TD_NORTH),
-            Papi { angle: ang },
-        ));
-    }
+    // L'aérodrome (piste 05/23, bâtiments) est construit par `aerodrome.rs`.
 }
 
 // ---------------------------------------------------------------------------
@@ -271,7 +242,7 @@ pub(crate) fn update_daynight(
     let elev = if (6.0..=18.0).contains(&h) { angle.sin() } else { 0.0 };
 
     // Direction vers le soleil (arc Est→Ouest dans le plan X-Y).
-    let toward_sun = Vec3::new(angle.cos(), angle.sin().max(0.02), 0.25).normalize();
+    let toward_sun = Vec3::new(angle.cos(), angle.sin().max(0.02), -0.25).normalize();
     for (mut t, mut light) in &mut q {
         t.look_to(-toward_sun, Vec3::Y); // la lumière voyage à l'opposé du soleil
         light.illuminance = 11000.0 * elev;
@@ -280,41 +251,4 @@ pub(crate) fn update_daynight(
 
     ambient.brightness = 60.0 + 480.0 * elev;
     // (Les couleurs du ciel et de la brume sont gérées par `render::update_sky`.)
-}
-
-// --- ILS / approche (piste au cap Nord, on se pose en venant du Sud). ---
-/// Zone de toucher visée (nord, m) ; la piste est centrée sur l'origine, on
-/// atterrit vers le Nord au-dessus du seuil Sud (barres à nord ≈ -287).
-pub(crate) const RWY_TD_NORTH: f32 = -260.0;
-
-/// Pente de descente nominale (degrés).
-pub(crate) const GS_DEG: f32 = 3.0;
-
-/// Feu PAPI : blanc si l'angle de descente vu de l'avion dépasse `angle`,
-/// rouge sinon. Deux blancs + deux rouges = sur le bon plan.
-#[derive(Component)]
-pub(crate) struct Papi {
-    pub(crate) angle: f32,
-}
-
-/// Met à jour la couleur des feux PAPI selon la pente d'approche vue de l'avion.
-pub(crate) fn update_papi(
-    sim: Res<Sim>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    q: Query<(&Papi, &MeshMaterial3d<StandardMaterial>)>,
-) {
-    let pos = sim.0.state.position_arr();
-    let along = (RWY_TD_NORTH - pos[0]).max(1.0);
-    let gs = sim.0.state.altitude().atan2(along).to_degrees();
-    for (papi, mat) in &q {
-        if let Some(m) = materials.get_mut(&mat.0) {
-            if gs >= papi.angle {
-                m.base_color = Color::WHITE;
-                m.emissive = LinearRgba::rgb(6.0, 6.0, 6.0);
-            } else {
-                m.base_color = Color::srgb(1.0, 0.12, 0.10);
-                m.emissive = LinearRgba::rgb(6.0, 0.3, 0.2);
-            }
-        }
-    }
 }

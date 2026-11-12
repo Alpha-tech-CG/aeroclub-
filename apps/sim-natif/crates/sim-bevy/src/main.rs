@@ -26,6 +26,15 @@ mod career;
 mod dashboard;
 mod flight;
 mod world;
+mod aerodrome;
+mod decor;
+mod cockpit;
+mod region;
+mod carte;
+mod hd;
+mod trafic;
+mod facades;
+mod pietons;
 mod aircraft_view;
 mod camera;
 mod input;
@@ -47,6 +56,9 @@ use instruments::*;
 use pages::AppState;
 use simvars::*;
 use world::*;
+use aerodrome::{setup_aerodrome, update_papi};
+use decor::{setup_decor, Textures};
+use cockpit::{setup_cockpit, update_cockpit, update_head_look, HeadLook};
 
 // Réexports utilisés par les autres modules (`crate::Sim`, `crate::GameClock`…).
 pub(crate) use flight::{default_weather, FlightInput, Landing, Sim};
@@ -56,6 +68,17 @@ pub(crate) use world::GameClock;
 // Application.
 // ---------------------------------------------------------------------------
 fn main() {
+    // Outil : `sim-bevy --exporter-relief fichier.bin` écrit le relief de la
+    // région (pour le script Blender) puis quitte, sans ouvrir de fenêtre.
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args.iter().position(|a| a == "--exporter-relief") {
+        let path = args.get(i + 1).map(String::as_str).unwrap_or("relief.bin");
+        match world::export_relief(path) {
+            Ok(()) => println!("relief écrit : {path}"),
+            Err(e) => eprintln!("relief : {e}"),
+        }
+        return;
+    }
     App::new()
         .add_plugins(
             DefaultPlugins
@@ -85,6 +108,17 @@ fn main() {
         // Pas de simulation fixe (physique indépendante de la fréquence d'image).
         .insert_resource(Time::<Fixed>::from_hz(SIM_HZ))
         .init_resource::<FlightPose>()
+        .init_resource::<Textures>()
+        .init_resource::<instruments::PanelImage>()
+        .init_resource::<HeadLook>()
+        .init_resource::<cockpit::VueSatellite>()
+        .init_resource::<carte::Carte>()
+        .init_resource::<carte::ChunksActifs>()
+        .init_resource::<carte::PoiProche>()
+        .init_resource::<hd::HdSol>()
+        .init_resource::<trafic::Reseau>()
+        .init_resource::<trafic::Alea>()
+        .init_resource::<facades::Facades>()
         .init_resource::<SimVars>()
         .init_resource::<ModeleCourant>()
         // Commandes (touches, boutons, axes) lues dans controls.toml.
@@ -97,10 +131,10 @@ fn main() {
         .add_audio_source::<EngineAudio>()
         .add_systems(
             Startup,
-            (setup_world, setup_aircraft, setup_camera, setup_engine_audio, setup_instruments, dev_start_aircraft),
+            (setup_world, setup_aerodrome, setup_decor, region::setup_region, carte::placer_monuments, trafic::setup_trafic, pietons::setup_pietons, setup_aircraft, setup_camera, setup_engine_audio, setup_instruments, setup_cockpit, dev_start_aircraft),
         )
         // Le HUD n'existe que pendant le vol (détruit en sortant de l'état).
-        .add_systems(OnEnter(AppState::Flight), setup_hud)
+        .add_systems(OnEnter(AppState::Flight), (setup_hud, instruments::spawn_panel_overlay, carte::spawn_panneau_poi))
         // Physique : pas fixe, UNIQUEMENT en vol (pause et menus = simulation figée).
         // Après chaque pas : toucher des roues, puis publication du bus de variables.
         .add_systems(
@@ -114,10 +148,14 @@ fn main() {
                 (read_input, dev_hold_controls, apply_commands).chain(),
                 (
                     update_aircraft,
+                    update_head_look,
+                    cockpit::zoom_satellite,
+                    update_cockpit,
                     update_camera,
                     update_daynight,
                     update_instruments,
                     update_attitude,
+                    instruments::update_selector_label,
                     update_nav_lights,
                     update_papi,
                     update_hud,
@@ -131,5 +169,13 @@ fn main() {
         .add_systems(Update, (sync_aircraft_model, bind_animated_parts, animate_aircraft).chain())
         // Toujours actifs : coupent le son et les instruments hors du vol.
         .add_systems(Update, (update_engine_audio, update_panel_power))
+        // Carte : progression, monuments, chunks OSM (LOD) et POI interactifs.
+        .add_systems(Update, (carte::maj_progression, carte::visibilite_monuments).chain())
+        .add_systems(Update, (carte::streamer_chunks, carte::maj_poi).run_if(in_state(AppState::Flight)))
+        // Imagerie HD (dev) : sol drapé et toits, par chunk proche.
+        .add_systems(Update, (hd::maj_hd, hd::classer_toits, hd::toits_hd, facades::appliquer_facades).chain().run_if(in_state(AppState::Flight)))
+        // Circulation sur les vraies routes (OSM), autour de la caméra.
+        .add_systems(Update, trafic::maj_trafic.after(update_camera).run_if(in_state(AppState::Flight)))
+        .add_systems(Update, pietons::maj_pietons.after(update_camera).run_if(in_state(AppState::Flight)))
         .run();
 }

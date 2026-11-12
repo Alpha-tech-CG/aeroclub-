@@ -311,11 +311,13 @@ fn dev_capture(
             search.query = q;
         }
     }
-    if *frame == 90 {
+    // `ACADEMIE_CAPTURE_TRAME=n` : image à capturer (défaut 90).
+    let trame = std::env::var("ACADEMIE_CAPTURE_TRAME").ok().and_then(|v| v.parse().ok()).unwrap_or(90u32);
+    if *frame == trame {
         use bevy::render::view::screenshot::{save_to_disk, Screenshot};
         commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
     }
-    if *frame == 160 {
+    if *frame == trame + 70 {
         exit.send(AppExit::Success);
     }
 }

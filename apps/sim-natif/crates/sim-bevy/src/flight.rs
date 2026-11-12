@@ -14,40 +14,61 @@ use crate::input::{cycle_flaps, SimCommand};
 use crate::world::*;
 use crate::{career, net, pages};
 
-/// Outil de dev : `ACADEMIE_VOL=air` démarre en approche finale (2,5 km au Sud
-/// de la piste, 250 m, 50 m/s, cap Nord) au lieu d'être posé sur la piste.
+/// Outil de dev : `ACADEMIE_VOL=air` démarre en finale piste 05 (4 km du
+/// seuil, 250 m, 50 m/s, cap 050) au lieu d'être aligné au seuil 05.
 pub(crate) fn dev_start_state() -> State {
+    // `ACADEMIE_DEPART=lat,lon,hauteur_m,cap` : en palier n'importe où (captures).
+    if let Ok(v) = std::env::var("ACADEMIE_DEPART") {
+        let x: Vec<f64> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+        if let [lat, lon, h, cap] = x[..] {
+            let (n, e) = crate::region::geo_to_local(lat, lon);
+            let mut s = State::level_flight(FIELD_ELEV_M + h as f32, 50.0);
+            let psi = (cap as f32).to_radians();
+            s.position.x = n;
+            s.position.y = e;
+            s.orientation = Quat::from_rotation_z(psi);
+            s.velocity = Vec3::new(psi.cos() * 50.0, psi.sin() * 50.0, 0.0);
+            return s;
+        }
+    }
     if std::env::var("ACADEMIE_VOL").as_deref() == Ok("air") {
-        let mut s = State::level_flight(250.0, 50.0);
-        s.position.x = -2500.0;
-        s
+        crate::aerodrome::final_approach_state(4000.0, 250.0, 50.0)
     } else {
-        State::on_ground()
+        crate::aerodrome::runway_start_state()
     }
 }
 
 /// Commandes de départ cohérentes avec `dev_start_state` (gaz de croisière en l'air).
 pub(crate) fn dev_start_input() -> FlightInput {
     let mut i = FlightInput::default();
-    if std::env::var("ACADEMIE_VOL").as_deref() == Ok("air") {
+    if std::env::var("ACADEMIE_VOL").as_deref() == Ok("air") || std::env::var("ACADEMIE_DEPART").is_ok() {
         i.throttle = 0.65;
         i.parking = false;
+    }
+    // `ACADEMIE_VUE=cockpit|satellite` : démarre en vue intérieure ou satellite.
+    match std::env::var("ACADEMIE_VUE").as_deref() {
+        Ok("cockpit") => i.cockpit_view = true,
+        Ok("satellite") => i.satellite_view = true,
+        _ => {}
     }
     i
 }
 
 /// Météo par défaut : vent du Sud-Ouest qui forcit avec l'altitude, turbulence
-/// douce, et une couche givrante vers 1500–2800 m. Partagée entre le démarrage
+/// douce, et une couche givrante vers 1500–2800 m au-dessus du terrain. Partagée entre le démarrage
 /// et le rechargement d'avion depuis le menu.
 pub(crate) fn default_weather() -> Weather {
-    Weather::from_bearing(230.0, 3.0, 4.0, 0.12, 1500.0, 2800.0, 0.5)
+    // Couche givrante = couche des cumulus de `decor.rs` (base 1 500 m sol).
+    Weather::from_bearing(230.0, 3.0, 4.0, 0.12, FIELD_ELEV_M + 1500.0, FIELD_ELEV_M + 2800.0, 0.5)
 }
 
 // ---------------------------------------------------------------------------
 // Conversion de repère NED -> Bevy (Est = X, altitude = Y, Nord = Z).
 // ---------------------------------------------------------------------------
 pub(crate) fn ned_to_bevy(v: [f32; 3]) -> Vec3 {
-    Vec3::new(v[1], -v[2], v[0])
+    // x = Est, y = haut, z = Sud : une vraie rotation du repère NED (pas une
+    // symétrie), sinon le monde s'affiche en miroir (gauche ↔ droite).
+    Vec3::new(v[1], -v[2], -v[0])
 }
 
 // ---------------------------------------------------------------------------
@@ -68,6 +89,8 @@ pub(crate) struct FlightInput {
     pub(crate) parking: bool,
     pub(crate) gear_down: bool,
     pub(crate) cockpit_view: bool,
+    /// Vue satellite : caméra verticale au-dessus de l'avion, Nord en haut.
+    pub(crate) satellite_view: bool,
     /// Trim en cours d'ajustement : +1 cabreur, -1 piqueur, 0 rien.
     pub(crate) trim_cmd: f32,
     /// Calage altimétrique en cours d'ajustement : +1 monte, -1 baisse.
@@ -85,6 +108,7 @@ impl Default for FlightInput {
             parking: true, // on démarre frein de parking serré
             gear_down: true,
             cockpit_view: false,
+            satellite_view: false,
             trim_cmd: 0.0,
             qnh_cmd: 0.0,
         }
@@ -148,7 +172,8 @@ impl FlightPose {
 
 /// Avance la simulation d'un pas fixe (planifié dans `FixedUpdate`).
 pub(crate) fn step_flight(time: Res<Time>, input: Res<FlightInput>, mut sim: ResMut<Sim>, mut pose: ResMut<FlightPose>) {
-    let dt = time.delta_secs();
+    // Outil de capture : `ACADEMIE_FIGE=1` immobilise l'avion (le monde vit).
+    let dt = if std::env::var("ACADEMIE_FIGE").is_ok() { 0.0 } else { time.delta_secs() };
     // Commandes continues (trim, calage altimétrique), au même pas que la physique.
     if input.trim_cmd != 0.0 {
         sim.0.adjust_trim(0.5 * dt * input.trim_cmd);
@@ -165,7 +190,7 @@ pub(crate) fn step_flight(time: Res<Time>, input: Res<FlightInput>, mut sim: Res
         brake: if input.parking { 1.0 } else { 0.0 },
     };
     pose.prev = Some(pose.curr.unwrap_or_else(|| pose_of(&sim)));
-    sim.0.step_with_terrain(dt, controls, terrain_height);
+    sim.0.step_with_terrain(dt, controls, ground_height);
     pose.curr = Some(pose_of(&sim));
 }
 
@@ -180,11 +205,31 @@ pub(crate) fn apply_commands(
             SimCommand::FlapsCycle => input.flaps = cycle_flaps(input.flaps),
             SimCommand::GearToggle => input.gear_down = !input.gear_down,
             SimCommand::ParkingToggle => input.parking = !input.parking,
-            SimCommand::ViewCockpit => input.cockpit_view = true,
-            SimCommand::ViewExterior => input.cockpit_view = false,
-            SimCommand::ViewToggle => input.cockpit_view = !input.cockpit_view,
+            SimCommand::ViewCockpit => {
+                input.cockpit_view = true;
+                input.satellite_view = false;
+            }
+            SimCommand::ViewExterior => {
+                input.cockpit_view = false;
+                input.satellite_view = false;
+            }
+            SimCommand::ViewToggle => {
+                input.cockpit_view = !input.cockpit_view;
+                input.satellite_view = false;
+            }
+            SimCommand::ViewSatellite => {
+                input.satellite_view = !input.satellite_view;
+                input.cockpit_view = false;
+            }
             // Plein (pratique après une panne sèche).
             SimCommand::Refuel => sim.0.refuel(),
+            // Infos du lieu survolé : gérées par `carte::maj_poi`.
+            SimCommand::PoiInfo => {}
+            // Robinet carburant : BOTH → LEFT → RIGHT → OFF.
+            SimCommand::FuelSelectorCycle => {
+                let next = sim.0.fuel_selector.next();
+                sim.0.set_fuel_selector(next);
+            }
             // Panne moteur / redémarrage : entraînement au plané.
             SimCommand::EngineToggle => {
                 if sim.0.engine_power() > 0.0 {
@@ -258,6 +303,20 @@ pub(crate) fn dev_start_aircraft(mut sel: ResMut<crate::pages::Selection>, mut s
         let state = sim.0.state;
         sim.0 = Simulation::new(crate::fleet::aircraft(&code), state).with_weather(default_weather());
         sel.chosen_aircraft_code = code;
+    }
+    // `ACADEMIE_CARBURANT=gauche,droite,ROBINET` (litres, BOTH/LEFT/RIGHT/OFF).
+    if let Ok(v) = std::env::var("ACADEMIE_CARBURANT") {
+        let p: Vec<&str> = v.split(',').map(str::trim).collect();
+        if let [l, r, robinet] = p[..] {
+            sim.0.set_tanks(l.parse().unwrap_or(0.0), r.parse().unwrap_or(0.0));
+            let s = match robinet.to_ascii_uppercase().as_str() {
+                "LEFT" => fdm::FuelSelector::Left,
+                "RIGHT" => fdm::FuelSelector::Right,
+                "OFF" => fdm::FuelSelector::Off,
+                _ => fdm::FuelSelector::Both,
+            };
+            sim.0.set_fuel_selector(s);
+        }
     }
 }
 

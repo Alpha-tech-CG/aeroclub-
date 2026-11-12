@@ -1,0 +1,10 @@
+{
+  "id": "brazzaville",
+  "nom": "Brazzaville",
+  "pays": "République du Congo",
+  "origine": { "latitude": -4.25167, "longitude": 15.25306, "altitude": 319.0, "source": "Wikipedia « Maya-Maya Airport »" },
+  "aeroport_principal": "FCBB",
+  "taille_chunk_m": 3000.0,
+  "niveau_eau_m": 271.0,
+  "licence": "Données géographiques © contributeurs OpenStreetMap, ODbL 1.0"
+}

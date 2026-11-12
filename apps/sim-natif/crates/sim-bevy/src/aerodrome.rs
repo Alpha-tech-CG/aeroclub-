@@ -1,0 +1,778 @@
+//! Aérodrome FCBB — Brazzaville Maya-Maya.
+//!
+//! Piste 05/23 aux dimensions réelles : 3 300 m × 45 m, revêtue, orientée au
+//! 050° / 230° (sources : Wikipedia « Maya-Maya Airport », SKYbrary FCBB,
+//! airport-data.com). L'ancienne piste sert aujourd'hui de taxiway : on la
+//! représente par un taxiway parallèle. La disposition des bâtiments
+//! (aérogare, tour, hangars) est simplifiée, pas un relevé.
+//!
+//! Repère « piste » utilisé ici : `along` (m) le long de l'axe, compté depuis le
+//! centre de la piste, positif vers le seuil 23 (donc dans le sens d'un
+//! atterrissage en 05) ; `lat` (m) à droite d'un pilote qui atterrit en 05.
+//! Dans Bevy (x Est, y haut, z Sud), le parent de l'aérodrome est tourné de
+//! 180° − 50° autour de Y : son +Z local = `along`, son +X local = −`lat`
+//! (`at()` et `Quads::rect` font la conversion).
+//!
+//! Le terrain est à l'élévation réelle, 319 m / 1 048 ft (`FIELD_ELEV_M`) : au
+//! sol, l'altimètre calé au QNH affiche ≈ 1 050 ft, comme à Brazzaville.
+
+use bevy::pbr::NotShadowCaster;
+use bevy::prelude::*;
+use bevy::render::mesh::{Indices, PrimitiveTopology};
+use bevy::render::render_asset::RenderAssetUsages;
+
+use crate::decor::Textures;
+use crate::world::FIELD_ELEV_M;
+use crate::Sim;
+
+/// Cap de la piste 05 (degrés, nord vrai).
+pub(crate) const RWY_HDG_DEG: f32 = 50.07;
+/// Longueur et largeur de la piste (m).
+pub(crate) const RWY_LEN: f32 = 3292.0;
+pub(crate) const RWY_WIDTH: f32 = 45.0;
+/// Position du seuil 05 sur l'axe (m depuis le centre).
+pub(crate) const THR05: f32 = -RWY_LEN / 2.0;
+/// Point de visée (marques de point d'aiming) : 400 m après le seuil.
+pub(crate) const AIM_FROM_THR: f32 = 400.0;
+/// Zone de toucher visée sur l'axe (m depuis le centre).
+pub(crate) const TD_ALONG: f32 = THR05 + AIM_FROM_THR;
+/// Pente de descente nominale (degrés).
+pub(crate) const GS_DEG: f32 = 3.0;
+/// Centre de la piste par rapport au point de référence de l'aérodrome (FCBB,
+/// origine du monde), en m vers le Nord et l'Est. Mesuré sur l'imagerie 30 cm :
+/// axe OSM (cap 050,07°) décalé de 2 m à gauche d'après les bandes de bord,
+/// seuils (bandes de seuil) à ±1 646 m du centre.
+pub(crate) const RWY_CENTER_N: f32 = 275.5;
+pub(crate) const RWY_CENTER_E: f32 = -0.8;
+
+fn hdg_rad() -> f32 {
+    RWY_HDG_DEG.to_radians()
+}
+
+/// Direction (nord, est) → (along, lat) : rotation seule (vitesses, vecteurs).
+pub(crate) fn ned_dir_to_rwy(north: f32, east: f32) -> (f32, f32) {
+    let (s, c) = hdg_rad().sin_cos();
+    (north * c + east * s, -north * s + east * c)
+}
+
+/// Direction (along, lat) → (nord, est) : rotation seule.
+pub(crate) fn rwy_dir_to_ned(along: f32, lat: f32) -> (f32, f32) {
+    let (s, c) = hdg_rad().sin_cos();
+    (along * c - lat * s, along * s + lat * c)
+}
+
+/// Position (nord, est) → (along, lat), depuis le centre de la piste.
+pub(crate) fn ned_to_rwy(north: f32, east: f32) -> (f32, f32) {
+    ned_dir_to_rwy(north - RWY_CENTER_N, east - RWY_CENTER_E)
+}
+
+/// Position (along, lat) → (nord, est).
+pub(crate) fn rwy_to_ned(along: f32, lat: f32) -> (f32, f32) {
+    let (n, e) = rwy_dir_to_ned(along, lat);
+    (n + RWY_CENTER_N, e + RWY_CENTER_E)
+}
+
+/// Distance (m) au « terrain d'aviation » : 0 sur la piste, le taxiway,
+/// l'aire de trafic et les bâtiments ; croît en s'en éloignant. Sert à aplanir
+/// le relief (physique ET affichage) et à écarter les arbres.
+pub(crate) fn airfield_distance(north: f32, east: f32) -> f32 {
+    let (along, lat) = ned_to_rwy(north, east);
+    let dx = (along.abs() - (RWY_LEN / 2.0 + 150.0)).max(0.0);
+    // De lat = -360 (aire nord-ouest) à lat = +740 (derrière l'aérogare, sud-est).
+    let dy = ((lat - 190.0).abs() - 550.0).max(0.0);
+    (dx * dx + dy * dy).sqrt()
+}
+
+/// Vrai si le point est dans une trouée d'approche/décollage (pas d'arbres).
+pub(crate) fn in_approach_funnel(north: f32, east: f32) -> bool {
+    let (along, lat) = ned_to_rwy(north, east);
+    let beyond = along.abs() - RWY_LEN / 2.0;
+    (0.0..4000.0).contains(&beyond) && lat.abs() < 150.0 + beyond * 0.15
+}
+
+/// Transformation dans le repère local de l'aérodrome à partir de (lat, y, along).
+fn at(lat: f32, y: f32, along: f32) -> Transform {
+    Transform::from_xyz(-lat, y, along)
+}
+
+/// Orientation de l'avion (repère avion → NED) pour un cap donné, ailes à plat.
+fn yaw(hdg_deg: f32) -> Quat {
+    Quat::from_rotation_z(hdg_deg.to_radians())
+}
+
+/// Avion aligné sur la piste 05, à 40 m du seuil, prêt à décoller.
+pub(crate) fn runway_start_state() -> fdm::State {
+    let mut s = fdm::State::on_ground();
+    let (n, e) = rwy_to_ned(THR05 + 40.0, 0.0);
+    s.position.x = n;
+    s.position.y = e;
+    s.position.z -= FIELD_ELEV_M;
+    s.orientation = yaw(RWY_HDG_DEG);
+    s
+}
+
+/// Avion en finale piste 05 : `dist` m avant le seuil, à `height` m au-dessus
+/// de la piste, `speed` m/s.
+pub(crate) fn final_approach_state(dist: f32, height: f32, speed: f32) -> fdm::State {
+    let mut s = fdm::State::level_flight(FIELD_ELEV_M + height, speed);
+    let (n, e) = rwy_to_ned(THR05 - dist, 0.0);
+    s.position.x = n;
+    s.position.y = e;
+    s.orientation = yaw(RWY_HDG_DEG);
+    let (un, ue) = rwy_dir_to_ned(1.0, 0.0);
+    s.velocity = Vec3::new(un * speed, ue * speed, 0.0);
+    s
+}
+
+/// Géométrie d'approche vers la piste 05 vue depuis un point (nord, est, altitude).
+pub(crate) struct Approach05 {
+    /// Distance horizontale à la zone de toucher (m), > 0 avant celle-ci.
+    pub(crate) to_td: f32,
+    /// Écart latéral à l'axe (m), > 0 à droite.
+    pub(crate) lat: f32,
+    /// Distance à l'antenne du localizer (au-delà du seuil 23) (m).
+    pub(crate) to_loc: f32,
+    /// Angle de descente vu depuis la zone de toucher (degrés).
+    pub(crate) slope_deg: f32,
+}
+
+/// `alt` : altitude vraie de l'avion (m, au-dessus de la mer).
+pub(crate) fn approach05(north: f32, east: f32, alt: f32) -> Approach05 {
+    let height = alt - FIELD_ELEV_M;
+    let (along, lat) = ned_to_rwy(north, east);
+    let to_td = TD_ALONG - along;
+    let to_loc = (RWY_LEN / 2.0 + 300.0) - along;
+    Approach05 { to_td, lat, to_loc, slope_deg: height.atan2(to_td.max(1.0)).to_degrees() }
+}
+
+/// Écart angulaire (degrés, signé) entre deux caps.
+pub(crate) fn heading_delta(a: f32, b: f32) -> f32 {
+    (a - b + 540.0).rem_euclid(360.0) - 180.0
+}
+
+// ---------------------------------------------------------------------------
+// Maillages : rectangles plats regroupés en un seul maillage par matériau.
+// ---------------------------------------------------------------------------
+
+/// Accumulateur de rectangles horizontaux (repère local de l'aérodrome).
+#[derive(Default)]
+struct Quads {
+    pos: Vec<[f32; 3]>,
+    uv: Vec<[f32; 2]>,
+    idx: Vec<u32>,
+}
+
+impl Quads {
+    /// Rectangle centré en (`lat`, `along`), largeur `w` (X) × longueur `l` (Z),
+    /// à la hauteur `y`. Les UV suivent les coordonnées monde / `tile`.
+    fn rect(&mut self, lat: f32, along: f32, w: f32, l: f32, y: f32, tile: f32) {
+        let i0 = self.pos.len() as u32;
+        let lat = -lat; // +X local = gauche (voir l'en-tête du module)
+        let (x0, x1, z0, z1) = (lat - w / 2.0, lat + w / 2.0, along - l / 2.0, along + l / 2.0);
+        for (x, z) in [(x0, z0), (x1, z0), (x1, z1), (x0, z1)] {
+            self.pos.push([x, y, z]);
+            self.uv.push([x / tile, z / tile]);
+        }
+        // Sens anti-horaire vu du dessus (normale +Y).
+        self.idx.extend_from_slice(&[i0, i0 + 2, i0 + 1, i0, i0 + 3, i0 + 2]);
+    }
+
+    fn mesh(self) -> Mesh {
+        let n = self.pos.len();
+        let mut m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+        m.insert_attribute(Mesh::ATTRIBUTE_POSITION, self.pos);
+        m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; n]);
+        m.insert_attribute(Mesh::ATTRIBUTE_UV_0, self.uv);
+        m.insert_indices(Indices::U32(self.idx));
+        m
+    }
+}
+
+/// Repère d'une extrémité de piste : `x` à droite du pilote qui atterrit, `z`
+/// compté depuis le seuil vers l'intérieur de la piste.
+#[derive(Clone, Copy)]
+struct End {
+    thr: f32,
+    dir: f32,
+}
+
+impl End {
+    fn rect(&self, q: &mut Quads, x: f32, z: f32, w: f32, l: f32, y: f32) {
+        q.rect(self.dir * x, self.thr + self.dir * z, w, l, y, 1.0);
+    }
+}
+
+/// Chiffre en 7 segments (9 m de haut) peint sur la piste. `cx` : centre du
+/// chiffre, `z0` : bas du chiffre (côté seuil).
+fn digit(q: &mut Quads, end: End, d: u8, cx: f32, z0: f32, y: f32) {
+    const H: f32 = 9.0;
+    const W: f32 = 3.6;
+    const T: f32 = 0.8;
+    let segs: &[char] = match d {
+        0 => &['a', 'b', 'c', 'd', 'e', 'f'],
+        2 => &['a', 'b', 'g', 'e', 'd'],
+        3 => &['a', 'b', 'g', 'c', 'd'],
+        5 => &['a', 'f', 'g', 'c', 'd'],
+        _ => &['a', 'b', 'c', 'd', 'e', 'f', 'g'],
+    };
+    for s in segs {
+        let (x, z, w, l) = match s {
+            'a' => (0.0, H - T / 2.0, W, T),
+            'g' => (0.0, H / 2.0, W, T),
+            'd' => (0.0, T / 2.0, W, T),
+            'f' => (-W / 2.0 + T / 2.0, 3.0 * H / 4.0, T, H / 2.0),
+            'b' => (W / 2.0 - T / 2.0, 3.0 * H / 4.0, T, H / 2.0),
+            'e' => (-W / 2.0 + T / 2.0, H / 4.0, T, H / 2.0),
+            _ => (W / 2.0 - T / 2.0, H / 4.0, T, H / 2.0), // 'c'
+        };
+        end.rect(q, cx + x, z0 + z, w, l, y);
+    }
+}
+
+/// Marquages blancs OACI (Annexe 14) d'une piste de 45 m, aux deux extrémités.
+fn runway_markings() -> Quads {
+    let mut q = Quads::default();
+    let y = 0.07;
+    let half = RWY_WIDTH / 2.0;
+    let ends = [
+        (End { thr: THR05, dir: 1.0 }, [0u8, 5]),
+        (End { thr: -THR05, dir: -1.0 }, [2u8, 3]),
+    ];
+    for (end, num) in ends {
+        // Seuil : 12 bandes (« touches de piano ») 30 m × 1,8 m, à 6 m du seuil.
+        for k in 0..6 {
+            let x = 2.7 + 3.6 * k as f32;
+            for sx in [-1.0, 1.0] {
+                end.rect(&mut q, sx * x, 6.0 + 15.0, 1.8, 30.0, y);
+            }
+        }
+        // Numéro de piste (9 m de haut), 12 m après les bandes de seuil.
+        digit(&mut q, end, num[0], -3.3, 48.0, y);
+        digit(&mut q, end, num[1], 3.3, 48.0, y);
+        // Marques de point de visée : 2 bandes 50 m × 8 m à 400 m du seuil.
+        for sx in [-1.0, 1.0] {
+            end.rect(&mut q, sx * 13.0, AIM_FROM_THR + 25.0, 8.0, 50.0, y);
+        }
+        // Zone de toucher : paires de 1 à 3 bandes (22,5 m × 3 m) tous les 150 m.
+        for (z, n) in [(150.0, 3), (300.0, 3), (600.0, 2), (750.0, 1), (900.0, 1)] {
+            for k in 0..n {
+                let x = 9.0 + 1.5 + 4.5 * k as f32;
+                for sx in [-1.0, 1.0] {
+                    end.rect(&mut q, sx * x, z + 11.25, 3.0, 22.5, y);
+                }
+            }
+        }
+    }
+    // Axe : traits de 30 m, intervalles de 20 m, 0,9 m de large.
+    let start = THR05 + 69.0;
+    let mut z = start;
+    while z + 30.0 < -THR05 - 69.0 {
+        q.rect(0.0, z + 15.0, 0.9, 30.0, y, 1.0);
+        z += 50.0;
+    }
+    // Bandes latérales de bord de piste (0,9 m).
+    for sx in [-1.0, 1.0] {
+        q.rect(sx * (half - 0.45), 0.0, 0.9, RWY_LEN, y, 1.0);
+    }
+    q
+}
+
+/// Feu PAPI : blanc si l'angle de descente vu de l'avion dépasse `angle`,
+/// rouge sinon. Deux blancs + deux rouges = sur le plan de 3°.
+#[derive(Component)]
+pub(crate) struct Papi {
+    pub(crate) angle: f32,
+}
+
+/// Construit l'aérodrome : chaussées, marquages, feux, PAPI, bâtiments.
+pub(crate) fn setup_aerodrome(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    tex: Res<Textures>,
+) {
+    let mat = |m: &mut Assets<StandardMaterial>, c: Color, tex: Option<Handle<Image>>, rough: f32| {
+        m.add(StandardMaterial {
+            base_color: c,
+            base_color_texture: tex,
+            perceptual_roughness: rough,
+            reflectance: 0.3,
+            ..default()
+        })
+    };
+    let asphalt = mat(&mut materials, Color::WHITE, Some(tex.asphalt.clone()), 0.92);
+    let asphalt_old = mat(&mut materials, Color::srgb(1.08, 1.06, 1.02), Some(tex.asphalt.clone()), 0.95);
+    let concrete = mat(&mut materials, Color::WHITE, Some(tex.concrete.clone()), 0.9);
+    let paint_white = mat(&mut materials, Color::srgb(0.93, 0.93, 0.92), None, 0.8);
+    let paint_yellow = mat(&mut materials, Color::srgb(0.95, 0.75, 0.12), None, 0.8);
+
+    let root = commands
+        .spawn((
+            Name::new("Aérodrome FCBB"),
+            Transform::from_xyz(RWY_CENTER_E, FIELD_ELEV_M, -RWY_CENTER_N)
+                .with_rotation(Quat::from_rotation_y(std::f32::consts::PI - hdg_rad())),
+            Visibility::default(),
+        ))
+        .id();
+
+    // --- Chaussées (un maillage par matériau, sans ombre portée). ---
+    let mut rwy = Quads::default();
+    rwy.rect(0.0, 0.0, RWY_WIDTH, RWY_LEN, 0.04, 12.0);
+    // Prolongements d'arrêt (60 m) en bout de piste.
+    for s in [-1.0, 1.0] {
+        rwy.rect(0.0, s * (RWY_LEN / 2.0 + 30.0), RWY_WIDTH, 60.0, 0.035, 12.0);
+    }
+
+    let white = runway_markings();
+
+    commands.entity(root).with_children(|p| {
+        for (q, m) in [(rwy, &asphalt), (white, &paint_white)] {
+            p.spawn((Mesh3d(meshes.add(q.mesh())), MeshMaterial3d(m.clone()), NotShadowCaster));
+        }
+    });
+
+    // --- Voies de circulation et aires de trafic : géométrie OSM réelle. ---
+    let geo = geometrie();
+    let (twy, yellow, apron) = (maillage_voies(&geo, false), maillage_voies(&geo, true), maillage_aires(&geo));
+    for (m, mat) in [(twy, &asphalt_old), (yellow, &paint_yellow), (apron, &concrete)] {
+        commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mat.clone()), Transform::from_xyz(0.0, FIELD_ELEV_M, 0.0), NotShadowCaster));
+    }
+
+    // --- Feux. ---
+    let glow = |m: &mut Assets<StandardMaterial>, r: f32, g: f32, b: f32| {
+        m.add(StandardMaterial {
+            base_color: Color::srgb(r, g, b),
+            emissive: LinearRgba::rgb(r * 6.0, g * 6.0, b * 6.0),
+            ..default()
+        })
+    };
+    let white_light = glow(&mut materials, 1.0, 0.95, 0.75);
+    let green_light = glow(&mut materials, 0.1, 1.0, 0.3);
+    let red_light = glow(&mut materials, 1.0, 0.08, 0.05);
+    let blue_light = glow(&mut materials, 0.15, 0.3, 1.0);
+    let lamp = meshes.add(Cuboid::new(0.45, 0.35, 0.45));
+    commands.entity(root).with_children(|p| {
+        let mut light = |m: &Handle<StandardMaterial>, lat: f32, along: f32| {
+            p.spawn((Mesh3d(lamp.clone()), MeshMaterial3d(m.clone()), at(lat, 0.3, along), NotShadowCaster));
+        };
+        // Feux de bord tous les 60 m, à 1,5 m du bord.
+        let n = (RWY_LEN / 60.0) as i32;
+        for i in 0..=n {
+            let a = THR05 + i as f32 * RWY_LEN / n as f32;
+            for s in [-1.0, 1.0] {
+                light(&white_light, s * (RWY_WIDTH / 2.0 + 1.5), a);
+            }
+        }
+        // Seuils (vert) et extrémités (rouge), de part et d'autre.
+        for k in 0..12 {
+            let lat = -RWY_WIDTH / 2.0 + 1.9 + k as f32 * 3.75;
+            light(&green_light, lat, THR05 - 1.5);
+            light(&green_light, lat, -THR05 + 1.5);
+            light(&red_light, lat, THR05 - 62.0);
+            light(&red_light, lat, -THR05 + 62.0);
+        }
+    });
+    // Feux bleus de bord des voies de circulation (OSM), tous les 60 m.
+    for v in &geo.voies {
+        let pts: Vec<Vec2> = v.axe.iter().map(|p| Vec2::new(p[0], p[1])).collect();
+        let mut reste = 0.0;
+        for w in pts.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let l = a.distance(b);
+            let d = (b - a) / l.max(1e-3);
+            let n = Vec2::new(-d.y, d.x);
+            let mut s = reste;
+            while s < l {
+                let p = a + d * s;
+                let (al, la) = ned_to_rwy(p.y, p.x);
+                if !(al.abs() < RWY_LEN / 2.0 + 60.0 && la.abs() < 60.0) {
+                    for k in [-1.0, 1.0] {
+                        let q = p + n * k * (v.largeur / 2.0 + 1.0);
+                        commands.spawn((
+                            Mesh3d(lamp.clone()),
+                            MeshMaterial3d(blue_light.clone()),
+                            Transform::from_xyz(q.x, FIELD_ELEV_M + 0.3, -q.y),
+                            NotShadowCaster,
+                        ));
+                    }
+                }
+                s += 60.0;
+            }
+            reste = s - l;
+        }
+    }
+
+    // --- PAPI piste 05 : 4 boîtiers à gauche, au droit du point de visée.
+    // Le boîtier le plus proche de la piste a le calage le plus haut (OACI).
+    let papi_box = meshes.add(Cuboid::new(1.4, 0.7, 1.0));
+    let papi_base = materials.add(StandardMaterial { base_color: Color::srgb(0.15, 0.15, 0.15), ..default() });
+    let papi_foot = meshes.add(Cuboid::new(1.6, 0.4, 1.2));
+    commands.entity(root).with_children(|p| {
+        for (i, ang) in [3.5_f32, 3.17, 2.83, 2.5].into_iter().enumerate() {
+            let lat = -(RWY_WIDTH / 2.0 + 15.0) - i as f32 * 9.0;
+            let along = TD_ALONG;
+            let m = materials.add(StandardMaterial {
+                base_color: Color::WHITE,
+                emissive: LinearRgba::rgb(6.0, 6.0, 6.0),
+                ..default()
+            });
+            p.spawn((Mesh3d(papi_foot.clone()), MeshMaterial3d(papi_base.clone()), at(lat, 0.2, along)));
+            p.spawn((Mesh3d(papi_box.clone()), MeshMaterial3d(m), at(lat, 0.75, along), Papi { angle: ang }));
+        }
+    });
+
+    buildings(&mut commands, root, &mut meshes, &mut materials, &tex);
+}
+
+/// Géométrie OSM de l'aérodrome (`tools/aerodrome_osm.py`), en m (est, nord).
+#[derive(serde::Deserialize)]
+pub(crate) struct Voie {
+    pub(crate) largeur: f32,
+    pub(crate) axe: Vec<[f32; 2]>,
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct Aire {
+    pub(crate) contour: Vec<[f32; 2]>,
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct Geometrie {
+    pub(crate) voies: Vec<Voie>,
+    pub(crate) aires: Vec<Aire>,
+}
+
+pub(crate) fn geometrie() -> Geometrie {
+    serde_json::from_str(include_str!("../../../assets/regions/brazzaville/aerodrome.json")).expect("aerodrome.json")
+}
+
+/// Aire de trafic principale (la plus grande) : centre (est, nord) et rayon équivalent.
+pub(crate) fn aire_principale() -> (Vec2, f32) {
+    let g = geometrie();
+    g.aires
+        .iter()
+        .map(|a| {
+            let pts: Vec<Vec2> = a.contour.iter().map(|p| Vec2::new(p[0], p[1])).collect();
+            (pts.iter().copied().sum::<Vec2>() / pts.len() as f32, aire_polygone(&pts).abs())
+        })
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(c, a)| (c, (a / std::f32::consts::PI).sqrt()))
+        .unwrap_or((Vec2::ZERO, 100.0))
+}
+
+fn aire_polygone(p: &[Vec2]) -> f32 {
+    (0..p.len()).map(|i| p[i].perp_dot(p[(i + 1) % p.len()])).sum::<f32>() / 2.0
+}
+
+/// Triangulation par oreilles d'un polygone simple (indices dans `p`).
+pub(crate) fn trianguler(p: &[Vec2]) -> Vec<[usize; 3]> {
+    let mut idx: Vec<usize> = (0..p.len()).collect();
+    if aire_polygone(p) < 0.0 {
+        idx.reverse();
+    }
+    let mut out = Vec::new();
+    let mut garde = 0;
+    while idx.len() > 3 && garde < 10_000 {
+        garde += 1;
+        let n = idx.len();
+        let mut coupe = false;
+        for i in 0..n {
+            let (a, b, c) = (idx[(i + n - 1) % n], idx[i], idx[(i + 1) % n]);
+            if (p[b] - p[a]).perp_dot(p[c] - p[b]) <= 0.0 {
+                continue; // sommet rentrant
+            }
+            let dedans = idx.iter().any(|&k| {
+                if k == a || k == b || k == c {
+                    return false;
+                }
+                let s = |u: Vec2, v: Vec2, w: Vec2| (v - u).perp_dot(w - u);
+                // Un sommet SUR un bord compte comme dedans (sinon une oreille
+                // peut enjamber un sommet rentrant aligné).
+                s(p[a], p[b], p[k]) >= 0.0 && s(p[b], p[c], p[k]) >= 0.0 && s(p[c], p[a], p[k]) >= 0.0
+            });
+            if !dedans {
+                out.push([a, b, c]);
+                idx.remove(i);
+                coupe = true;
+                break;
+            }
+        }
+        if !coupe {
+            break; // polygone dégénéré : on s'arrête
+        }
+    }
+    if idx.len() == 3 {
+        out.push([idx[0], idx[1], idx[2]]);
+    }
+    out
+}
+
+/// Rubans des voies de circulation (ou leurs axes jaunes), en coordonnées
+/// monde relatives à l'altitude du terrain.
+fn maillage_voies(g: &Geometrie, axe_jaune: bool) -> Mesh {
+    let (mut pos, mut uv, mut idx) = (Vec::new(), Vec::new(), Vec::<u32>::new());
+    for v in &g.voies {
+        let (larg, y) = if axe_jaune { (0.3, 0.06) } else { (v.largeur, 0.03) };
+        for w in v.axe.windows(2) {
+            let (a, b) = (Vec2::new(w[0][0], w[0][1]), Vec2::new(w[1][0], w[1][1]));
+            let l = a.distance(b);
+            if l < 0.1 {
+                continue;
+            }
+            let d = (b - a) / l;
+            let n = Vec2::new(-d.y, d.x) * larg / 2.0;
+            // Prolonge de la demi-largeur pour fermer les coudes.
+            let (a, b) = if axe_jaune { (a, b) } else { (a - d * larg / 2.0, b + d * larg / 2.0) };
+            let i0 = pos.len() as u32;
+            for q in [a - n, b - n, b + n, a + n] {
+                pos.push([q.x, y, -q.y]);
+                uv.push([q.x / 12.0, q.y / 12.0]);
+            }
+            idx.extend_from_slice(&[i0, i0 + 1, i0 + 2, i0, i0 + 2, i0 + 3]);
+        }
+    }
+    let n = pos.len();
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; n])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+        .with_inserted_indices(Indices::U32(idx))
+}
+
+/// Aires de trafic (polygones OSM triangulés).
+fn maillage_aires(g: &Geometrie) -> Mesh {
+    let (mut pos, mut uv, mut idx) = (Vec::new(), Vec::new(), Vec::<u32>::new());
+    for a in &g.aires {
+        let p: Vec<Vec2> = a.contour.iter().map(|q| Vec2::new(q[0], q[1])).collect();
+        let i0 = pos.len() as u32;
+        for q in &p {
+            pos.push([q.x, 0.032, -q.y]);
+            uv.push([q.x / 7.5, q.y / 7.5]);
+        }
+        for t in trianguler(&p) {
+            // (est, nord) direct → (x, −z) : on inverse l'ordre pour une normale +Y.
+            idx.extend_from_slice(&[i0 + t[0] as u32, i0 + t[2] as u32, i0 + t[1] as u32]);
+        }
+    }
+    let n = pos.len();
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; n])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+        .with_inserted_indices(Indices::U32(idx))
+}
+
+/// Aérogare, tour de contrôle, hangars, manche à air, balisage d'obstacle.
+fn buildings(
+    commands: &mut Commands,
+    root: Entity,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    _tex: &Textures,
+) {
+    let m = |materials: &mut Assets<StandardMaterial>, c: Color, rough: f32, metal: f32| {
+        materials.add(StandardMaterial { base_color: c, perceptual_roughness: rough, metallic: metal, ..default() })
+    };
+    let facade = m(materials, Color::srgb(0.86, 0.85, 0.82), 0.8, 0.0);
+    let glass = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.16, 0.30, 0.38),
+        perceptual_roughness: 0.08,
+        metallic: 0.3,
+        reflectance: 0.8,
+        ..default()
+    });
+    let roof = m(materials, Color::srgb(0.78, 0.80, 0.82), 0.35, 0.7);
+    let hangar = m(materials, Color::srgb(0.72, 0.74, 0.76), 0.45, 0.6);
+    let door = m(materials, Color::srgb(0.30, 0.36, 0.42), 0.5, 0.5);
+    let red = m(materials, Color::srgb(0.85, 0.12, 0.08), 0.6, 0.0);
+    let white = m(materials, Color::srgb(0.95, 0.95, 0.95), 0.6, 0.0);
+    let orange = m(materials, Color::srgb(0.98, 0.45, 0.08), 0.7, 0.0);
+    let beacon = materials.add(StandardMaterial {
+        base_color: Color::srgb(1.0, 0.1, 0.05),
+        emissive: LinearRgba::rgb(8.0, 0.4, 0.2),
+        ..default()
+    });
+
+    let cube = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
+    let cyl = meshes.add(Cylinder::new(1.0, 1.0));
+    let boxed = |lat: f32, y0: f32, along: f32, w: f32, h: f32, l: f32| {
+        at(lat, y0 + h / 2.0, along).with_scale(Vec3::new(w, h, l))
+    };
+
+    commands.entity(root).with_children(|p| {
+        let mut part = |mesh: &Handle<Mesh>, mat: &Handle<StandardMaterial>, t: Transform| {
+            p.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mat.clone()), t));
+        };
+
+        // (L'aérogare est un monument modélisé à part : pois.json « aerogare-maya-maya ».)
+
+        // Tour de contrôle : fût, vigie vitrée, toit, feu d'obstacle.
+        let (tl, ta) = (640.0, -560.0);
+        part(&cyl, &facade, at(tl, 16.0, ta).with_scale(Vec3::new(3.5, 32.0, 3.5)));
+        part(&cyl, &facade, at(tl, 32.5, ta).with_scale(Vec3::new(6.5, 1.0, 6.5)));
+        part(&cyl, &glass, at(tl, 35.5, ta).with_scale(Vec3::new(6.0, 5.0, 6.0)));
+        part(&cyl, &roof, at(tl, 38.4, ta).with_scale(Vec3::new(7.0, 0.8, 7.0)));
+        part(&cyl, &facade, at(tl, 40.0, ta).with_scale(Vec3::new(0.15, 2.4, 0.15)));
+        part(&cube, &beacon, at(tl, 41.3, ta).with_scale(Vec3::splat(0.5)));
+        // Bloc technique au pied de la tour.
+        part(&cube, &facade, boxed(tl + 6.0, 0.0, ta, 22.0, 7.0, 30.0));
+
+        // Hangars de l'aéroclub (aire nord-ouest) : toit en voûte = cylindre couché.
+        for (i, a) in [330.0_f32, 390.0, 450.0].into_iter().enumerate() {
+            let lat = -330.0;
+            let (w, l) = (40.0, 50.0 - i as f32 * 6.0);
+            part(&cube, &hangar, boxed(lat, 0.0, a, l, 8.0, w));
+            part(
+                &cyl,
+                &hangar,
+                at(lat, 8.0, a)
+                    .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2))
+                    .with_scale(Vec3::new(w * 0.32, l, w * 0.5)),
+            );
+            // Portes (côté aire, vers la piste).
+            part(&cube, &door, boxed(lat + l / 2.0 + 0.05, 0.0, a, 0.2, 7.0, w * 0.85));
+        }
+
+        // Caserne pompiers + citerne, côté sud-est, à mi-piste.
+        part(&cube, &red, boxed(300.0, 0.0, 0.0, 30.0, 7.0, 45.0));
+        part(&cube, &white, boxed(300.0, 7.0, 0.0, 31.0, 0.6, 46.0));
+        part(&cyl, &white, at(330.0, 5.0, 60.0).with_scale(Vec3::new(6.0, 10.0, 6.0)));
+
+        // Manche à air (près du seuil 05, à gauche) : mât + cône rayé.
+        let (wl, wa) = (-75.0, THR05 + 300.0);
+        part(&cyl, &white, at(wl, 3.0, wa).with_scale(Vec3::new(0.12, 6.0, 0.12)));
+        for (k, mat) in [&orange, &white, &orange, &white, &orange].into_iter().enumerate() {
+            let r = 0.45 - k as f32 * 0.05;
+            part(
+                &cyl,
+                mat,
+                at(wl + 0.4 + k as f32 * 0.7, 5.8, wa)
+                    .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2 + 0.2))
+                    .with_scale(Vec3::new(r, 0.7, r)),
+            );
+        }
+    });
+}
+
+/// Met à jour la couleur des feux PAPI selon la pente vue de l'avion.
+pub(crate) fn update_papi(
+    sim: Res<Sim>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    q: Query<(&Papi, &MeshMaterial3d<StandardMaterial>)>,
+) {
+    let pos = sim.0.state.position_arr();
+    let app = approach05(pos[0], pos[1], sim.0.state.altitude());
+    for (papi, mat) in &q {
+        if let Some(m) = materials.get_mut(&mat.0) {
+            if app.slope_deg >= papi.angle {
+                m.base_color = Color::WHITE;
+                m.emissive = LinearRgba::rgb(6.0, 6.0, 6.0);
+            } else {
+                m.base_color = Color::srgb(1.0, 0.12, 0.10);
+                m.emissive = LinearRgba::rgb(6.0, 0.3, 0.2);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repere_piste_aller_retour() {
+        for (n, e) in [(0.0, 0.0), (1000.0, -300.0), (-2500.0, 4000.0)] {
+            let (a, l) = ned_to_rwy(n, e);
+            let (n2, e2) = rwy_to_ned(a, l);
+            assert!((n - n2).abs() < 1e-2 && (e - e2).abs() < 1e-2);
+        }
+        // Le seuil 23 est au nord-est de l'origine.
+        let (n, e) = rwy_to_ned(-THR05, 0.0);
+        assert!(n > 0.0 && e > 0.0);
+    }
+
+    #[test]
+    fn depart_aligne_au_cap_050() {
+        let s = runway_start_state();
+        assert!((s.heading_deg() - 50.0).abs() < 0.1, "{}", s.heading_deg());
+        let p = s.position_arr();
+        let (a, l) = ned_to_rwy(p[0], p[1]);
+        assert!((a - (THR05 + 40.0)).abs() < 0.1 && l.abs() < 0.1);
+    }
+
+    #[test]
+    fn finale_sur_le_plan_de_descente_en_vue() {
+        let s = final_approach_state(2500.0, 150.0, 50.0);
+        assert!((s.heading_deg() - 50.0).abs() < 0.1);
+        let p = s.position_arr();
+        let app = approach05(p[0], p[1], s.altitude());
+        assert!((app.to_td - 2900.0).abs() < 0.5);
+        assert!(app.lat.abs() < 0.1);
+        // La vitesse est dans l'axe de la piste.
+        let v = s.velocity;
+        let (va, vl) = ned_dir_to_rwy(v.x, v.y);
+        assert!((va - 50.0).abs() < 0.01 && vl.abs() < 0.01);
+    }
+
+    #[test]
+    fn terrain_plat_sur_tout_l_aerodrome() {
+        for (a, l) in [(0.0, 0.0), (THR05, 0.0), (-THR05, 0.0), (0.0, 238.0), (-640.0, 530.0), (-800.0, 700.0), (530.0, -270.0)] {
+            let (n, e) = rwy_to_ned(a, l);
+            assert_eq!(airfield_distance(n, e), 0.0, "({a}, {l})");
+        }
+        let (n, e) = rwy_to_ned(-4000.0, 0.0);
+        assert!(airfield_distance(n, e) > 1000.0);
+        assert!(in_approach_funnel(n, e));
+    }
+
+    #[test]
+    fn piste_a_l_elevation_reelle() {
+        use crate::world::terrain_height;
+        for along in [THR05, 0.0, -THR05] {
+            let (n, e) = rwy_to_ned(along, 0.0);
+            assert_eq!(terrain_height(n, e), FIELD_ELEV_M);
+        }
+        // Au départ, l'avion est posé (CG ≈ 1,5 m au-dessus de la piste).
+        let s = runway_start_state();
+        assert!((s.altitude() - FIELD_ELEV_M - 1.48).abs() < 0.01);
+        // En finale, la hauteur est comptée au-dessus de la piste.
+        let f = final_approach_state(2000.0, 150.0, 50.0);
+        assert!((f.altitude() - FIELD_ELEV_M - 150.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn ecart_de_cap() {
+        assert!((heading_delta(10.0, 350.0) - 20.0).abs() < 1e-4);
+        assert!((heading_delta(230.0, 50.0).abs() - 180.0).abs() < 1e-4);
+    }
+}
+
+#[cfg(test)]
+mod tests_osm {
+    use super::*;
+
+    #[test]
+    fn triangulation_d_un_polygone_concave() {
+        // « L » : 6 sommets → 4 triangles, aire conservée.
+        let p = [Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.0), Vec2::new(2.0, 1.0), Vec2::new(1.0, 1.0), Vec2::new(1.0, 2.0), Vec2::new(0.0, 2.0)];
+        let t = trianguler(&p);
+        assert_eq!(t.len(), 4);
+        let a: f32 = t.iter().map(|t| aire_polygone(&[p[t[0]], p[t[1]], p[t[2]]]).abs()).sum();
+        assert!((a - 3.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn geometrie_osm_de_fcbb() {
+        let g = geometrie();
+        assert!(g.voies.len() > 10 && !g.aires.is_empty());
+        // Toutes les aires de trafic sont sur l'aérodrome aplani.
+        for a in &g.aires {
+            for p in &a.contour {
+                assert!(airfield_distance(p[1], p[0]) < 200.0, "{p:?}");
+            }
+        }
+        // L'aire principale est au sud-est de la piste (côté aérogare).
+        let (c, _) = aire_principale();
+        assert!(ned_to_rwy(c.y, c.x).1 > 0.0);
+    }
+}

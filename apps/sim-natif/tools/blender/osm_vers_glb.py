@@ -1,0 +1,619 @@
+"""Blender : données OpenStreetMap d'un chunk → 3 fichiers GLB (LOD 0, 1, 2).
+
+À lancer avec Blender (testé avec Blender 5.2), en mode sans fenêtre :
+
+    blender -b --python tools/blender/osm_vers_glb.py -- \
+        --region assets/regions/brazzaville --tous
+
+    blender -b --python tools/blender/osm_vers_glb.py -- \
+        --region assets/regions/brazzaville --chunk 0 -1
+
+Entrées (hors ligne, voir tools/osm_telecharger.py et `sim-bevy --exporter-relief`) :
+    <region>/region.json                 origine, taille des chunks
+    <region>/cache/osm/<cx>_<cy>.json    extrait OSM (ODbL) du chunk
+    <region>/cache/relief.bin            relief du jeu (sinon sol plat à l'altitude d'origine)
+
+Sorties : <region>/chunks/<cx>_<cy>/lod0.glb, lod1.glb, lod2.glb
+
+Contenu généré :
+    - bâtiments simplifiés (empreintes OSM extrudées ; hauteur = height,
+      building:levels × 3,2 m, ou estimation) ; les petites maisons ont un toit
+      à deux pentes en tôle. Palette des toits calibrée À L'ŒIL sur la vue
+      satellite de Brazzaville (tôle rouillée dominante, tôle galvanisée, rouge,
+      bleu…), tirée au hasard par bâtiment : AUCUNE couleur n'est relevée
+      bâtiment par bâtiment sur une image (Google ou autre) ;
+    - routes (rubans posés sur le relief, largeur selon la classe, ponts en
+      pente douce entre leurs extrémités) et voies ferrées ;
+    - zones urbaines, industrielles et végétalisées : par défaut, plus de sol
+      coloré (le jeu pose l'image Sentinel-2 sous la ville) ; `--sols` les remet ;
+    - arbres simplifiés dans les zones boisées (LOD 0 seulement).
+LOD agressif : LOD 1 = boîtes des bâtiments ≥ 80 m², routes jusqu'aux
+tertiaires ; LOD 2 = boîtes ≥ 400 m², grands axes, zones en grosses mailles.
+
+Repère : Blender X = Est, Y = Nord, Z = altitude, relatif au coin Sud-Ouest du
+chunk ; l'export glTF (Y en haut) donne x = Est, y = haut, z = −Nord, soit
+exactement le repère du jeu. Le jeu place le chunk en (cx·T, 0, −cy·T).
+
+Données © contributeurs OpenStreetMap, ODbL 1.0 — aucune donnée Google.
+"""
+
+import json
+import math
+import os
+import struct
+import sys
+
+import bpy
+
+M_LAT = 110_574.0
+M_LON_EQ = 111_320.0
+
+# Classes de routes : largeur (m), LOD maximal où elles apparaissent.
+ROUTES = {
+    "motorway": (16.0, 2), "trunk": (14.0, 2), "primary": (12.0, 2), "secondary": (10.0, 2),
+    "tertiary": (8.0, 1), "unclassified": (6.5, 0), "residential": (6.0, 0),
+    "living_street": (5.0, 0), "service": (4.0, 0),
+}
+NON_REVETU = {"unpaved", "ground", "dirt", "sand", "gravel", "earth", "compacted", "mud", "grass"}
+
+# Toits en tôle des maisons (poids ≈ part observée sur la vue satellite).
+TOITS_TOLE = [("toit_rouille", 35), ("toit_brun", 15), ("toit_tole", 18), ("toit_clair", 9),
+              ("toit_rouge", 9), ("toit_bleu", 8), ("toit_vert", 6)]
+# Toits plats (immeubles, bâtiments d'activité).
+TOITS_PLATS = [("dalle_grise", 45), ("dalle_claire", 35), ("dalle_beige", 20)]
+# Routes sans revêtement indiqué : les grands axes sont goudronnés, les rues
+# de quartier presque toutes en terre (vu du ciel).
+GOUDRONNEES = {"motorway", "trunk", "primary", "secondary", "tertiary"}
+REVETU = {"asphalt", "paved", "concrete", "paving_stones", "sett", "concrete:plates"}
+
+
+def tirage(table, x):
+    """Choix pondéré stable dans une table [(nom, poids)] pour x ∈ [0, 1)."""
+    tot = sum(w for _, w in table)
+    acc = 0.0
+    for nom, w in table:
+        acc += w / tot
+        if x < acc:
+            return nom
+    return table[-1][0]
+
+
+# Catégories de sol : (matériau, décalage au-dessus du relief).
+SOLS = {
+    "industrial": "sol_industriel", "commercial": "sol_industriel", "retail": "sol_industriel",
+    "railway": "sol_industriel", "port": "sol_industriel",
+    "residential": "sol_urbain",
+    "forest": "vegetation", "wood": "vegetation", "scrub": "vegetation", "park": "vegetation",
+    "grass": "herbe", "meadow": "herbe", "grassland": "herbe", "golf_course": "herbe", "cemetery": "herbe",
+    "farmland": "cultures", "beach": "sable", "sand": "sable",
+    "pitch": "terrain_sport", "stadium": "terrain_sport",
+}
+BOISE = {"forest", "wood", "scrub", "park"}
+MAILLE_SOL = {0: 40.0, 1: 120.0, 2: 300.0}
+
+COULEURS = {
+    "mur_0": ((0.86, 0.83, 0.76), 0.8), "mur_1": ((0.80, 0.74, 0.62), 0.8), "mur_2": ((0.74, 0.78, 0.80), 0.8),
+    "mur_3": ((0.70, 0.66, 0.60), 0.8),
+    "toit_0": ((0.52, 0.30, 0.20), 0.6), "toit_1": ((0.45, 0.45, 0.46), 0.5), "toit_2": ((0.60, 0.40, 0.28), 0.6),
+    "asphalte": ((0.24, 0.24, 0.25), 0.9), "laterite": ((0.55, 0.36, 0.24), 1.0), "rail": ((0.30, 0.26, 0.22), 0.8),
+    "terre": ((0.66, 0.55, 0.43), 1.0), "mur_4": ((0.80, 0.62, 0.42), 0.85),
+    "toit_rouille": ((0.24, 0.12, 0.09), 0.55), "toit_brun": ((0.35, 0.20, 0.14), 0.6),
+    "toit_tole": ((0.46, 0.47, 0.47), 0.45), "toit_clair": ((0.68, 0.68, 0.66), 0.5),
+    "toit_rouge": ((0.48, 0.12, 0.09), 0.55), "toit_bleu": ((0.15, 0.26, 0.46), 0.5),
+    "toit_vert": ((0.17, 0.31, 0.23), 0.55),
+    "dalle_grise": ((0.55, 0.54, 0.52), 0.9), "dalle_claire": ((0.72, 0.70, 0.66), 0.9),
+    "dalle_beige": ((0.64, 0.56, 0.45), 0.9),
+    "sol_industriel": ((0.47, 0.45, 0.42), 0.95), "sol_urbain": ((0.58, 0.47, 0.37), 1.0),
+    "vegetation": ((0.20, 0.33, 0.14), 1.0), "herbe": ((0.38, 0.50, 0.24), 1.0), "cultures": ((0.48, 0.50, 0.28), 1.0),
+    "sable": ((0.86, 0.80, 0.62), 1.0), "terrain_sport": ((0.30, 0.55, 0.25), 1.0),
+    "feuillage": ((0.16, 0.30, 0.10), 1.0), "tronc": ((0.30, 0.22, 0.15), 1.0),
+}
+
+
+# ---------------------------------------------------------------------------
+# Repère, relief
+# ---------------------------------------------------------------------------
+class Repere:
+    def __init__(self, region):
+        o = region["origine"]
+        self.lat0, self.lon0, self.alt0 = o["latitude"], o["longitude"], o["altitude"]
+        self.m_lon = M_LON_EQ * math.cos(math.radians(self.lat0))
+        self.taille = region["taille_chunk_m"]
+
+    def local(self, lat, lon):
+        return (lon - self.lon0) * self.m_lon, (lat - self.lat0) * M_LAT
+
+
+class Relief:
+    def __init__(self, path, alt0):
+        self.alt0 = alt0
+        self.data = None
+        if os.path.exists(path):
+            raw = open(path, "rb").read()
+            assert raw[:4] == b"RELF", "relief.bin invalide"
+            self.nx, self.ny = struct.unpack_from("<II", raw, 4)
+            self.e0, self.n0, self.pas = struct.unpack_from("<fff", raw, 12)
+            self.data = memoryview(raw)[24:].cast("f")
+        else:
+            print(f"(pas de relief : sol plat à {alt0} m)")
+
+    def h(self, e, n):
+        if self.data is None:
+            return self.alt0
+        x = min(max((e - self.e0) / self.pas, 0.0), self.nx - 1.001)
+        y = min(max((n - self.n0) / self.pas, 0.0), self.ny - 1.001)
+        i, j = int(x), int(y)
+        fx, fy = x - i, y - j
+        d, w = self.data, self.nx
+        a = d[j * w + i] + (d[j * w + i + 1] - d[j * w + i]) * fx
+        b = d[(j + 1) * w + i] + (d[(j + 1) * w + i + 1] - d[(j + 1) * w + i]) * fx
+        return a + (b - a) * fy
+
+
+def aeroport_fcbb(e, n):
+    """Emprise de l'aérodrome dessiné par le jeu (aerodrome.rs : centre de piste
+    283 m au nord du point de référence, piste au 050°) : on n'y met rien d'OSM
+    (de lat −360 à +740 m, ±1 800 m le long de l'axe)."""
+    s, c = math.sin(math.radians(50.07)), math.cos(math.radians(50.07))
+    n, e = n - 275.5, e + 0.8
+    along, lat = n * c + e * s, -n * s + e * c
+    return abs(along) < 1800 and -360 < lat < 740
+
+
+def h32(*vals):
+    """Hachage stable (variations de couleur/hauteur reproductibles)."""
+    x = 2166136261
+    for v in vals:
+        x = ((x ^ (int(v) & 0xFFFFFFFF)) * 16777619) & 0xFFFFFFFF
+    return x / 0xFFFFFFFF
+
+
+# ---------------------------------------------------------------------------
+# Construction de maillages
+# ---------------------------------------------------------------------------
+class Maillage:
+    def __init__(self):
+        self.verts, self.faces, self.mats, self.noms = [], [], [], []
+
+    def mat(self, nom):
+        if nom not in self.noms:
+            self.noms.append(nom)
+        return self.noms.index(nom)
+
+    def face(self, pts, nom):
+        i0 = len(self.verts)
+        self.verts.extend(pts)
+        self.faces.append(list(range(i0, i0 + len(pts))))
+        self.mats.append(self.mat(nom))
+
+    def objet(self, nom):
+        if not self.faces:
+            return None
+        me = bpy.data.meshes.new(nom)
+        me.from_pydata(self.verts, [], self.faces)
+        # UV planes dans le repère du chunk (u = x/T, v = y/T) : le jeu peut
+        # draper l'imagerie HD du chunk sur les toits (même cadrage que le sol).
+        uvl = me.uv_layers.new(name="UVMap")
+        nl = len(me.loops)
+        vi = [0] * nl
+        me.loops.foreach_get("vertex_index", vi)
+        T, M = TAILLE_CHUNK, MARGE_HD
+        uv = []
+        for i in vi:
+            x, y, _ = self.verts[i]
+            uv += [(x + M) / (T + 2 * M), (y + M) / (T + 2 * M)]
+        uvl.data.foreach_set("uv", uv)
+        # Second jeu d'UV (TEXCOORD_1) pour les toits rattachés à une
+        # sous-tuile fine (matériau « toit_xxx@i_j ») : cadrage de la sous-tuile
+        # de 1 km (+ marge), pour l'image fine chargée près de l'avion.
+        uv1 = list(uv)
+        sous = [None] * len(self.noms)
+        for k, n in enumerate(self.noms):
+            if "@" in n:
+                i, j = n.split("@")[1].split("_")
+                sous[k] = (int(i), int(j))
+        c, Mf = T / SOUS_TUILES, MARGE_FIN
+        debut = 0
+        for f, mi in zip(self.faces, self.mats):
+            if sous[mi] is not None:
+                i, j = sous[mi]
+                for li in range(debut, debut + len(f)):
+                    x, y, _ = self.verts[vi[li]]
+                    uv1[2 * li] = (x - i * c + Mf) / (c + 2 * Mf)
+                    uv1[2 * li + 1] = (y - j * c + Mf) / (c + 2 * Mf)
+            debut += len(f)
+        # Murs (« mur_… », « facade_… ») : UV de façade dans ce même 2e jeu —
+        # u = distance le long du mur / 3 m (travée), v = hauteur / 3,2 m (étage).
+        est_mur = [n.startswith(("mur_", "facade_")) for n in self.noms]
+        debut = 0
+        for f, mi in zip(self.faces, self.mats):
+            if est_mur[mi]:
+                p0 = self.verts[f[0]]
+                zmin = min(self.verts[v][2] for v in f)
+                d = [(self.verts[v][0] - p0[0], self.verts[v][1] - p0[1]) for v in f]
+                # Direction du mur : premier sommet éloigné du premier.
+                ax = max(d, key=lambda q: q[0] * q[0] + q[1] * q[1])
+                la = math.hypot(*ax) or 1.0
+                for k, li in enumerate(range(debut, debut + len(f))):
+                    v = self.verts[vi[li]]
+                    s = ((v[0] - p0[0]) * ax[0] + (v[1] - p0[1]) * ax[1]) / la
+                    uv1[2 * li] = s / 3.0
+                    uv1[2 * li + 1] = (v[2] - zmin) / 3.2
+            debut += len(f)
+        me.uv_layers.new(name="UVFin").data.foreach_set("uv", uv1)
+        for n in self.noms:
+            me.materials.append(materiau(n))
+        me.polygons.foreach_set("material_index", self.mats)
+        me.validate()
+        me.update()
+        ob = bpy.data.objects.new(nom, me)
+        bpy.context.scene.collection.objects.link(ob)
+        return ob
+
+
+_MATS = {}
+
+
+def materiau(nom):
+    if nom in _MATS:
+        return _MATS[nom]
+    base = nom.split("@")[0].replace("facade_", "mur_")
+    (r, g, b), rough = COULEURS[base]
+    m = bpy.data.materials.new(nom)
+    try:
+        m.use_nodes = True
+    except Exception:
+        pass
+    bsdf = m.node_tree.nodes.get("Principled BSDF") if m.node_tree else None
+    if bsdf:
+        bsdf.inputs["Base Color"].default_value = (r, g, b, 1.0)
+        bsdf.inputs["Roughness"].default_value = rough
+    m.diffuse_color = (r, g, b, 1.0)
+    _MATS[nom] = m
+    return m
+
+
+def aire(pts):
+    return 0.5 * sum(pts[i][0] * pts[(i + 1) % len(pts)][1] - pts[(i + 1) % len(pts)][0] * pts[i][1] for i in range(len(pts)))
+
+
+def dedans(x, y, poly):
+    c = False
+    j = len(poly) - 1
+    for i in range(len(poly)):
+        xi, yi = poly[i]
+        xj, yj = poly[j]
+        if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / (yj - yi + 1e-12) + xi:
+            c = not c
+        j = i
+    return c
+
+
+def boite_orientee(pts):
+    """Rectangle englobant aligné sur l'arête la plus longue (simplification LOD)."""
+    best = max(range(len(pts)), key=lambda i: math.dist(pts[i], pts[(i + 1) % len(pts)]))
+    (x0, y0), (x1, y1) = pts[best], pts[(best + 1) % len(pts)]
+    L = math.dist((x0, y0), (x1, y1)) or 1.0
+    ux, uy = (x1 - x0) / L, (y1 - y0) / L
+    vx, vy = -uy, ux
+    us = [(p[0] - x0) * ux + (p[1] - y0) * uy for p in pts]
+    vs = [(p[0] - x0) * vx + (p[1] - y0) * vy for p in pts]
+    a0, a1, b0, b1 = min(us), max(us), min(vs), max(vs)
+    return [(x0 + ux * a + vx * b, y0 + uy * a + vy * b) for a, b in ((a0, b0), (a1, b0), (a1, b1), (a0, b1))]
+
+
+# ---------------------------------------------------------------------------
+# Lecture OSM
+# ---------------------------------------------------------------------------
+def anneaux(e):
+    """Anneau extérieur principal d'un élément (way fermé ou relation)."""
+    if e["type"] == "way":
+        g = e.get("geometry")
+        return [g] if g else []
+    out = [m["geometry"] for m in e.get("members", []) if m.get("role") == "outer" and m.get("geometry")]
+    return [g for g in out if len(g) >= 4 and g[0] == g[-1]]
+
+
+def hauteur_batiment(t, oid):
+    try:
+        return max(2.5, float(str(t["height"]).replace("m", "").strip()))
+    except (KeyError, ValueError):
+        pass
+    try:
+        return max(1.0, float(t["building:levels"])) * 3.2
+    except (KeyError, ValueError):
+        pass
+    kind = t.get("building", "yes")
+    if kind in ("apartments", "commercial", "office", "hotel", "hospital", "university"):
+        return 9.0 + 14.0 * h32(oid, 7)
+    if kind in ("industrial", "warehouse", "hangar"):
+        return 7.0 + 5.0 * h32(oid, 7)
+    return 3.5 + 3.5 * h32(oid, 7)
+
+
+# ---------------------------------------------------------------------------
+# Génération d'un chunk
+# ---------------------------------------------------------------------------
+SOLS_ACTIFS = False
+TAILLE_CHUNK = 3000.0
+# Marge (m) de l'image HD autour du chunk (= tools/maxar_hd.py, hd.rs).
+MARGE_HD = 96.0
+# Sous-tuiles fines (3 × 3 par chunk) et leur marge (= tools/maxar_hd.py, hd.rs).
+SOUS_TUILES = 3
+MARGE_FIN = 30.0
+
+
+EXCLUSION_TYPE = {"stade": 130.0, "edifice_religieux": 50.0, "tour": 25.0, "monument": 35.0, "musee": 30.0, "gare": 40.0}
+
+
+def monuments(region_dir, rep):
+    """Bâtiments OSM à retirer : ceux cités en source d'un POI à modèle, et ceux
+    dont le centre tombe près d'un monument modélisé à part."""
+    path = os.path.join(region_dir, "pois.json")
+    if not os.path.exists(path):
+        return set(), []
+    ids, zones = set(), []
+    PONTS.clear()
+    for p in json.load(open(path, encoding="utf-8"))["pois"]:
+        if not p.get("modele"):
+            continue
+        e, n = rep.local(p["latitude"], p["longitude"])
+        r = p.get("exclusion_m") or EXCLUSION_TYPE.get(p["type"], 30.0)
+        if p["type"] == "pont":  # le modèle remplace la chaussée du pont, pas les maisons
+            PONTS.append((e, n, r))
+            continue
+        src = p.get("source") or ""
+        if src.startswith("osm:way/"):
+            ids.add(int(src.split("/")[1]))
+        zones.append((e, n, r))
+    return ids, zones
+
+
+PONTS = []
+
+
+EXCLUS_IDS, EXCLUS_ZONES = set(), []
+
+
+def generer(osm, rep, relief, cx, cy, lod):
+    T = rep.taille
+    ox, oy = cx * T, cy * T
+    bat, routes, sols, arbres = Maillage(), Maillage(), Maillage(), Maillage()
+    n_bat = n_route = 0
+
+    def loc(p):
+        e, n = rep.local(p["lat"], p["lon"])
+        return e - ox, n - oy
+
+    def H(x, y):
+        return relief.h(x + ox, y + oy)
+
+    for el in osm["elements"]:
+        t = el.get("tags", {})
+        oid = el["id"]
+
+        # --- Bâtiments ---
+        if "building" in t:
+            for g in anneaux(el)[:1]:
+                pts = [loc(p) for p in g]
+                if len(pts) > 1 and pts[0] == pts[-1]:
+                    pts = pts[:-1]
+                if len(pts) < 3:
+                    continue
+                cxm = sum(p[0] for p in pts) / len(pts)
+                cym = sum(p[1] for p in pts) / len(pts)
+                if not (0 <= cxm < T and 0 <= cym < T) or aeroport_fcbb(cxm + ox, cym + oy):
+                    continue  # chaque bâtiment appartient au chunk de son centre
+                if oid in EXCLUS_IDS or any(math.hypot(cxm + ox - e, cym + oy - n) < r for e, n, r in EXCLUS_ZONES):
+                    continue  # remplacé par un monument modélisé à part
+                a = aire(pts)
+                if a < 0:
+                    pts.reverse()
+                    a = -a
+                if (lod == 1 and a < 80) or (lod == 2 and a < 400):
+                    continue
+                h = hauteur_batiment(t, oid)
+                activite = t.get("building") in ("apartments", "commercial", "office", "industrial", "warehouse",
+                                                 "hotel", "hospital", "university", "school", "church", "retail")
+                en_pente = lod <= 1 and h <= 8.0 and a <= 300.0 and not activite
+                if en_pente or lod >= 1 or len(pts) > 24:
+                    pts = boite_orientee(pts)
+                base = min(H(x, y) for x, y in pts) - 0.4
+                top = base + h + 0.4
+                # Maisons (≤ 8 m) : « mur_k » ; immeubles : « facade_k » (texture d'étage vitré).
+                mur = f"{'mur' if h <= 8.0 else 'facade'}_{int(h32(oid, 1) * 5) % 5}"
+                for i in range(len(pts)):
+                    (x0, y0), (x1, y1) = pts[i], pts[(i + 1) % len(pts)]
+                    bat.face([(x0, y0, base), (x1, y1, base), (x1, y1, top), (x0, y0, top)], mur)
+                # Sous-tuile fine (1 km) qui contient le centre du toit.
+                c = T / SOUS_TUILES
+                st = f"@{min(max(int(cxm // c), 0), SOUS_TUILES - 1)}_{min(max(int(cym // c), 0), SOUS_TUILES - 1)}"
+                if en_pente:
+                    toit_deux_pentes(bat, pts, top, mur, tirage(TOITS_TOLE, h32(oid, 2)) + st)
+                else:
+                    bat.face([(x, y, top) for x, y in pts], tirage(TOITS_PLATS, h32(oid, 2)) + st)
+                n_bat += 1
+            continue
+
+        # --- Routes et voies ferrées ---
+        hw, rail = t.get("highway", ""), t.get("railway") == "rail"
+        cls = hw.replace("_link", "")
+        if (cls in ROUTES or rail) and el["type"] == "way" and el.get("geometry"):
+            larg, lod_max = (3.0, 1) if rail else ROUTES[cls]
+            if lod > lod_max:
+                continue
+            if hw.endswith("_link"):
+                larg *= 0.7
+            surf = t.get("surface")
+            if rail:
+                mat = "rail"
+            elif surf in NON_REVETU:
+                mat = "terre"
+            elif surf in REVETU or cls in GOUDRONNEES:
+                mat = "asphalte"
+            else:
+                mat = "terre"
+            pts = [loc(p) for p in el["geometry"]]
+            # Densifie (pose sur le relief tous les 15 m).
+            dens = [pts[0]]
+            for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+                k = max(1, int(math.dist((x0, y0), (x1, y1)) / 15.0))
+                dens += [(x0 + (x1 - x0) * s / k, y0 + (y1 - y0) * s / k) for s in range(1, k + 1)]
+            if not any(-50 <= x < T + 50 and -50 <= y < T + 50 for x, y in dens):
+                continue
+            if all(aeroport_fcbb(x + ox, y + oy) for x, y in dens):
+                continue
+            pont = t.get("bridge") == "yes"
+            if pont and PONTS:
+                mx, my = dens[len(dens) // 2]
+                if any(math.hypot(mx + ox - e, my + oy - n) < r for e, n, r in PONTS):
+                    continue  # chaussée remplacée par un pont modélisé à part
+            h0, h1 = H(*dens[0]), H(*dens[-1])
+            longs = [0.0]
+            for a_, b_ in zip(dens, dens[1:]):
+                longs.append(longs[-1] + math.dist(a_, b_))
+            Ltot = longs[-1] or 1.0
+            gauche, droite = [], []
+            for i, (x, y) in enumerate(dens):
+                a_ = dens[max(i - 1, 0)]
+                b_ = dens[min(i + 1, len(dens) - 1)]
+                dx, dy = b_[0] - a_[0], b_[1] - a_[1]
+                L = math.hypot(dx, dy) or 1.0
+                nx_, ny_ = -dy / L * larg / 2, dx / L * larg / 2
+                z = (h0 + (h1 - h0) * longs[i] / Ltot + 1.0) if pont else H(x, y) + 0.15 + 0.02 * (lod_max)
+                gauche.append((x + nx_, y + ny_, z))
+                droite.append((x - nx_, y - ny_, z))
+            for i in range(len(dens) - 1):
+                mx, my = (dens[i][0] + dens[i + 1][0]) / 2, (dens[i][1] + dens[i + 1][1]) / 2
+                if aeroport_fcbb(mx + ox, my + oy):
+                    continue  # dans l'emprise de l'aérodrome : la photo montre les vraies voies
+                routes.face([droite[i], droite[i + 1], gauche[i + 1], gauche[i]], mat)
+            n_route += 1
+            continue
+
+        # --- Zones (sol coloré) et arbres ---
+        cat = t.get("landuse") or t.get("natural") or t.get("leisure")
+        if cat in SOLS and (SOLS_ACTIFS or (lod == 0 and cat in BOISE)):
+            for g in anneaux(el)[:1]:
+                poly = [loc(p) for p in g]
+                if len(poly) < 4:
+                    continue
+                pas = MAILLE_SOL[lod]
+                xs, ys = [p[0] for p in poly], [p[1] for p in poly]
+                x0, x1 = max(min(xs), 0.0), min(max(xs), T)
+                y0, y1 = max(min(ys), 0.0), min(max(ys), T)
+                mat = SOLS[cat]
+                gx = math.floor(x0 / pas) * pas
+                while gx < x1:
+                    gy = math.floor(y0 / pas) * pas
+                    while gy < y1:
+                        mx, my = gx + pas / 2, gy + pas / 2
+                        if dedans(mx, my, poly) and not aeroport_fcbb(mx + ox, my + oy):
+                            if SOLS_ACTIFS:
+                                q = [(gx, gy), (gx + pas, gy), (gx + pas, gy + pas), (gx, gy + pas)]
+                                sols.face([(x, y, H(x, y) + 0.08) for x, y in q], mat)
+                            if lod == 0 and cat in BOISE and len(arbres.faces) < 60000:
+                                for k in range(3):
+                                    if h32(oid, int(gx), int(gy), k) < 0.6:
+                                        tx = gx + pas * h32(oid, int(gx), k, 11)
+                                        ty = gy + pas * h32(oid, int(gy), k, 12)
+                                        arbre(arbres, tx, ty, H(tx, ty), 3.0 + 4.0 * h32(oid, k, int(gx)))
+                        gy += pas
+                    gx += pas
+    objs = [o for o in (bat.objet("batiments"), routes.objet("routes"), sols.objet("zones"), arbres.objet("arbres")) if o]
+    return objs, n_bat, n_route
+
+
+def toit_deux_pentes(m, c, top, mur, toit):
+    """Toit à deux pentes faibles (tôle) sur un rectangle c0..c3 (sens direct) :
+    faîtage dans le sens de la longueur, pignons dans la couleur des murs."""
+    if math.dist(c[0], c[1]) < math.dist(c[1], c[2]):
+        c = [c[1], c[2], c[3], c[0]]
+    larg = math.dist(c[1], c[2])
+    rh = min(max(0.15 * larg, 0.5), 2.0)
+    mid = lambda p, q: ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)
+    r0, r1 = mid(c[0], c[3]), mid(c[1], c[2])
+    T = lambda p, z: (p[0], p[1], z)
+    m.face([T(c[0], top), T(c[1], top), T(r1, top + rh), T(r0, top + rh)], toit)
+    m.face([T(c[2], top), T(c[3], top), T(r0, top + rh), T(r1, top + rh)], toit)
+    m.face([T(c[1], top), T(c[2], top), T(r1, top + rh)], mur)
+    m.face([T(c[3], top), T(c[0], top), T(r0, top + rh)], mur)
+
+
+def arbre(m, x, y, z, s):
+    """Arbre très simple : tronc (prisme) + houppier (octaèdre aplati)."""
+    r = s * 0.08
+    for (ax, ay), (bx, by) in (((-r, -r), (r, -r)), ((r, -r), (r, r)), ((r, r), (-r, r)), ((-r, r), (-r, -r))):
+        m.face([(x + ax, y + ay, z), (x + bx, y + by, z), (x + bx, y + by, z + s * 0.5), (x + ax, y + ay, z + s * 0.5)], "tronc")
+    c, w = z + s * 0.9, s * 0.55
+    top, bot = (x, y, c + s * 0.4), (x, y, c - s * 0.4)
+    ring = [(x + w, y, c), (x, y + w, c), (x - w, y, c), (x, y - w, c)]
+    for i in range(4):
+        a_, b_ = ring[i], ring[(i + 1) % 4]
+        m.face([a_, b_, top], "feuillage")
+        m.face([b_, a_, bot], "feuillage")
+
+
+def vider_scene():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    _MATS.clear()
+
+
+def exporter(path):
+    bpy.ops.object.select_all(action="DESELECT")
+    for ob in bpy.context.scene.objects:
+        ob.select_set(True)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True, export_yup=True)
+
+
+def main():
+    argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    region_dir, chunks, tous = None, [], False
+    i = 0
+    while i < len(argv):
+        if argv[i] == "--region":
+            region_dir = argv[i + 1]
+            i += 2
+        elif argv[i] == "--chunk":
+            chunks.append((int(argv[i + 1]), int(argv[i + 2])))
+            i += 3
+        elif argv[i] == "--sols":
+            global SOLS_ACTIFS
+            SOLS_ACTIFS = True
+            i += 1
+        elif argv[i] == "--tous":
+            tous = True
+            i += 1
+        else:
+            raise SystemExit(f"argument inconnu : {argv[i]}")
+    if not region_dir:
+        raise SystemExit("--region requis")
+    region = json.load(open(os.path.join(region_dir, "region.json"), encoding="utf-8"))
+    rep = Repere(region)
+    global TAILLE_CHUNK
+    TAILLE_CHUNK = rep.taille
+    relief = Relief(os.path.join(region_dir, "cache", "relief.bin"), rep.alt0)
+    global EXCLUS_IDS, EXCLUS_ZONES
+    EXCLUS_IDS, EXCLUS_ZONES = monuments(region_dir, rep)
+    print(f"{len(EXCLUS_ZONES)} monument(s) modélisé(s) à part")
+    osm_dir = os.path.join(region_dir, "cache", "osm")
+    if tous:
+        for f in sorted(os.listdir(osm_dir)):
+            if f.endswith(".json"):
+                a, b = f[:-5].split("_")
+                chunks.append((int(a), int(b)))
+    for cx, cy in chunks:
+        osm = json.load(open(os.path.join(osm_dir, f"{cx}_{cy}.json"), encoding="utf-8"))
+        for lod in (0, 1, 2):
+            vider_scene()
+            objs, nb, nr = generer(osm, rep, relief, cx, cy, lod)
+            out = os.path.join(region_dir, "chunks", f"{cx}_{cy}", f"lod{lod}.glb")
+            if objs:
+                exporter(out)
+                print(f"chunk {cx},{cy} LOD {lod} : {nb} bâtiments, {nr} routes → {out} ({os.path.getsize(out) // 1024} Ko)")
+            else:
+                print(f"chunk {cx},{cy} LOD {lod} : vide")
+
+
+main()

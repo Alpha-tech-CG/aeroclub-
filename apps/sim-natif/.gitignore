@@ -4,3 +4,9 @@
 # Modèles sous licence NON commerciale (CC-BY-NC…) : développement local
 # uniquement, jamais versionnés ni distribués. Voir assets/aircraft/C172/modele.toml.
 /assets/dev-only/
+/assets/regions/*/cache/
+# Chunks 3D générés (OSM → Blender) : trop lourds pour git, distribués en packs
+# téléchargeables (tools/pack_region.py) ou régénérés (voir docs/carte-regions.md).
+/assets/regions/*/chunks/
+/dist/
+/assets/regions/*/packs/

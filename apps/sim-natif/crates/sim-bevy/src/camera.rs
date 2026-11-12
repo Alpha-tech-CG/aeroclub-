@@ -4,6 +4,7 @@
 use bevy::prelude::*;
 use bevy::ui::IsDefaultUiCamera;
 
+use crate::cockpit::{place_camera, HeadLook, VueSatellite};
 use crate::flight::*;
 
 #[derive(Component)]
@@ -26,19 +27,13 @@ pub(crate) fn update_camera(
     pose: Res<FlightPose>,
     fixed: Res<Time<Fixed>>,
     input: Res<FlightInput>,
-    mut q: Query<&mut Transform, With<ChaseCam>>,
+    look: Res<HeadLook>,
+    sat: Res<VueSatellite>,
+    mut q: Query<(&mut Transform, Option<&mut Projection>), With<ChaseCam>>,
 ) {
     // Même pose interpolée que l'avion : pas de tremblement caméra/avion.
     let (pos, rot) = pose.render(&sim, fixed.overstep_fraction());
-    let fwd = rot * Vec3::NEG_Z;
-    let up = rot * Vec3::Y;
-    for mut t in &mut q {
-        if input.cockpit_view {
-            t.translation = pos + fwd * 1.2 + up * 1.0;
-            t.look_to(fwd, up);
-        } else {
-            t.translation = pos - fwd * 22.0 + up * 7.0;
-            t.look_at(pos + fwd * 6.0, up);
-        }
+    for (mut t, proj) in &mut q {
+        place_camera(&input, &look, sat.hauteur, pos, rot, &mut t, proj);
     }
 }

@@ -1,0 +1,59 @@
+{
+  "region": "pointe-noire",
+  "zones": [
+    {
+      "id": "pnr-aeroport", "nom": "Aéroport Agostinho-Neto",
+      "bbox": [-4.8300, 11.8700, -4.8000, 11.9000],
+      "niveau_detail": 3, "terrain": "aeroport", "densite_batiments": 0.1, "densite_vegetation": 0.2,
+      "routes_principales": ["Avenue Bitelika Ndombi", "Route de la Frontière"], "phase": 3
+    },
+    {
+      "id": "pnr-centre", "nom": "Centre-ville",
+      "bbox": [-4.8100, 11.8350, -4.7850, 11.8650],
+      "niveau_detail": 3, "terrain": "urbain", "densite_batiments": 0.9, "densite_vegetation": 0.15,
+      "routes_principales": ["Avenue Marien Ngouabi", "Boulevard du Général Charles de Gaulle", "Avenue Emmanuel Dadet", "Avenue Stéphane Tchichellé"], "phase": 3
+    },
+    {
+      "id": "pnr-port", "nom": "Port autonome",
+      "bbox": [-4.8050, 11.8150, -4.7750, 11.8450],
+      "niveau_detail": 2, "terrain": "port", "densite_batiments": 0.5, "densite_vegetation": 0.05,
+      "routes_principales": ["Boulevard des Mé Loango"], "phase": 3
+    },
+    {
+      "id": "pnr-cote-sauvage", "nom": "Côte Sauvage et plages",
+      "bbox": [-4.8750, 11.8350, -4.8050, 11.9000],
+      "niveau_detail": 2, "terrain": "plage", "densite_batiments": 0.2, "densite_vegetation": 0.3,
+      "routes_principales": [], "phase": 3
+    },
+    {
+      "id": "pnr-lumumba-tie-tie", "nom": "Lumumba et Tié-Tié",
+      "bbox": [-4.8050, 11.8600, -4.7750, 11.9000],
+      "niveau_detail": 2, "terrain": "residentiel", "densite_batiments": 0.95, "densite_vegetation": 0.1,
+      "routes_principales": ["Avenue Jacques Opangault", "Avenue Raymond Paillet", "Avenue Mé Loango"], "phase": 3
+    },
+    {
+      "id": "pnr-loandjili-nord", "nom": "Loandjili, Mvoumvou et le nord",
+      "bbox": [-4.7800, 11.8500, -4.7300, 11.9300],
+      "niveau_detail": 1, "terrain": "residentiel", "densite_batiments": 0.8, "densite_vegetation": 0.25,
+      "routes_principales": ["Avenue Marcel Tchionovo", "Boulevard de Sounda", "Avenue Ma Loango"], "phase": 4
+    },
+    {
+      "id": "pnr-ngoyo-sud", "nom": "Ngoyo et Tchimbamba (sud)",
+      "bbox": [-4.8600, 11.8700, -4.8150, 11.9300],
+      "niveau_detail": 1, "terrain": "mixte", "densite_batiments": 0.6, "densite_vegetation": 0.3,
+      "routes_principales": ["Route de la Frontière"], "phase": 4
+    },
+    {
+      "id": "pnr-raffinerie", "nom": "Zone industrielle de la raffinerie (CORAF)",
+      "bbox": [-4.7500, 11.8300, -4.7200, 11.8700],
+      "niveau_detail": 1, "terrain": "industriel", "densite_batiments": 0.4, "densite_vegetation": 0.15,
+      "routes_principales": ["Avenue de la Raffinerie"], "phase": 4
+    },
+    {
+      "id": "corridor-rn1", "nom": "Corridor Brazzaville – Pointe-Noire (RN1 et CFCO)",
+      "bbox": [-4.8500, 11.8500, -4.1500, 15.2500],
+      "niveau_detail": 0, "terrain": "mixte", "densite_batiments": 0.02, "densite_vegetation": 0.6,
+      "routes_principales": ["Route nationale 1", "Chemin de fer Congo-Océan"], "phase": 5
+    }
+  ]
+}

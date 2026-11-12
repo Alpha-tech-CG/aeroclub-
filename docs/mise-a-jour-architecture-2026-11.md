@@ -146,6 +146,8 @@ régression ; les écarts sont les réglages à faire (§5). Lancer :
 | Panneau de mission **vide** affiché en vol libre | le panneau existait toujours, seul son texte était vidé | panneau masqué quand il n'y a pas de mission |
 | Bord du monde visible à ~1 km | portée de caméra par défaut (1 000 m) | portée 60 km + brume + sol lointain |
 | Écran noir en HDR *(introduit puis corrigé pendant la mise à jour)* | caméra des instruments non HDR par-dessus la caméra 3D HDR | les deux caméras partagent HDR et anticrénelage |
+| **Horizon artificiel inversé en roulis** | la carte ciel/sol tournait du même côté que l'avion : en virage à droite, le ciel penchait à droite | sens corrigé (ciel en haut à gauche en virage à droite) + test ; physique vérifiée par un test (manche à droite → inclinaison > 0 → cap qui augmente) |
+| **Monde affiché en miroir** (gauche ↔ droite) | `ned_to_bevy` faisait (Nord→z, Est→x, Bas→−y) : une symétrie, pas une rotation ; invisible avec l'ancienne piste Nord-Sud symétrique, évident avec le « 05 » lu « 20 » | z Bevy = **Sud** : vraie rotation ; terrain, arbres et soleil adaptés |
 
 ---
 
@@ -154,12 +156,12 @@ régression ; les écarts sont les réglages à faire (§5). Lancer :
 | # | Amélioration | Pourquoi | Effort |
 | --- | --- | --- | --- |
 | 1 | **Avion 3D Blender** (glTF PBR, gouvernes et hélice animées depuis le bus de variables) | c'est aujourd'hui le défaut le plus visible : un avion en cubes | M (dépend des modèles Blender) |
-| 2 | **Aérodrome FCBB** modélisé (piste texturée, marquages réels, aérogare, végétation) | premier plan de chaque vol | M |
+| 2 | ✅ *(fait, §5 ter)* **Aérodrome FCBB** modélisé (piste texturée, marquages réels, aérogare, végétation) | premier plan de chaque vol | M |
 | 3 | **Textures de terrain** par type de sol (savane, forêt, fleuve Congo) au lieu des couleurs par sommet | le sol est uniforme et « plastique » | M |
-| 4 | **Nuages V1** (couches de sprites éclairés) + pluie | le ciel est vide | M |
-| 5 | **Données réelles autour de Brazzaville** (Copernicus DEM 30 m + OSM) en tuiles | relief et repères réels (fleuve, Kinshasa) | L |
+| 4 | 🟡 *(cumulus simples faits, §5 ter)* **Nuages V1** (couches de sprites éclairés) + pluie | le ciel est vide | M |
+| 5 | 🟡 *(fleuve et villes faits, §5 quinquies)* **Données réelles autour de Brazzaville** (Copernicus DEM 30 m + OSM) en tuiles | relief et repères réels (fleuve, Kinshasa) | L |
 | 6 | **Réglage du modèle de vol** sur les vols de référence : traînée d'hélice en moulinet moteur coupé (finesse 11,6 → ~9), poussée qui baisse avec la densité, CL max effectif (décrochage 57,6 → ~50 kt) | réalisme du pilotage, utile pour la formation | S–M |
-| 7 | Instruments **dans un cockpit 3D** (dessinés en texture) + vue intérieure | immersion | M |
+| 7 | ✅ *(fait, §5 quater)* Instruments **dans un cockpit 3D** (dessinés en texture) + vue intérieure | immersion | M |
 | 8 | Sauvegarder le préréglage graphique, ajouter la distance de vue et la visibilité météo par scénario | confort, liens météo/rendu | S |
 | 9 | Faire lire le bus aussi aux **instruments** et au **son** (aujourd'hui seul le HUD le lit) | cohérence, prépare le poste instructeur | S |
 
@@ -227,6 +229,89 @@ Fonctionnement :
 **À faire avant toute diffusion :** remplacer l'apparence du C172 (modèle Blender à nous, ou
 licence commerciale demandée à VTX), et revoir les noms de marques (« Cessna », spec §10).
 Le C182 fait 222 000 triangles / 60 Mo : prévoir des niveaux de détail pour les PC moyens.
+
+---
+
+## 5 ter. Aérodrome FCBB et décor (ajout du 12/11/2026, points 2–4 du §5)
+
+**Données réelles retenues** : piste **05/23**, **3 300 m × 45 m**, revêtue, QFU ≈ 050° / 230°,
+élévation 319 m (1 048 ft), ancienne piste reconvertie en taxiway. Sources : Wikipedia
+« Maya-Maya Airport », SKYbrary « FCBB », airport-data.com « FCBB-BZV ».
+
+| Élément | Où | Détail |
+| --- | --- | --- |
+| Géométrie piste | `aerodrome.rs` | repère piste (`along`, `lat`), conversions NED ; départ au seuil 05 cap 050 (`runway_start_state`), finale 05 (`final_approach_state`) utilisés par la carrière et les outils de dev |
+| Marquages OACI (Annexe 14) | `aerodrome.rs` | 12 bandes de seuil 30 × 1,8 m, numéros « 05 » / « 23 » de 9 m, point de visée 50 × 8 m à 400 m, zone de toucher (paires 3-3-2-1-1), axe 30 m / 20 m, bandes de bord — un seul maillage pour tout le blanc |
+| Feux | `aerodrome.rs` | bord tous les 60 m, seuils verts, extrémités rouges, bords de taxiway bleus |
+| PAPI / ILS | `aerodrome.rs`, `instruments.rs` | 4 boîtiers à gauche au point de visée (3,5° côté piste → 2,5°) ; glide au point de visée, localizer au-delà du seuil 23, portée 18 km |
+| Chaussées et bâtiments | `aerodrome.rs` | taxiway parallèle 23 m + 5 bretelles avec points d'attente, aire de trafic 900 × 225 m, aérogare vitrée 320 m, tour 40 m, 3 hangars aéroclub, caserne. **Disposition simplifiée**, pas un relevé |
+| Textures | `decor.rs` | asphalte, béton à joints, savane : bruit procédural raccordable, **mipmaps générés** (pas de scintillement) — aucun fichier image, rien à licencier |
+| Végétation | `decor.rs` | ~2 500 arbres (bosquets + arbres isolés), écartés de l'aérodrome et des trouées d'approche |
+| Nuages | `decor.rs` | 42 cumulus de beau temps (grappes d'ellipsoïdes), base 1 500–1 900 m |
+| Relief | `world.rs` | aplani selon la distance à l'aérodrome (même fonction pour physique et affichage), à l'**élévation réelle 319 m** (`FIELD_ELEV_M`) |
+| Missions | `career.rs` | objectifs d'altitude relevés de ≈ 1 000 ft (2 000 / 2 500 / 3 500 ft QNH), couche givrante et cumulus comptés depuis le terrain |
+
+La mission « Montée » tient maintenant l'axe de piste 050° au lieu du cap nord.
+
+![Seuil 05](images/maj-2026-11-fcbb-seuil05.png)
+![Finale 05 à 4 km](images/maj-2026-11-fcbb-finale.png)
+
+**Reste à faire** : plan réel des bâtiments (photo aérienne / OSM), fleuve Congo et ville, nuages volumétriques.
+
+---
+
+## 5 quater. Cockpit 3D (ajout du 12/11/2026, point 7 du §5)
+
+| Élément | Où | Détail |
+| --- | --- | --- |
+| Instruments en texture | `instruments.rs` | la caméra 2D des cadrans rend dans `PanelImage` (2 480 × 352 px) au lieu de l'écran ; vue extérieure = cette image en bandeau UI ; plus besoin de partager HDR/MSAA avec la vue 3D |
+| Habitacle | `cockpit.rs` | tableau, auvent, console, capot, montants, plafond, ailes et haubans en primitives ; écran des instruments non éclairé (rétro-éclairé), assombri si le bus électrique est coupé |
+| Manches | `cockpit.rs` | deux volants : rotation = ailerons, avance/recul = profondeur |
+| Caméra | `cockpit.rs`, `camera.rs` | yeux à (−0,28 ; 0,85 ; −0,55) m du CG, champ 70° (45° en extérieur), regard libre clic droit, recentrage clic molette ; modèle extérieur masqué |
+
+![Cockpit au seuil 05](images/maj-2026-11-cockpit.png)
+![Regard à gauche : aile et hauban](images/maj-2026-11-cockpit-gauche.png)
+
+**Tableau type C172 (ajout du même jour)** : six-pack sur deux rangées (anémomètre à arcs
+colorés, horizon, altimètre / bille-aiguille, conservateur de cap, variomètre), compte-tours
+et jauge carburant, graduations chiffrées ; texture 740 × 350 ; en vue extérieure, tableau
+réduit en bas à droite (l'avion n'est plus masqué). Tests : compte-tours (ralenti, plein
+gaz, moulinet), signe du taux de virage, zéro du variomètre.
+
+![Tableau en vue extérieure](images/maj-2026-11-tableau-exterieur.png)
+
+**Réservoirs gauche/droit et robinet (ajout du même jour)** : `fdm::FuelSelector`
+(BOTH/LEFT/RIGHT/OFF), `Simulation::fuel_tanks`, réserve des canalisations
+`FUEL_LINE_RESERVE_S` = 12 s ; `out_of_fuel` signifie désormais « moteur privé de
+carburant ». Touche T, jauge double, 3 nouvelles SimVars. Tests : robinet OFF (moteur
+encore alimenté 5 s, arrêté à 15 s, repart en rouvrant), réservoir choisi vide,
+consommation sur le bon réservoir.
+
+![Robinet sur OFF, réservoirs déséquilibrés](images/maj-2026-11-robinet-carburant.png)
+
+**Reste à faire** : habitacle modélisé sous Blender (sièges, vitrage, textures), ombres propres sous l'auvent, vibrations et tremblement
+de décrochage de la caméra.
+
+---
+
+## 5 quinquies. Région de Brazzaville (ajout du 12/11/2026, point 5 du §5)
+
+| Élément | Où | Détail |
+| --- | --- | --- |
+| Eau réelle | `tools/gen_region.py` → `assets/regions/brazzaville/eau.bin` | toutes les surfaces `natural=water` d'OpenStreetMap (Pool Malebo = « lac », fleuve = « rivière »), mares < 1 km² écartées, remplissage pair-impair (îles), distance signée au rivage (chanfrein) sur 800 × 600 mailles de 60 m, 1 octet par maille (pas de 8 m) |
+| Relief | `world.rs`, `region.rs` | relief détaillé sur 48 × 36 km (mailles de 80 m) ; berges sur 1,2 km jusqu'au fleuve à 271 m ; sol physique = max(relief, surface de l'eau) → amerrissage |
+| Rendu | `region.rs`, `render.rs` | un plan d'eau au niveau du fleuve sous tout le relief ; le « sol lointain » devient un cadre autour de la région (sinon il cachait le fleuve) |
+| Villes | `region.rs` | densité autour de 11 quartiers (positions publiques), bâtiments de 4 à 8 m, immeubles de 15 à 60 m au Plateau et à Gombe, ≤ 8 m sous les axes d'approche, ~55 000 pavés fusionnés en tuiles de 3 km (1 maillage par tuile) ; sol teinté en ville et en vert le long des berges |
+| Repère | `region.rs` | tour Nabemba, 106 m, à ses coordonnées Wikipedia |
+| Licence | `assets/regions/brazzaville/LICENCE.md`, `fleet::credits` | ODbL 1.0, « © contributeurs OpenStreetMap » affiché dans les crédits |
+
+![Brazzaville, tour Nabemba, fleuve Congo et Kinshasa](images/maj-2026-11-brazzaville-fleuve.png)
+![Grille d'eau générée (bleu = eau, vert = berges)](images/maj-2026-11-carte-eau.png)
+
+**Reste à faire** : relief réel (MNT Copernicus 30 m) au lieu des collines
+procédurales, rues et quartiers réels (OSM `highway`, `landuse`), plus de repères
+(basilique Sainte-Anne, stade, ports), rapides du Djoué, mesure des images/seconde
+avec les ~55 000 bâtiments (non mesurée ici : démarrage + capture ≈ 26 s).
 
 ---
 

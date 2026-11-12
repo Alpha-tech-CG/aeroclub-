@@ -174,7 +174,12 @@ pub(crate) fn modele(code: &str) -> Option<ModelSpec> {
 
 /// Crédits des modèles 3D présents (écran Options), dans l'ordre de la flotte.
 pub(crate) fn credits() -> Vec<String> {
-    flotte().iter().filter_map(|d| modele(&d.code)).map(|m| m.credit).filter(|c| !c.is_empty()).collect()
+    let mut c: Vec<String> =
+        flotte().iter().filter_map(|d| modele(&d.code)).map(|m| m.credit).filter(|c| !c.is_empty()).collect();
+    // Données géographiques de la région (obligatoire, licence ODbL).
+    c.push("Fleuve Congo, Pool Malebo, bâtiments et routes : © contributeurs OpenStreetMap (ODbL 1.0)".into());
+    c.push("Sol vu du ciel : Contains modified Copernicus Sentinel data 2022".into());
+    c
 }
 
 /// Vrai si un modèle 3D est disponible pour cet avion (sans message dans le journal).

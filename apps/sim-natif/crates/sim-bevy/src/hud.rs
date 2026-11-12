@@ -91,9 +91,10 @@ Vol       {} · {}", sel.chosen_aircraft, sel.chosen_scenario)
 Vent      {:03.0}° {:.0} kt", v("meteo.vent_direction"), v("meteo.vent_vitesse"));
     let fuel_line = format!(
         "
-Carburant {:>5.0} L ({:.0} %){}",
-        v("carburant.litres"),
-        v("carburant.pourcent"),
+Carburant G {:.0} · D {:.0} L  [{}]{}",
+        v("carburant.gauche"),
+        v("carburant.droite"),
+        crate::simvars::selector_label(v("carburant.selecteur")),
         if f("carburant.panne_seche") { "  PANNE SÈCHE" } else { "" }
     );
     let moteur_line = if v("moteur.puissance") <= 0.0 && !f("carburant.panne_seche") {

@@ -365,7 +365,7 @@ pub(crate) fn missions() -> Vec<Mission> {
             theory: "Portance et décrochage".into(),
             objectives: vec![
                 obj("Décoller", ObjKind::Takeoff),
-                obj("Monter à 1000 ft", ObjKind::Altitude(1000.0)),
+                obj("Monter à 2000 ft (≈ 1000 ft sol)", ObjKind::Altitude(2000.0)),
                 obj("Atteindre 80 kt", ObjKind::Speed(80.0)),
                 obj("Se poser en douceur (< 400 ft/min)", ObjKind::Land(400.0)),
             ],
@@ -377,15 +377,15 @@ pub(crate) fn missions() -> Vec<Mission> {
             title: "Montée, cap et palier".into(),
             aircraft_code: "C172".into(),
             aircraft_label: "Cessna 172 Skyhawk".into(),
-            brief: "Monte franchement, tiens un cap nord et stabilise la vitesse de croisière \
+            brief: "Monte franchement, tiens l'axe de piste 050° et stabilise la vitesse de croisière \
                     avant de revenir te poser. On travaille la tenue de cap et la gestion de la montée."
                 .into(),
             theory: "Vent, QNH et vitesse-air".into(),
             objectives: vec![
                 obj("Décoller", ObjKind::Takeoff),
-                obj("Monter à 2500 ft", ObjKind::Altitude(2500.0)),
+                obj("Monter à 3500 ft (≈ 2500 ft sol)", ObjKind::Altitude(3500.0)),
                 obj("Atteindre 95 kt", ObjKind::Speed(95.0)),
-                obj("Tenir le cap nord (360° ± 25°)", ObjKind::Heading(360.0, 25.0)),
+                obj("Tenir l'axe de piste 050° (± 25°)", ObjKind::Heading(50.0, 25.0)),
                 obj("Se poser (< 450 ft/min)", ObjKind::Land(450.0)),
             ],
             reward_xp: 420,
@@ -402,7 +402,7 @@ pub(crate) fn missions() -> Vec<Mission> {
             theory: "Approche ILS".into(),
             objectives: vec![
                 obj("Décoller", ObjKind::Takeoff),
-                obj("Monter à 1500 ft", ObjKind::Altitude(1500.0)),
+                obj("Monter à 2500 ft (≈ 1500 ft sol)", ObjKind::Altitude(2500.0)),
                 obj("Atteindre 90 kt", ObjKind::Speed(90.0)),
                 obj("Poser de précision (< 300 ft/min)", ObjKind::Land(300.0)),
             ],
@@ -536,7 +536,7 @@ fn launch_requested_flight(
     sel.chosen_aircraft_code = code.clone();
 
     // Nouveau vol propre, au sol, à l'heure prévue.
-    sim.0 = Simulation::new(crate::fleet::aircraft(&code), fdm::State::on_ground())
+    sim.0 = Simulation::new(crate::fleet::aircraft(&code), crate::aerodrome::runway_start_state())
         .with_weather(crate::default_weather());
     *flight = crate::FlightInput::default();
     *landing = crate::Landing::default();

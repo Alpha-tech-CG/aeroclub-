@@ -45,7 +45,10 @@ pub(crate) const CATALOGUE: &[(&str, &str, &str)] = &[
     ("moteur.puissance", "ratio", "puissance disponible (0 = panne)"),
     ("carburant.litres", "L", "carburant restant"),
     ("carburant.pourcent", "%", "carburant restant (part de la capacité)"),
-    ("carburant.panne_seche", "bool", "réservoirs vides"),
+    ("carburant.panne_seche", "bool", "moteur privé de carburant (réservoirs vides, robinet fermé ou sur un réservoir vide)"),
+    ("carburant.gauche", "L", "réservoir d'aile gauche"),
+    ("carburant.droite", "L", "réservoir d'aile droit"),
+    ("carburant.selecteur", "enum", "robinet carburant : 0 BOTH, 1 LEFT, 2 RIGHT, 3 OFF"),
     ("elec.sous_tension", "bool", "bus électrique alimenté"),
     ("elec.batterie", "%", "charge de la batterie"),
     ("elec.alternateur", "bool", "alternateur en charge"),
@@ -119,6 +122,9 @@ pub(crate) fn publish_simvars(sim: Res<Sim>, input: Res<FlightInput>, landing: R
     vars.set("carburant.litres", s.fuel_l() as f64);
     vars.set("carburant.pourcent", s.fuel_fraction() as f64 * 100.0);
     vars.set("carburant.panne_seche", b(t.out_of_fuel));
+    vars.set("carburant.gauche", s.fuel_tanks[0] as f64);
+    vars.set("carburant.droite", s.fuel_tanks[1] as f64);
+    vars.set("carburant.selecteur", selector_code(s.fuel_selector));
     vars.set("elec.sous_tension", b(t.electrical_on));
     vars.set("elec.batterie", t.battery as f64 * 100.0);
     vars.set("elec.alternateur", b(t.alternator_on));
@@ -141,5 +147,25 @@ mod tests {
         let before = names.len();
         names.dedup();
         assert_eq!(before, names.len(), "nom de variable en double dans le catalogue");
+    }
+}
+
+/// Code numérique du robinet carburant pour le bus de variables.
+pub(crate) fn selector_code(s: fdm::FuelSelector) -> f64 {
+    match s {
+        fdm::FuelSelector::Both => 0.0,
+        fdm::FuelSelector::Left => 1.0,
+        fdm::FuelSelector::Right => 2.0,
+        fdm::FuelSelector::Off => 3.0,
+    }
+}
+
+/// Libellé du robinet à partir de son code (inverse de `selector_code`).
+pub(crate) fn selector_label(code: f64) -> &'static str {
+    match code as i32 {
+        1 => "LEFT",
+        2 => "RIGHT",
+        3 => "OFF",
+        _ => "BOTH",
     }
 }

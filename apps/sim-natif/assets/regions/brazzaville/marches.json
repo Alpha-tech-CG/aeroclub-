@@ -1,0 +1,60 @@
+{
+ "region": "brazzaville",
+ "source": "OpenStreetMap (ODbL)",
+ "marches": [
+  {
+   "nom": "Marché",
+   "est": 2891.7,
+   "nord": -734.5,
+   "rayon": 60.9
+  },
+  {
+   "nom": "Marché",
+   "est": 1386.1,
+   "nord": -916.9,
+   "rayon": 54.6
+  },
+  {
+   "nom": "Marché",
+   "est": 166.9,
+   "nord": -2049.8,
+   "rayon": 32.8
+  },
+  {
+   "nom": "Marché",
+   "est": 1732.8,
+   "nord": -3272.1,
+   "rayon": 16.5
+  },
+  {
+   "nom": "Marché Soukissa",
+   "est": 2401.3,
+   "nord": 2002.6,
+   "rayon": 33.4
+  },
+  {
+   "nom": "Marché Moukondo",
+   "est": 1644.9,
+   "nord": 2439.5,
+   "rayon": 49.3
+  },
+  {
+   "nom": "Centre Commercial Grand Fleuve",
+   "est": 3235.9,
+   "nord": -2802.0,
+   "rayon": 56.2
+  },
+  {
+   "nom": "Marché",
+   "est": 3535.5,
+   "nord": -2559.5,
+   "rayon": 34.9
+  },
+  {
+   "nom": "Marché",
+   "est": 4070.8,
+   "nord": 1765.2,
+   "rayon": 57.8
+  }
+ ]
+}

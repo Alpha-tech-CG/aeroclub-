@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "academie-pilotage/poi.schema.json",
+  "title": "Points d'intérêt d'une région (pois.json)",
+  "description": "Positions issues d'OpenStreetMap (ODbL) ou de Wikipedia, jamais de Google Maps.",
+  "type": "object",
+  "required": ["region", "pois"],
+  "properties": {
+    "region": { "type": "string" },
+    "pois": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "nom", "type", "latitude", "longitude", "altitude", "description", "importance", "modele", "zone"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+          "nom": { "type": "string" },
+          "type": {
+            "enum": ["aeroport", "centre_ville", "monument", "edifice_religieux", "stade", "port", "pont", "gare", "marche",
+                     "plage", "zone_industrielle", "quartier", "tour", "universite", "hopital", "musee", "point_de_vue",
+                     "route", "fleuve", "point_touristique"]
+          },
+          "latitude": { "type": "number", "minimum": -90, "maximum": 90 },
+          "longitude": { "type": "number", "minimum": -180, "maximum": 180 },
+          "altitude": { "type": ["number", "null"], "description": "Altitude du sol (m). null = prise sur le relief du jeu." },
+          "cap_deg": { "type": "number", "description": "Orientation de l'axe long du monument (degrés, depuis le Nord, sens horaire)." },
+          "exclusion_m": { "type": "number", "description": "Rayon (m) où les bâtiments OSM sont retirés des chunks pour laisser place au monument." },
+          "hauteur_m": { "type": "number", "description": "Hauteur de l'édifice (m), pour le modèle de remplacement." },
+          "description": { "type": "string" },
+          "importance": { "type": "integer", "minimum": 1, "maximum": 5, "description": "5 = repère majeur visible de loin." },
+          "modele": { "type": ["string", "null"], "description": "GLB du monument (modélisé à part), relatif à assets/ ; null = forme simple." },
+          "zone": { "type": "string", "description": "id d'une zone de zones.json." },
+          "interactif": { "type": "boolean", "default": true },
+          "source": { "type": "string", "description": "Origine des coordonnées, ex. osm:way/50491968." }
+        }
+      }
+    }
+  }
+}

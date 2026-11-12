@@ -1,0 +1,10 @@
+{
+  "id": "pointe-noire",
+  "nom": "Pointe-Noire",
+  "pays": "République du Congo",
+  "origine": { "latitude": -4.81333, "longitude": 11.88583, "altitude": 17.0, "source": "Wikipedia « Agostinho-Neto International Airport »" },
+  "aeroport_principal": "FCPP",
+  "taille_chunk_m": 3000.0,
+  "niveau_eau_m": 0.0,
+  "licence": "Données géographiques © contributeurs OpenStreetMap, ODbL 1.0"
+}

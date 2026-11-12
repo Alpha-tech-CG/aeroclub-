@@ -1,0 +1,336 @@
+//! Vue cockpit : habitacle 3D simple (tableau de bord, auvent, capot, montants
+//! de pare-brise, aile haute et hauban, deux manches animés) et regard libre.
+//!
+//! Le tableau affiche les VRAIS instruments : la caméra des instruments rend
+//! dans une texture (`instruments::PanelImage`), posée ici sur le tableau et,
+//! en vue extérieure, sous forme de bandeau en bas de l'écran.
+//!
+//! Repère : celui du modèle d'avion (origine = centre de gravité, +X droite,
+//! +Y haut, −Z avant). L'habitacle suit la pose de l'avion à chaque image ;
+//! le modèle extérieur est masqué en vue cockpit.
+
+use bevy::input::mouse::AccumulatedMouseMotion;
+use bevy::pbr::NotShadowCaster;
+use bevy::prelude::*;
+
+use crate::aircraft_view::AircraftRoot;
+use crate::flight::{FlightInput, Sim};
+use crate::instruments::{PanelImage, PANEL_H, PANEL_W};
+
+/// Position des yeux du pilote (place gauche), repère avion.
+pub(crate) const EYE: Vec3 = Vec3::new(-0.28, 0.85, -0.55);
+/// Écran des instruments sur le tableau : centre et largeur (m).
+const SCREEN_POS: Vec3 = Vec3::new(-0.18, 0.50, -1.236);
+const SCREEN_W: f32 = 0.80;
+/// Champ de vision vertical en cockpit (degrés) — plus large qu'en extérieur.
+const FOV_COCKPIT_DEG: f32 = 70.0;
+/// Champ de vision vertical en vue extérieure (défaut de Bevy).
+const FOV_EXTERIOR_DEG: f32 = 45.0;
+/// Regard par défaut légèrement vers le bas (tableau + horizon visibles).
+const PITCH_DEFAULT: f32 = -0.12;
+
+#[derive(Component)]
+pub(crate) struct CockpitRoot;
+
+/// Manche (volant) : `base` = position au neutre.
+#[derive(Component)]
+pub(crate) struct Yoke {
+    base: Vec3,
+}
+
+/// Matériau de l'écran des instruments (assombri quand le bus est coupé).
+#[derive(Component)]
+pub(crate) struct PanelScreen;
+
+/// Altitude (m au-dessus de l'avion) de la vue satellite, réglée à la molette.
+#[derive(Resource)]
+pub(crate) struct VueSatellite {
+    pub(crate) hauteur: f32,
+}
+
+impl Default for VueSatellite {
+    fn default() -> Self {
+        // `ACADEMIE_SAT_HAUTEUR=m` (outil de capture).
+        let h = std::env::var("ACADEMIE_SAT_HAUTEUR").ok().and_then(|v| v.parse().ok()).unwrap_or(700.0);
+        Self { hauteur: h }
+    }
+}
+
+/// Molette : rapproche / éloigne la vue satellite (150 m à 8 km).
+pub(crate) fn zoom_satellite(
+    input: Res<FlightInput>,
+    scroll: Res<bevy::input::mouse::AccumulatedMouseScroll>,
+    mut vue: ResMut<VueSatellite>,
+) {
+    if input.satellite_view && scroll.delta.y != 0.0 {
+        vue.hauteur = (vue.hauteur * (1.0 - 0.12 * scroll.delta.y.signum())).clamp(150.0, 8000.0);
+    }
+}
+
+/// Regard libre du pilote (clic droit maintenu + souris).
+#[derive(Resource)]
+pub(crate) struct HeadLook {
+    pub(crate) yaw: f32,
+    pub(crate) pitch: f32,
+}
+
+impl Default for HeadLook {
+    fn default() -> Self {
+        Self { yaw: 0.0, pitch: PITCH_DEFAULT }
+    }
+}
+
+pub(crate) fn setup_cockpit(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    panel: Res<PanelImage>,
+) {
+    let mat = |m: &mut Assets<StandardMaterial>, c: Color, rough: f32| {
+        m.add(StandardMaterial { base_color: c, perceptual_roughness: rough, ..default() })
+    };
+    let plastic = mat(&mut materials, Color::srgb(0.17, 0.17, 0.19), 0.85);
+    let dark = mat(&mut materials, Color::srgb(0.06, 0.06, 0.07), 0.9);
+    let paint = mat(&mut materials, Color::srgb(0.92, 0.92, 0.90), 0.45);
+    let headliner = mat(&mut materials, Color::srgb(0.62, 0.60, 0.56), 0.95);
+    let metal = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.22, 0.22, 0.24),
+        metallic: 0.6,
+        perceptual_roughness: 0.5,
+        ..default()
+    });
+    // Écran des instruments : non éclairé (rétro-éclairé), toujours lisible.
+    let screen = materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        base_color_texture: Some(panel.0.clone()),
+        unlit: true,
+        ..default()
+    });
+
+    let cube = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
+    let boxed = |c: Vec3, s: Vec3| Transform::from_translation(c).with_scale(s);
+
+    commands
+        .spawn((CockpitRoot, Transform::default(), Visibility::Hidden, Name::new("Cockpit")))
+        .with_children(|p| {
+            let part = |p: &mut ChildBuilder, m: &Handle<StandardMaterial>, t: Transform| {
+                p.spawn((Mesh3d(cube.clone()), MeshMaterial3d(m.clone()), t));
+            };
+            // Tableau de bord (face vers le pilote) + auvent anti-reflets.
+            part(p, &plastic, boxed(Vec3::new(0.0, 0.50, -1.27), Vec3::new(1.18, 0.42, 0.06)));
+            part(p, &dark, boxed(Vec3::new(0.0, 0.735, -1.36), Vec3::new(1.22, 0.05, 0.26)));
+            // Console centrale (manettes) et plancher.
+            part(p, &plastic, boxed(Vec3::new(0.05, 0.18, -1.15), Vec3::new(0.22, 0.10, 0.18)));
+            part(p, &dark, boxed(Vec3::new(0.0, 0.05, -0.6), Vec3::new(1.2, 0.04, 1.6)));
+            // Capot moteur blanc, incliné vers l'avant (visible au-dessus de l'auvent).
+            p.spawn((
+                Mesh3d(cube.clone()),
+                MeshMaterial3d(paint.clone()),
+                Transform::from_xyz(0.0, 0.56, -2.05)
+                    .with_rotation(Quat::from_rotation_x(0.19))
+                    .with_scale(Vec3::new(1.0, 0.06, 1.25)),
+            ));
+            // Montants de pare-brise (penchés vers l'arrière) + traverse haute.
+            let lean = (0.40_f32).atan2(0.62);
+            for x in [-0.56_f32, 0.56] {
+                p.spawn((
+                    Mesh3d(cube.clone()),
+                    MeshMaterial3d(plastic.clone()),
+                    Transform::from_xyz(x, 1.04, -1.15)
+                        .with_rotation(Quat::from_rotation_x(lean))
+                        .with_scale(Vec3::new(0.06, 0.74, 0.06)),
+                ));
+                // Montant de porte entre la vitre avant et la vitre arrière.
+                part(p, &plastic, boxed(Vec3::new(x * 1.1, 0.85, -0.15), Vec3::new(0.05, 1.05, 0.06)));
+                // Bas de porte (contre-porte) jusqu'au rebord de vitre.
+                part(p, &plastic, boxed(Vec3::new(x * 1.1, 0.50, -0.45), Vec3::new(0.04, 0.42, 1.7)));
+            }
+            part(p, &plastic, boxed(Vec3::new(0.0, 1.35, -0.95), Vec3::new(1.2, 0.08, 0.08)));
+            // Plafond (aile haute) et ailes vues par les vitres latérales.
+            part(p, &headliner, boxed(Vec3::new(0.0, 1.40, -0.30), Vec3::new(1.24, 0.04, 1.35)));
+            for s in [-1.0_f32, 1.0] {
+                part(p, &paint, boxed(Vec3::new(s * 3.1, 1.46, -0.25), Vec3::new(4.9, 0.12, 1.5)));
+                // Hauban : du bas du fuselage à l'aile.
+                let (a, b) = (Vec3::new(s * 0.68, 0.05, -0.30), Vec3::new(s * 2.6, 1.42, -0.30));
+                let len = a.distance(b);
+                let ang = (b.y - a.y).atan2((b.x - a.x).abs());
+                p.spawn((
+                    Mesh3d(cube.clone()),
+                    MeshMaterial3d(paint.clone()),
+                    Transform::from_translation((a + b) / 2.0)
+                        .with_rotation(Quat::from_rotation_z(s * ang))
+                        .with_scale(Vec3::new(len, 0.06, 0.12)),
+                ));
+            }
+            // Écran des instruments, devant le pilote (proportions du bandeau).
+            let w = SCREEN_W;
+            p.spawn((
+                Mesh3d(meshes.add(Rectangle::new(w, w * PANEL_H / PANEL_W))),
+                MeshMaterial3d(screen),
+                Transform::from_translation(SCREEN_POS),
+                PanelScreen,
+                NotShadowCaster,
+            ));
+            // Deux manches : colonne + volant (pivotent avec les ailerons,
+            // avancent/reculent avec la profondeur).
+            for x in [EYE.x, -EYE.x] {
+                let base = Vec3::new(x, 0.30, -1.0);
+                p.spawn((Transform::from_translation(base), Visibility::default(), Yoke { base }))
+                    .with_children(|y| {
+                        y.spawn((Mesh3d(cube.clone()), MeshMaterial3d(metal.clone()), boxed(Vec3::new(0.0, 0.0, -0.13), Vec3::new(0.035, 0.035, 0.26))));
+                        y.spawn((Mesh3d(cube.clone()), MeshMaterial3d(dark.clone()), boxed(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.30, 0.035, 0.035))));
+                        for gx in [-0.15_f32, 0.15] {
+                            y.spawn((Mesh3d(cube.clone()), MeshMaterial3d(dark.clone()), boxed(Vec3::new(gx, 0.05, 0.0), Vec3::new(0.035, 0.13, 0.04))));
+                        }
+                    });
+            }
+        });
+}
+
+/// Suit la pose de l'avion, bascule habitacle / modèle extérieur, anime les
+/// manches et assombrit l'écran quand le bus électrique est coupé.
+pub(crate) fn update_cockpit(
+    input: Res<FlightInput>,
+    sim: Res<Sim>,
+    aircraft: Query<&Transform, (With<AircraftRoot>, Without<CockpitRoot>)>,
+    mut vis: ParamSet<(Query<&mut Visibility, With<AircraftRoot>>, Query<&mut Visibility, With<CockpitRoot>>)>,
+    mut root: Query<&mut Transform, (With<CockpitRoot>, Without<AircraftRoot>, Without<Yoke>)>,
+    mut yokes: Query<(&Yoke, &mut Transform), (Without<CockpitRoot>, Without<AircraftRoot>)>,
+    screens: Query<&MeshMaterial3d<StandardMaterial>, With<PanelScreen>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let cockpit = input.cockpit_view;
+    if let Ok(src) = aircraft.get_single() {
+        for mut t in &mut root {
+            *t = *src;
+        }
+    }
+    let (ext, int) = if cockpit { (Visibility::Hidden, Visibility::Inherited) } else { (Visibility::Inherited, Visibility::Hidden) };
+    for mut v in &mut vis.p0() {
+        v.set_if_neq(ext);
+    }
+    for mut v in &mut vis.p1() {
+        v.set_if_neq(int);
+    }
+    if !cockpit {
+        return;
+    }
+    for (y, mut t) in &mut yokes {
+        // Cabrer (> 0) = manche tiré vers le pilote (+Z).
+        t.translation = y.base + Vec3::Z * (input.elevator * 0.07);
+        // Ailerons à droite (> 0) = volant tourné dans le sens horaire vu du pilote.
+        t.rotation = Quat::from_rotation_z(-input.aileron * 0.7);
+    }
+    let lit = sim.0.telemetry.electrical_on;
+    for m in &screens {
+        if let Some(mat) = materials.get_mut(&m.0) {
+            let c = if lit { Color::WHITE } else { Color::srgb(0.05, 0.05, 0.06) };
+            if mat.base_color != c {
+                mat.base_color = c;
+            }
+        }
+    }
+}
+
+/// Regard libre en cockpit : clic droit maintenu + souris ; clic molette =
+/// regard droit devant. Remis à zéro à chaque changement de vue.
+pub(crate) fn update_head_look(
+    input: Res<FlightInput>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    motion: Res<AccumulatedMouseMotion>,
+    mut look: ResMut<HeadLook>,
+    mut last_view: Local<bool>,
+) {
+    if input.cockpit_view != *last_view {
+        *last_view = input.cockpit_view;
+        *look = HeadLook::default();
+        // Outil de dev : `ACADEMIE_REGARD=lacet,tangage` (radians) pour les captures.
+        if let Ok(v) = std::env::var("ACADEMIE_REGARD") {
+            let x: Vec<f32> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+            if let [yaw, pitch] = x[..] {
+                *look = HeadLook { yaw, pitch };
+            }
+        }
+    }
+    if !input.cockpit_view {
+        return;
+    }
+    if buttons.just_pressed(MouseButton::Middle) {
+        *look = HeadLook::default();
+    }
+    if buttons.pressed(MouseButton::Right) {
+        look.yaw = (look.yaw - motion.delta.x * 0.004).clamp(-2.6, 2.6);
+        look.pitch = (look.pitch - motion.delta.y * 0.004).clamp(-1.1, 1.1);
+    }
+}
+
+/// Caméra : vue cockpit (yeux du pilote) ou poursuite extérieure.
+pub(crate) fn place_camera(
+    input: &FlightInput,
+    look: &HeadLook,
+    sat: f32,
+    pos: Vec3,
+    rot: Quat,
+    t: &mut Transform,
+    proj: Option<Mut<Projection>>,
+) {
+    let fov = if input.cockpit_view { FOV_COCKPIT_DEG } else { FOV_EXTERIOR_DEG }.to_radians();
+    if let Some(mut proj) = proj {
+        if let Projection::Perspective(p) = proj.as_mut() {
+            if (p.fov - fov).abs() > 1e-4 {
+                p.fov = fov;
+            }
+        }
+    }
+    if input.satellite_view {
+        // Verticale de l'avion, Nord (−Z dans Bevy) en haut de l'écran.
+        t.translation = pos + Vec3::Y * sat;
+        t.look_to(Vec3::NEG_Y, Vec3::NEG_Z);
+    } else if input.cockpit_view {
+        t.translation = pos + rot * EYE;
+        t.rotation = rot * Quat::from_rotation_y(look.yaw) * Quat::from_rotation_x(look.pitch);
+    } else {
+        let fwd = rot * Vec3::NEG_Z;
+        let up = rot * Vec3::Y;
+        t.translation = pos - fwd * 22.0 + up * 7.0;
+        t.look_at(pos + fwd * 6.0, up);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn camera_cockpit_aux_yeux_du_pilote() {
+        let input = FlightInput { cockpit_view: true, ..FlightInput::default() };
+        let rot = Quat::from_rotation_y(0.7);
+        let pos = Vec3::new(10.0, 320.0, -40.0);
+        let mut t = Transform::default();
+        place_camera(&input, &HeadLook { yaw: 0.0, pitch: 0.0 }, 700.0, pos, rot, &mut t, None);
+        assert!(t.translation.distance(pos + rot * EYE) < 1e-4);
+        // Regard droit devant = axe avant de l'avion.
+        let fwd = t.rotation * Vec3::NEG_Z;
+        assert!(fwd.distance(rot * Vec3::NEG_Z) < 1e-4);
+        // Regard à gauche (yaw > 0) : la caméra tourne vers −X avion.
+        place_camera(&input, &HeadLook { yaw: 1.0, pitch: 0.0 }, 700.0, pos, Quat::IDENTITY, &mut t, None);
+        assert!((t.rotation * Vec3::NEG_Z).x < -0.5);
+        // Vue satellite : à la verticale, regard vers le bas, Nord en haut.
+        let sat = FlightInput { satellite_view: true, ..FlightInput::default() };
+        place_camera(&sat, &HeadLook::default(), 700.0, pos, rot, &mut t, None);
+        assert!((t.translation - (pos + Vec3::Y * 700.0)).length() < 1e-3);
+        assert!((t.rotation * Vec3::NEG_Z - Vec3::NEG_Y).length() < 1e-4);
+        assert!((t.rotation * Vec3::Y - Vec3::NEG_Z).length() < 1e-4);
+    }
+
+    #[test]
+    fn ecran_devant_le_pilote_et_sous_l_horizon() {
+        // L'écran des instruments est devant les yeux, sous la ligne d'horizon,
+        // et pas plus de 35° en dessous (visible avec le champ de 70°).
+        let d = SCREEN_POS - EYE;
+        // L'écran tient dans le tableau (1,18 m de large).
+        assert!(SCREEN_POS.x - SCREEN_W / 2.0 >= -0.59 && SCREEN_POS.x + SCREEN_W / 2.0 <= 0.59);
+        let below = (-d.y).atan2(-d.z).to_degrees();
+        assert!(d.z < 0.0 && below > 5.0 && below < FOV_COCKPIT_DEG / 2.0, "{below}");
+    }
+}

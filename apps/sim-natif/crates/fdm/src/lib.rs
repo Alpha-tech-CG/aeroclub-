@@ -407,6 +407,78 @@ pub fn ground_effect_factor(height_m: f32, span_m: f32) -> f32 {
     x2 / (1.0 + x2)
 }
 
+/// Sélecteur carburant, comme sur un Cessna 172 : BOTH (les deux réservoirs
+/// d'aile), LEFT, RIGHT ou OFF (alimentation coupée).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum FuelSelector {
+    #[default]
+    Both,
+    Left,
+    Right,
+    Off,
+}
+
+impl FuelSelector {
+    /// Position suivante du robinet (BOTH → LEFT → RIGHT → OFF → BOTH).
+    pub fn next(self) -> Self {
+        match self {
+            Self::Both => Self::Left,
+            Self::Left => Self::Right,
+            Self::Right => Self::Off,
+            Self::Off => Self::Both,
+        }
+    }
+
+    /// Libellé gravé sur le robinet.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Both => "BOTH",
+            Self::Left => "LEFT",
+            Self::Right => "RIGHT",
+            Self::Off => "OFF",
+        }
+    }
+
+    /// Le robinet laisse-t-il passer le carburant de ces réservoirs [G, D] ?
+    pub fn feeds(self, tanks: [f32; 2]) -> bool {
+        match self {
+            Self::Both => tanks[0] + tanks[1] > 0.0,
+            Self::Left => tanks[0] > 0.0,
+            Self::Right => tanks[1] > 0.0,
+            Self::Off => false,
+        }
+    }
+
+    /// Prélève `liters` dans les réservoirs sélectionnés. En BOTH, moitié de
+    /// chaque côté (le reste dans l'autre si l'un est vide).
+    pub fn draw(self, tanks: &mut [f32; 2], liters: f32) {
+        match self {
+            Self::Both => {
+                let half = liters / 2.0;
+                let (l, r) = (tanks[0].min(half), tanks[1].min(half));
+                tanks[0] -= l;
+                tanks[1] -= r;
+                let rest = liters - l - r;
+                for t in tanks.iter_mut() {
+                    let take = t.min(rest.max(0.0));
+                    *t -= take;
+                    if take > 0.0 {
+                        break;
+                    }
+                }
+            }
+            Self::Left => tanks[0] = (tanks[0] - liters).max(0.0),
+            Self::Right => tanks[1] = (tanks[1] - liters).max(0.0),
+            Self::Off => {}
+        }
+    }
+}
+
+/// Autonomie (s) du carburant contenu dans les canalisations : moteur
+/// alimenté puis robinet fermé (ou réservoir sélectionné vide), il tourne
+/// encore quelques secondes avant de s'arrêter.
+pub const FUEL_LINE_RESERVE_S: f32 = 12.0;
+
 /// Grandeurs aérodynamiques instantanées, utiles pour l'affichage (HUD).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Telemetry {
@@ -502,8 +574,15 @@ pub struct Simulation {
     pub turbulence: f32,
     /// Horloge interne (s) pour une turbulence déterministe.
     time: f32,
-    /// Carburant restant (L). Alimente la poussée et alourdit l'avion.
+    /// Carburant restant au total (L) = somme des deux réservoirs (tenu à jour
+    /// par la simulation ; pour le modifier, passer par `set_fuel` / `set_tanks`).
     pub fuel_l: f32,
+    /// Réservoirs d'aile [gauche, droit] (L).
+    pub fuel_tanks: [f32; 2],
+    /// Position du sélecteur carburant.
+    pub fuel_selector: FuelSelector,
+    /// Autonomie restante du carburant des canalisations (s).
+    line_s: f32,
     /// Régime moteur disponible (0 = panne totale, 1 = plein régime). Permet de
     /// simuler une panne mécanique indépendante du carburant.
     pub engine_power: f32,
@@ -537,6 +616,9 @@ impl Simulation {
             turbulence: 0.0,
             time: 0.0,
             fuel_l,
+            fuel_tanks: [fuel_l / 2.0, fuel_l / 2.0],
+            fuel_selector: FuelSelector::Both,
+            line_s: FUEL_LINE_RESERVE_S,
             engine_power: 1.0,
             ice: 0.0,
             icing_rate: 0.0,
@@ -617,7 +699,7 @@ impl Simulation {
 
     /// Bus électrique alimenté ? (master ON et alternateur ou batterie dispo.)
     pub fn electrical_on(&self) -> bool {
-        let running = self.fuel_l > 0.0 && self.engine_power > 0.0;
+        let running = self.engine_fed() && self.engine_power > 0.0;
         self.master_on && (running || self.battery > 0.0)
     }
 
@@ -685,14 +767,43 @@ impl Simulation {
         self.aircraft.mass + self.fuel_l * FUEL_DENSITY_KG_PER_L
     }
 
-    /// Refait le plein.
+    /// Refait le plein des deux réservoirs.
     pub fn refuel(&mut self) {
-        self.fuel_l = self.aircraft.fuel_capacity_l;
+        let half = self.aircraft.fuel_capacity_l / 2.0;
+        self.set_tanks(half, half);
     }
 
-    /// Règle le carburant (L), borné à la capacité.
+    /// Règle le carburant total (L), réparti à parts égales, borné à la capacité.
     pub fn set_fuel(&mut self, liters: f32) {
-        self.fuel_l = liters.clamp(0.0, self.aircraft.fuel_capacity_l);
+        let l = liters.clamp(0.0, self.aircraft.fuel_capacity_l) / 2.0;
+        self.set_tanks(l, l);
+    }
+
+    /// Règle chaque réservoir (L), borné à la moitié de la capacité.
+    pub fn set_tanks(&mut self, left: f32, right: f32) {
+        let half = self.aircraft.fuel_capacity_l / 2.0;
+        self.fuel_tanks = [left.clamp(0.0, half), right.clamp(0.0, half)];
+        self.fuel_l = self.fuel_tanks[0] + self.fuel_tanks[1];
+        if self.fuel_selector.feeds(self.fuel_tanks) {
+            self.line_s = FUEL_LINE_RESERVE_S;
+        }
+    }
+
+    /// Fraction de remplissage de chaque réservoir [G, D] (0..1).
+    pub fn tank_fractions(&self) -> [f32; 2] {
+        let half = (self.aircraft.fuel_capacity_l / 2.0).max(1e-6);
+        [(self.fuel_tanks[0] / half).clamp(0.0, 1.0), (self.fuel_tanks[1] / half).clamp(0.0, 1.0)]
+    }
+
+    /// Tourne le robinet carburant.
+    pub fn set_fuel_selector(&mut self, s: FuelSelector) {
+        self.fuel_selector = s;
+    }
+
+    /// Le moteur reçoit-il du carburant (réservoir sélectionné non vide, ou
+    /// carburant restant dans les canalisations) ?
+    pub fn engine_fed(&self) -> bool {
+        self.line_s > 0.0
     }
 
     /// Règle le vent : direction D'OÙ il vient (deg, 0 = Nord, 90 = Est), force
@@ -781,7 +892,13 @@ impl Simulation {
         let t_turb = self.time;
         let mean_wind = self.wind;
         let turbulence = self.turbulence;
-        let mut fuel = self.fuel_l;
+        let mut tanks = self.fuel_tanks;
+        let selector = self.fuel_selector;
+        // Canalisations : pleines tant que le robinet laisse passer du
+        // carburant, sinon elles se vident en `FUEL_LINE_RESERVE_S` secondes.
+        let feed = selector.feeds(tanks);
+        let line_s = if feed { FUEL_LINE_RESERVE_S } else { (self.line_s - h).max(0.0) };
+        let fuel = tanks[0] + tanks[1];
         let engine_power = self.engine_power;
         let mut ice = self.ice;
         let icing_rate = self.icing_rate;
@@ -867,7 +984,7 @@ impl Simulation {
         // 5) Poussée hélice : coupée par une panne moteur (engine_power = 0) ou
         //    une panne sèche (réservoir vide) ; sinon elle chute avec la vitesse,
         //    et avec l'altitude (moteur atmosphérique : puissance ∝ densité de l'air).
-        let running = fuel > 0.0 && engine_power > 0.0;
+        let running = line_s > 0.0 && engine_power > 0.0;
         let sigma = rho / air_density(0.0);
         let thrust = if running {
             engine_power * c.throttle * ac.thrust_max * sigma * (1.0 - (v / ac.thrust_v0)).clamp(0.0, 1.0)
@@ -882,7 +999,7 @@ impl Simulation {
         if running {
             // Consommation (L/h) : un peu au ralenti, maximale plein gaz.
             let lph = ac.fuel_burn_lph * (0.15 + 0.85 * c.throttle);
-            fuel = (fuel - lph * h / 3600.0).max(0.0);
+            selector.draw(&mut tanks, lph * h / 3600.0);
         }
 
         // Système électrique : l'alternateur est entraîné par le moteur et
@@ -975,7 +1092,9 @@ impl Simulation {
         .normalize();
 
         self.state = new;
-        self.fuel_l = fuel;
+        self.fuel_tanks = tanks;
+        self.fuel_l = tanks[0] + tanks[1];
+        self.line_s = line_s;
         self.ice = ice;
         self.battery = battery;
         self.telemetry = Telemetry {
@@ -991,8 +1110,10 @@ impl Simulation {
             // mission dès le parking).
             stalled: alpha.abs() > ac.alpha_stall && v > 5.0 && !on_ground,
             on_ground,
-            fuel_l: fuel,
-            out_of_fuel: fuel <= 0.0,
+            fuel_l: tanks[0] + tanks[1],
+            // « Panne sèche » = moteur privé de carburant : réservoirs vides,
+            // robinet sur OFF ou sur un réservoir vide.
+            out_of_fuel: line_s <= 0.0,
             engine_power,
             ice,
             battery,
@@ -1030,6 +1151,25 @@ mod tests {
         let sans = ac.lift_coefficient(0.09, 0.0, 0.0, 0.0);
         let avec = ac.lift_coefficient(0.09, 0.0, 0.0, 1.0);
         assert!(avec > sans, "les volets doivent augmenter la portance");
+    }
+
+    #[test]
+    fn manche_a_droite_incline_et_vire_a_droite() {
+        // Convention : aileron > 0 = manche à droite → inclinaison > 0 (aile
+        // droite basse) → le cap augmente (virage à droite).
+        let mut sim = Simulation::new(Aircraft::cessna_172(), State::level_flight(1000.0, 50.0));
+        let c = Controls { throttle: 0.65, aileron: 0.3, ..Controls::default() };
+        for _ in 0..60 {
+            sim.step(1.0 / 120.0, c);
+        }
+        let roll = sim.state.roll_deg();
+        assert!(roll > 3.0, "inclinaison après 0,5 s : {roll}");
+        let neutre = Controls { throttle: 0.65, ..Controls::default() };
+        for _ in 0..360 {
+            sim.step(1.0 / 120.0, neutre);
+        }
+        let hdg = sim.state.heading_deg();
+        assert!(hdg > 2.0 && hdg < 180.0, "cap après 3,5 s : {hdg}");
     }
 
     #[test]
@@ -1420,6 +1560,64 @@ mod tests {
         assert!(sim.telemetry.out_of_fuel, "la panne sèche devrait être signalée");
         assert!(sim.telemetry.thrust.abs() < 1.0, "plus de poussée sans carburant : {}", sim.telemetry.thrust);
         assert!(sim.state.orientation.is_finite(), "l'état devrait rester valide (plané)");
+    }
+
+    #[test]
+    fn selecteur_off_arrete_le_moteur_apres_les_canalisations() {
+        let mut sim = Simulation::new(Aircraft::cessna_172(), State::level_flight(1000.0, 55.0));
+        let c = Controls { throttle: 0.8, ..Default::default() };
+        sim.set_fuel_selector(FuelSelector::Off);
+        // Quelques secondes : le carburant des canalisations suffit encore.
+        for _ in 0..(5 * 120) {
+            sim.step(1.0 / 120.0, c);
+        }
+        assert!(!sim.telemetry.out_of_fuel && sim.telemetry.thrust > 100.0, "encore alimenté");
+        // Au-delà de la réserve : arrêt, alors que les réservoirs sont pleins.
+        for _ in 0..(10 * 120) {
+            sim.step(1.0 / 120.0, c);
+        }
+        assert!(sim.telemetry.out_of_fuel && sim.telemetry.thrust.abs() < 1.0);
+        assert!(sim.fuel_l() > 150.0, "réservoirs toujours pleins : {}", sim.fuel_l());
+        // Robinet rouvert : le moteur repart.
+        sim.set_fuel_selector(FuelSelector::Both);
+        sim.step(1.0 / 120.0, c);
+        assert!(!sim.telemetry.out_of_fuel && sim.telemetry.thrust > 100.0);
+    }
+
+    #[test]
+    fn reservoir_selectionne_vide_panne_meme_si_l_autre_est_plein() {
+        let mut sim = Simulation::new(Aircraft::cessna_172(), State::level_flight(1000.0, 55.0));
+        sim.set_tanks(0.0, 80.0);
+        sim.set_fuel_selector(FuelSelector::Left);
+        let c = Controls { throttle: 0.8, ..Default::default() };
+        for _ in 0..(15 * 120) {
+            sim.step(1.0 / 120.0, c);
+        }
+        assert!(sim.telemetry.out_of_fuel, "réservoir gauche vide : panne");
+        sim.set_fuel_selector(FuelSelector::Right);
+        sim.step(1.0 / 120.0, c);
+        assert!(!sim.telemetry.out_of_fuel);
+    }
+
+    #[test]
+    fn consommation_sur_le_reservoir_choisi() {
+        let mut sim = Simulation::new(Aircraft::cessna_172(), State::level_flight(1000.0, 55.0));
+        let c = Controls { throttle: 1.0, ..Default::default() };
+        sim.set_fuel_selector(FuelSelector::Left);
+        for _ in 0..(60 * 120) {
+            sim.step(1.0 / 120.0, c);
+        }
+        let [l, r] = sim.fuel_tanks;
+        assert!(l < 80.0 && (r - 80.0).abs() < 1e-3, "gauche {l}, droit {r}");
+        // En BOTH, les deux baissent autant.
+        sim.refuel();
+        sim.set_fuel_selector(FuelSelector::Both);
+        for _ in 0..(60 * 120) {
+            sim.step(1.0 / 120.0, c);
+        }
+        let [l, r] = sim.fuel_tanks;
+        assert!(l < 80.0 && (l - r).abs() < 1e-3, "gauche {l}, droit {r}");
+        assert!((sim.fuel_l() - (l + r)).abs() < 1e-3);
     }
 
     #[test]

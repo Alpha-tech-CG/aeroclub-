@@ -35,6 +35,7 @@ mod hd;
 mod trafic;
 mod facades;
 mod pietons;
+mod arbres;
 mod aircraft_view;
 mod camera;
 mod input;
@@ -119,6 +120,7 @@ fn main() {
         .init_resource::<trafic::Reseau>()
         .init_resource::<trafic::Alea>()
         .init_resource::<facades::Facades>()
+        .init_resource::<arbres::Arbres>()
         .init_resource::<SimVars>()
         .init_resource::<ModeleCourant>()
         // Commandes (touches, boutons, axes) lues dans controls.toml.
@@ -177,5 +179,7 @@ fn main() {
         // Circulation sur les vraies routes (OSM), autour de la caméra.
         .add_systems(Update, trafic::maj_trafic.after(update_camera).run_if(in_state(AppState::Flight)))
         .add_systems(Update, pietons::maj_pietons.after(update_camera).run_if(in_state(AppState::Flight)))
+        // Arbres réels (détectés sur l'imagerie, dev) autour de la caméra.
+        .add_systems(Update, arbres::maj_arbres.run_if(in_state(AppState::Flight)))
         .run();
 }

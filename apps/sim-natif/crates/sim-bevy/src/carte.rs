@@ -36,8 +36,9 @@ use crate::world::terrain_height;
 /// Région dont le monde est construit (repère d'origine FCBB).
 pub(crate) const REGION_JOUABLE: &str = "brazzaville";
 
-/// Distances (m) des niveaux de détail : LOD 0 < 2,5 km < LOD 1 < 6 km < LOD 2 < 14 km.
-pub(crate) const LOD_DIST: [f32; 3] = [2500.0, 6000.0, 14000.0];
+/// Distances (m) des niveaux de détail : LOD 0 < 1,2 km < LOD 1 < 3,5 km < LOD 2 < 10 km
+/// (réglées par la mesure des images/s sur GPU intégré, voir docs/carte-regions.md).
+pub(crate) const LOD_DIST: [f32; 3] = [1200.0, 3500.0, 10000.0];
 /// Marge pour ne pas basculer sans cesse entre deux LOD (m).
 const HYSTERESIS: f32 = 300.0;
 
@@ -320,6 +321,61 @@ pub(crate) struct ChunksActifs {
 #[derive(Component)]
 pub(crate) struct ChunkOsm(pub(crate) i32, pub(crate) i32);
 
+/// Niveau de détail du chunk chargé (les LOD 1 et 2 ne projettent pas d'ombre).
+#[derive(Component)]
+pub(crate) struct LodChunk(pub(crate) u8);
+
+/// Marque déjà posée sur les maillages d'un chunk.
+#[derive(Component)]
+pub(crate) struct OmbreReglee;
+
+/// Ombres du bâti des chunks : seulement le LOD 0 et seulement en préréglage
+/// Haut (sur GPU intégré, ces centaines de milliers de triangles redessinés
+/// dans chaque cascade d'ombre divisaient les images/s par deux).
+pub(crate) fn ombres_chunks(
+    gfx: Res<crate::render::Graphics>,
+    mut commands: Commands,
+    deja: Query<(Entity, &ParentLod), With<OmbreReglee>>,
+    q: Query<(Entity, &Parent), (With<Mesh3d>, Without<OmbreReglee>)>,
+    parents: Query<&Parent>,
+    lods: Query<&LodChunk>,
+) {
+    for (e, p) in &q {
+        let mut cur = p.get();
+        let mut lod = None;
+        for _ in 0..8 {
+            if let Ok(l) = lods.get(cur) {
+                lod = Some(l.0);
+                break;
+            }
+            match parents.get(cur) {
+                Ok(pp) => cur = pp.get(),
+                Err(_) => break,
+            }
+        }
+        if let Some(l) = lod {
+            commands.entity(e).insert((OmbreReglee, ParentLod(l)));
+            if !(l == 0 && gfx.preset == crate::render::Preset::Haut) {
+                commands.entity(e).insert(bevy::pbr::NotShadowCaster);
+            }
+        }
+    }
+    // Changement de préréglage : on réapplique aux maillages déjà classés.
+    if gfx.is_changed() {
+        for (e, l) in &deja {
+            if l.0 == 0 && gfx.preset == crate::render::Preset::Haut {
+                commands.entity(e).remove::<bevy::pbr::NotShadowCaster>();
+            } else {
+                commands.entity(e).insert(bevy::pbr::NotShadowCaster);
+            }
+        }
+    }
+}
+
+/// LOD du chunk auquel appartient un maillage (posé par `ombres_chunks`).
+#[derive(Component)]
+pub(crate) struct ParentLod(u8);
+
 /// Charge / change de LOD / retire les chunks selon la position de la caméra.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn streamer_chunks(
@@ -374,6 +430,7 @@ pub(crate) fn streamer_chunks(
                 SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(path))),
                 Transform::from_xyz(e0, 0.0, -n0),
                 ChunkOsm(cx, cy),
+                LodChunk(voulu),
                 Name::new(format!("chunk {cx},{cy} LOD {voulu}")),
             ))
             .id();
@@ -682,11 +739,11 @@ mod tests {
     fn lod_avec_hysteresis() {
         assert_eq!(lod_voulu(1000.0, None), Some(0));
         assert_eq!(lod_voulu(3000.0, None), Some(1));
-        assert_eq!(lod_voulu(10_000.0, None), Some(2));
+        assert_eq!(lod_voulu(9_000.0, None), Some(2));
         assert_eq!(lod_voulu(20_000.0, None), None);
         // Juste au-delà du seuil : on garde le LOD fin déjà chargé.
-        assert_eq!(lod_voulu(2600.0, Some(0)), Some(0));
-        assert_eq!(lod_voulu(2900.0, Some(0)), Some(1));
+        assert_eq!(lod_voulu(1300.0, Some(0)), Some(0));
+        assert_eq!(lod_voulu(1600.0, Some(0)), Some(1));
         // LOD manquant : on prend le plus proche disponible.
         assert_eq!(lod_dispo(0b100, 0), Some(2));
         assert_eq!(lod_dispo(0b001, 2), Some(0));

@@ -47,6 +47,12 @@ pub(crate) fn appliquer_facades(
                 base_color: teinte,
                 base_color_texture: Some(if immeuble { tex.facade_immeuble.clone() } else { tex.facade_maison.clone() }),
                 base_color_channel: bevy::pbr::UvChannel::Uv1,
+                // Fenêtres allumées : intensité réglée par `eclairer_facades`.
+                emissive_texture: Some(if immeuble { tex.facade_immeuble_nuit.clone() } else { tex.facade_maison_nuit.clone() }),
+                emissive_channel: bevy::pbr::UvChannel::Uv1,
+                emissive: LinearRgba::BLACK,
+                // Les UV comptent en travées/étages ; la texture en couvre 8 × 8.
+                uv_transform: bevy::math::Affine2::from_scale(Vec2::splat(1.0 / crate::decor::FACADE_ATLAS as f32)),
                 perceptual_roughness: 0.85,
                 ..default()
             });
@@ -54,6 +60,25 @@ pub(crate) fn appliquer_facades(
             h
         };
         mat.0 = h;
+    }
+}
+
+/// Allume les fenêtres au crépuscule (intensité selon la nuit).
+pub(crate) fn eclairer_facades(
+    clock: Res<crate::world::GameClock>,
+    cache: Res<Facades>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut avant: Local<f32>,
+) {
+    let n = crate::world::nuit(clock.hours);
+    if (n - *avant).abs() < 0.02 && !cache.is_changed() {
+        return;
+    }
+    *avant = n;
+    for h in cache.0.values() {
+        if let Some(m) = materials.get_mut(h) {
+            m.emissive = LinearRgba::rgb(3.0 * n, 3.0 * n, 3.0 * n);
+        }
     }
 }
 

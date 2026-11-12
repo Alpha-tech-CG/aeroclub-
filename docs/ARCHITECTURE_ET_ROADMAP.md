@@ -137,6 +137,17 @@ théorie, cf. §5).
 - **Terrain réel** depuis DEM (SRTM/Copernicus) + textures satellite libres ;
   **streaming de chunks + LOD** pour couvrir une grande zone sans tout charger.
 - **Cockpit 3D** avec instruments 3D fonctionnels (remplacer la surimpression 2D).
+  *Fait (nov. 2026)* : tableau « classique » de C172 modélisé par script
+  (`apps/sim-natif/tools/blender/cockpit_c172.py` → `cockpit.glb`, `manche.glb`) :
+  auvent rembourré, pile radio à afficheurs lumineux, magnétos, master rouge,
+  interrupteurs, mixture, console (trim, robinet), compas ; volants animés,
+  manette des gaz et levier de volets mobiles ; le six-pack (écran du jeu) est
+  posé dans la plaque d'instruments. Reste : aiguilles 3D, sièges, portes.
+- **Feux de l'avion** *(fait)* : navigation rouge/verte/blanche, anticollision
+  rouge, strobes à double éclat, phare d'atterrissage (touche L, faisceau réel
+  la nuit) ; ils n'éclairent pas le sol en plein jour. Avion à l'échelle réelle
+  du C172 (envergure 11,0 m). Le modèle extérieur actuel (C182, CC BY-NC-SA)
+  reste réservé au développement : un C172 distribuable est à modéliser.
 - **Eau**, reflets, détails de piste (marquages PBR, feux volumétriques).
 
 ### 4.2 Physique & systèmes (approfondissement)

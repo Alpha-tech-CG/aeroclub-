@@ -20,9 +20,12 @@ pub(crate) struct Textures {
     pub(crate) asphalt: Handle<Image>,
     pub(crate) concrete: Handle<Image>,
     pub(crate) grass: Handle<Image>,
-    /// Façades (un étage × 3 m, répétées) : maison (petite fenêtre), immeuble (bandeau vitré).
+    /// Façades (atlas de 8 travées × 8 étages, répétés) : maison (petite
+    /// fenêtre), immeuble (bandeau vitré), et leurs fenêtres allumées la nuit.
     pub(crate) facade_maison: Handle<Image>,
     pub(crate) facade_immeuble: Handle<Image>,
+    pub(crate) facade_maison_nuit: Handle<Image>,
+    pub(crate) facade_immeuble_nuit: Handle<Image>,
     /// Sol « vue satellite » de la région (Copernicus Sentinel-2, 10 m/pixel)
     /// et sa couleur moyenne (pour le sol lointain), s'il est installé.
     pub(crate) sol: Option<(Handle<Image>, Color)>,
@@ -41,6 +44,8 @@ impl FromWorld for Textures {
             grass: images.add(grass_image()),
             facade_maison: images.add(facade_maison_image()),
             facade_immeuble: images.add(facade_immeuble_image()),
+            facade_maison_nuit: images.add(facade_nuit_image(false)),
+            facade_immeuble_nuit: images.add(facade_nuit_image(true)),
             sol: sol.map(|(img, c)| (images.add(img), c)),
         }
     }
@@ -258,28 +263,45 @@ fn grass_image() -> Image {
     })
 }
 
-/// Façade de maison : une travée de 3 m × un étage de 3,2 m (haut de l'image =
-/// haut de l'étage). Enduit clair taché, soubassement rougi par la latérite,
+/// Nombre de travées × étages par texture de façade : la texture couvre 8 × 8
+/// cellules (le matériau la répète tous les 24 m × 25,6 m), ce qui permet
+/// d'allumer la nuit des fenêtres DIFFÉRENTES d'une cellule à l'autre.
+pub(crate) const FACADE_ATLAS: u32 = 8;
+const CELLULE: u32 = 128;
+
+/// Pixel (x, y) de l'atlas → (u, v) dans la cellule + indices de la cellule.
+fn cellule(x: u32, y: u32) -> (f32, f32, u32, u32) {
+    let (cx, cy) = (x / CELLULE, y / CELLULE);
+    ((x % CELLULE) as f32 / CELLULE as f32, (y % CELLULE) as f32 / CELLULE as f32, cx, cy)
+}
+
+/// Fenêtre de maison 0,9 × 1,1 m dans la cellule (travée 3 m × étage 3,2 m).
+const FEN_MAISON: (f32, f32, f32, f32) = (0.35, 0.65, 0.25, 0.60);
+/// Baie d'immeuble.
+const FEN_IMMEUBLE: (f32, f32, f32, f32) = (0.08, 0.92, 0.20, 0.72);
+
+/// Fenêtre allumée la nuit ? (≈ 45 % des maisons, 35 % des bureaux.)
+fn allumee(cx: u32, cy: u32, graine: i32, part: f32) -> bool {
+    hash(cx as i32, cy as i32, graine as u32) < part
+}
+
+/// Façade de maison : enduit clair taché, soubassement rougi par la latérite,
 /// fenêtre à grille sombre avec encadrement. En niveaux de gris : la couleur
 /// vient de la teinte du mur.
 fn facade_maison_image() -> Image {
-    const S: u32 = 256;
-    make_image(S, |x, y| {
-        let (u, v) = (x as f32 / S as f32, y as f32 / S as f32);
-        let n = fbm(u, v, 4, 4, 51);
+    make_image(FACADE_ATLAS * CELLULE, |x, y| {
+        let (u, v, cx, cy) = cellule(x, y);
+        let n = fbm(x as f32 / 1024.0, y as f32 / 1024.0, 4, 4, 51);
         let mut c = [0.92 + 0.10 * (n - 0.5); 3];
-        // Soubassement (40 cm) teinté latérite.
         if v > 0.87 {
             c = [0.72 + 0.06 * n, 0.55 + 0.05 * n, 0.45];
         }
-        // Coulures sous la fenêtre.
-        if (0.36..0.64).contains(&u) && v > 0.62 && v < 0.62 + 0.15 * fbm(u, 0.0, 16, 2, 53) {
+        let (fx0, fx1, fy0, fy1) = FEN_MAISON;
+        if (fx0..fx1).contains(&u) && v > fy1 && v < fy1 + 0.02 + 0.13 * hash(cx as i32, cy as i32, 53) {
             for k in &mut c {
-                *k *= 0.88;
+                *k *= 0.88; // coulures sous la fenêtre
             }
         }
-        // Fenêtre 0,9 m × 1,1 m, encadrement clair, grille.
-        let (fx0, fx1, fy0, fy1) = (0.35, 0.65, 0.25, 0.60);
         if (fx0 - 0.02..fx1 + 0.02).contains(&u) && (fy0 - 0.02..fy1 + 0.03).contains(&v) {
             c = [0.97; 3];
             if (fx0..fx1).contains(&u) && (fy0..fy1).contains(&v) {
@@ -291,23 +313,43 @@ fn facade_maison_image() -> Image {
     })
 }
 
-/// Façade d'immeuble : travée de 3 m × étage de 3,2 m, bandeau de dalle et
-/// large baie vitrée à meneaux.
+/// Façade d'immeuble : bandeau de dalle et large baie vitrée à meneaux.
 fn facade_immeuble_image() -> Image {
-    const S: u32 = 256;
-    make_image(S, |x, y| {
-        let (u, v) = (x as f32 / S as f32, y as f32 / S as f32);
-        let n = fbm(u, v, 4, 4, 61);
+    make_image(FACADE_ATLAS * CELLULE, |x, y| {
+        let (u, v, _, _) = cellule(x, y);
+        let n = fbm(x as f32 / 1024.0, y as f32 / 1024.0, 4, 4, 61);
         let mut c = [0.90 + 0.08 * (n - 0.5); 3];
         if v < 0.07 {
-            c = [0.75 + 0.05 * n; 3]; // nez de dalle
+            c = [0.75 + 0.05 * n; 3];
         }
-        if (0.08..0.92).contains(&u) && (0.20..0.72).contains(&v) {
-            let meneau = ((u - 0.08) / 0.84 * 3.0).fract() < 0.04;
+        let (fx0, fx1, fy0, fy1) = FEN_IMMEUBLE;
+        if (fx0..fx1).contains(&u) && (fy0..fy1).contains(&v) {
+            let meneau = ((u - fx0) / (fx1 - fx0) * 3.0).fract() < 0.04;
             let reflet = 0.08 * (1.0 - v) + 0.05 * fbm(u, v, 2, 2, 63);
             c = if meneau { [0.55; 3] } else { [0.16 + reflet, 0.21 + reflet, 0.27 + reflet] };
         }
         c
+    })
+}
+
+/// Masque de nuit (texture émissive) : fenêtres allumées en lumière chaude
+/// (ampoules jaunes, néons blanc-vert, télé bleutée), le reste noir.
+fn facade_nuit_image(immeuble: bool) -> Image {
+    let (fx0, fx1, fy0, fy1) = if immeuble { FEN_IMMEUBLE } else { FEN_MAISON };
+    let part = if immeuble { 0.35 } else { 0.45 };
+    make_image(FACADE_ATLAS * CELLULE, |x, y| {
+        let (u, v, cx, cy) = cellule(x, y);
+        if !((fx0..fx1).contains(&u) && (fy0..fy1).contains(&v)) || !allumee(cx, cy, 71 + immeuble as i32, part) {
+            return [0.0; 3];
+        }
+        let teinte = match (hash(cx as i32, cy as i32, 73) * 10.0) as u32 {
+            0..=5 => [1.0, 0.72, 0.38], // ampoule
+            6..=8 => [0.85, 0.95, 0.85], // néon
+            _ => [0.55, 0.65, 1.0],      // télévision
+        };
+        // Rideaux : un peu de variation dans la fenêtre.
+        let k = 0.75 + 0.25 * fbm(u * 2.0, v * 2.0, 2, 2, (cx * 8 + cy) as u32);
+        [teinte[0] * k, teinte[1] * k, teinte[2] * k]
     })
 }
 

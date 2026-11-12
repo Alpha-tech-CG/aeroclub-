@@ -20,8 +20,8 @@ use crate::instruments::{PanelImage, PANEL_H, PANEL_W};
 /// Position des yeux du pilote (place gauche), repère avion.
 pub(crate) const EYE: Vec3 = Vec3::new(-0.28, 0.85, -0.55);
 /// Écran des instruments sur le tableau : centre et largeur (m).
-const SCREEN_POS: Vec3 = Vec3::new(-0.18, 0.50, -1.236);
-const SCREEN_W: f32 = 0.80;
+const SCREEN_POS: Vec3 = Vec3::new(-0.20, 0.535, -1.222);
+const SCREEN_W: f32 = 0.66;
 /// Champ de vision vertical en cockpit (degrés) — plus large qu'en extérieur.
 const FOV_COCKPIT_DEG: f32 = 70.0;
 /// Champ de vision vertical en vue extérieure (défaut de Bevy).
@@ -80,7 +80,20 @@ impl Default for HeadLook {
     }
 }
 
+/// Manette des gaz (bouton noir) : avance avec les gaz.
+#[derive(Component)]
+pub(crate) struct ManetteGaz {
+    base: Vec3,
+}
+
+/// Levier de volets : descend avec le braquage.
+#[derive(Component)]
+pub(crate) struct LevierVolets {
+    base: Vec3,
+}
+
 pub(crate) fn setup_cockpit(
+    assets: Res<AssetServer>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -108,6 +121,8 @@ pub(crate) fn setup_cockpit(
     });
 
     let cube = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
+    let modele_cockpit = crate::fleet::asset_root().join("aircraft/C172/cockpit.glb").is_file();
+    let modele_manche = crate::fleet::asset_root().join("aircraft/C172/manche.glb").is_file();
     let boxed = |c: Vec3, s: Vec3| Transform::from_translation(c).with_scale(s);
 
     commands
@@ -116,12 +131,31 @@ pub(crate) fn setup_cockpit(
             let part = |p: &mut ChildBuilder, m: &Handle<StandardMaterial>, t: Transform| {
                 p.spawn((Mesh3d(cube.clone()), MeshMaterial3d(m.clone()), t));
             };
-            // Tableau de bord (face vers le pilote) + auvent anti-reflets.
-            part(p, &plastic, boxed(Vec3::new(0.0, 0.50, -1.27), Vec3::new(1.18, 0.42, 0.06)));
-            part(p, &dark, boxed(Vec3::new(0.0, 0.735, -1.36), Vec3::new(1.22, 0.05, 0.26)));
-            // Console centrale (manettes) et plancher.
-            part(p, &plastic, boxed(Vec3::new(0.05, 0.18, -1.15), Vec3::new(0.22, 0.10, 0.18)));
+            // Tableau de bord C172 modélisé (tools/blender/cockpit_c172.py) ;
+            // à défaut, formes simples.
+            if modele_cockpit {
+                p.spawn((SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset("aircraft/C172/cockpit.glb"))), Transform::default()));
+            } else {
+                part(p, &plastic, boxed(Vec3::new(0.0, 0.50, -1.27), Vec3::new(1.18, 0.42, 0.06)));
+                part(p, &dark, boxed(Vec3::new(0.0, 0.735, -1.36), Vec3::new(1.22, 0.05, 0.26)));
+                part(p, &plastic, boxed(Vec3::new(0.05, 0.18, -1.15), Vec3::new(0.22, 0.10, 0.18)));
+            }
+            // Plancher.
             part(p, &dark, boxed(Vec3::new(0.0, 0.05, -0.6), Vec3::new(1.2, 0.04, 1.6)));
+            // Manette des gaz (tige chromée + gros bouton noir) et levier de volets.
+            let base_gaz = Vec3::new(0.0, 0.315, -1.30);
+            p.spawn((Transform::from_translation(base_gaz), Visibility::default(), ManetteGaz { base: base_gaz }))
+                .with_children(|g| {
+                    g.spawn((Mesh3d(meshes.add(Cylinder::new(0.005, 0.16))), MeshMaterial3d(metal.clone()),
+                        Transform::from_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2))));
+                    g.spawn((Mesh3d(meshes.add(Cylinder::new(0.034, 0.03))), MeshMaterial3d(dark.clone()),
+                        Transform::from_xyz(0.0, 0.0, 0.08).with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2))));
+                });
+            let base_volets = Vec3::new(0.33, 0.39, -1.225);
+            p.spawn((Transform::from_translation(base_volets), Visibility::default(), LevierVolets { base: base_volets }))
+                .with_children(|v| {
+                    v.spawn((Mesh3d(cube.clone()), MeshMaterial3d(paint.clone()), boxed(Vec3::new(0.0, 0.0, 0.02), Vec3::new(0.05, 0.03, 0.04))));
+                });
             // Capot moteur blanc, incliné vers l'avant (visible au-dessus de l'auvent).
             p.spawn((
                 Mesh3d(cube.clone()),
@@ -174,15 +208,18 @@ pub(crate) fn setup_cockpit(
             // Deux manches : colonne + volant (pivotent avec les ailerons,
             // avancent/reculent avec la profondeur).
             for x in [EYE.x, -EYE.x] {
-                let base = Vec3::new(x, 0.30, -1.0);
-                p.spawn((Transform::from_translation(base), Visibility::default(), Yoke { base }))
-                    .with_children(|y| {
+                let base = Vec3::new(x, 0.40, -0.98);
+                let mut y = p.spawn((Transform::from_translation(base), Visibility::default(), Yoke { base }));
+                if modele_manche {
+                    y.with_children(|y| {
+                        y.spawn((SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset("aircraft/C172/manche.glb"))), Transform::default()));
+                    });
+                } else {
+                    y.with_children(|y| {
                         y.spawn((Mesh3d(cube.clone()), MeshMaterial3d(metal.clone()), boxed(Vec3::new(0.0, 0.0, -0.13), Vec3::new(0.035, 0.035, 0.26))));
                         y.spawn((Mesh3d(cube.clone()), MeshMaterial3d(dark.clone()), boxed(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.30, 0.035, 0.035))));
-                        for gx in [-0.15_f32, 0.15] {
-                            y.spawn((Mesh3d(cube.clone()), MeshMaterial3d(dark.clone()), boxed(Vec3::new(gx, 0.05, 0.0), Vec3::new(0.035, 0.13, 0.04))));
-                        }
                     });
+                }
             }
         });
 }
@@ -196,6 +233,7 @@ pub(crate) fn update_cockpit(
     mut vis: ParamSet<(Query<&mut Visibility, With<AircraftRoot>>, Query<&mut Visibility, With<CockpitRoot>>)>,
     mut root: Query<&mut Transform, (With<CockpitRoot>, Without<AircraftRoot>, Without<Yoke>)>,
     mut yokes: Query<(&Yoke, &mut Transform), (Without<CockpitRoot>, Without<AircraftRoot>)>,
+    mut leviers: Query<(Option<&ManetteGaz>, Option<&LevierVolets>, &mut Transform), (Without<Yoke>, Without<CockpitRoot>, Without<AircraftRoot>, Or<(With<ManetteGaz>, With<LevierVolets>)>)>,
     screens: Query<&MeshMaterial3d<StandardMaterial>, With<PanelScreen>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -220,6 +258,15 @@ pub(crate) fn update_cockpit(
         t.translation = y.base + Vec3::Z * (input.elevator * 0.07);
         // Ailerons à droite (> 0) = volant tourné dans le sens horaire vu du pilote.
         t.rotation = Quat::from_rotation_z(-input.aileron * 0.7);
+    }
+    for (gaz, volets, mut t) in &mut leviers {
+        if let Some(g) = gaz {
+            // Plein gaz = bouton enfoncé vers le tableau (7 cm de course).
+            t.translation = g.base + Vec3::Z * (0.07 * (1.0 - input.throttle));
+        }
+        if let Some(v) = volets {
+            t.translation = v.base - Vec3::Y * (0.09 * input.flaps);
+        }
     }
     let lit = sim.0.telemetry.electrical_on;
     for m in &screens {
@@ -292,8 +339,9 @@ pub(crate) fn place_camera(
     } else {
         let fwd = rot * Vec3::NEG_Z;
         let up = rot * Vec3::Y;
-        t.translation = pos - fwd * 22.0 + up * 7.0;
-        t.look_at(pos + fwd * 6.0, up);
+        // Poursuite rapprochée : l'avion occupe une bonne part de l'écran.
+        t.translation = pos - fwd * 16.0 + up * 4.5;
+        t.look_at(pos + fwd * 5.0, up);
     }
 }
 

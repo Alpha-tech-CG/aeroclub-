@@ -9,14 +9,60 @@ use crate::flight::*;
 #[derive(Component)]
 pub(crate) struct AircraftRoot;
 
-/// Feu de navigation (fixe) : couleur émissive quand le bus électrique est sous
-/// tension, éteint sinon.
-#[derive(Component)]
-pub(crate) struct NavLight(pub(crate) LinearRgba);
+/// Type de feu de l'avion.
+#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Lampe {
+    /// Feux de position : fixes (rouge à gauche, vert à droite, blanc arrière).
+    Navigation,
+    /// Feu anticollision rouge sur la dérive : éclat ~1 fois par seconde.
+    Anticollision,
+    /// Strobes blancs de bout d'aile : double éclair toutes les 1,2 s.
+    Strobe,
+    /// Phare d'atterrissage/roulage (bord d'attaque gauche) : touche L.
+    Phare,
+}
 
-/// Balise anticollision (flash) sur le dos : clignote quand l'élec est active.
+impl Lampe {
+    /// Rayon du globe (m).
+    fn rayon(self) -> f32 {
+        match self {
+            Lampe::Phare => 0.09,
+            Lampe::Strobe => 0.05,
+            _ => 0.06,
+        }
+    }
+
+    /// Portée de la lumière (m).
+    fn portee(self) -> f32 {
+        match self {
+            Lampe::Strobe => 40.0,
+            Lampe::Anticollision => 25.0,
+            _ => 6.0,
+        }
+    }
+
+    /// Allumée à l'instant `t` (s) ? (clignotements réalistes)
+    pub(crate) fn allumee(self, t: f32) -> bool {
+        match self {
+            Lampe::Navigation | Lampe::Phare => true,
+            Lampe::Anticollision => (t % 1.1) < 0.12,
+            Lampe::Strobe => {
+                let c = t % 1.2;
+                c < 0.05 || (0.14..0.19).contains(&c)
+            }
+        }
+    }
+}
+
+/// Globe lumineux d'un feu (rayon de base) : grossi au loin pour rester visible.
 #[derive(Component)]
-pub(crate) struct Beacon(pub(crate) LinearRgba);
+pub(crate) struct Globe(f32);
+
+/// Lumière réelle portée par un feu.
+#[derive(Component)]
+pub(crate) struct Eclaire(Lampe);
+
+
 
 // ---------------------------------------------------------------------------
 // Avion (rendu) : un petit modèle 3D en primitives, nez vers -Z (avant Bevy).
@@ -69,51 +115,59 @@ pub(crate) fn setup_aircraft(
                 PrimitiveBody,
             ));
 
-            // --- Feux de navigation (allumés par le système électrique). ---
-            // Nez vers -Z : aile gauche = -X (rouge), aile droite = +X (vert),
-            // arrière = +Z (blanc), balise sur le dos (rouge clignotant).
-            let red = LinearRgba::rgb(6.0, 0.1, 0.1);
-            let green = LinearRgba::rgb(0.1, 6.0, 0.1);
-            let white = LinearRgba::rgb(5.0, 5.0, 5.0);
-            let beacon = LinearRgba::rgb(9.0, 0.3, 0.3);
-            let bulb = meshes.add(Cuboid::new(0.3, 0.3, 0.3));
-
-            let mut light = |emissive: LinearRgba| {
-                materials.add(StandardMaterial {
-                    base_color: Color::srgb(0.05, 0.05, 0.05),
-                    emissive,
-                    ..default()
-                })
+            // --- Feux (allumés par le système électrique) : globes lumineux
+            // visibles de loin + vraies lumières qui éclairent l'avion et le sol.
+            // Nez vers -Z : aile gauche = -X (rouge), aile droite = +X (vert).
+            let globe = meshes.add(Sphere::new(1.0).mesh().ico(2).expect("icosphère"));
+            let mut mat = |r: f32, g: f32, b: f32| {
+                materials.add(StandardMaterial { base_color: Color::srgb(r, g, b), unlit: true, ..default() })
             };
-
-            p.spawn((
-                Mesh3d(bulb.clone()),
-                MeshMaterial3d(light(red)),
-                Transform::from_xyz(-5.5, 0.4, -0.3),
-                NavLight(red),
-                Feu::Gauche,
-            ));
-            p.spawn((
-                Mesh3d(bulb.clone()),
-                MeshMaterial3d(light(green)),
-                Transform::from_xyz(5.5, 0.4, -0.3),
-                NavLight(green),
-                Feu::Droite,
-            ));
-            p.spawn((
-                Mesh3d(bulb.clone()),
-                MeshMaterial3d(light(white)),
-                Transform::from_xyz(0.0, 0.3, 2.9),
-                NavLight(white),
-                Feu::Queue,
-            ));
-            p.spawn((
-                Mesh3d(bulb.clone()),
-                MeshMaterial3d(light(beacon)),
-                Transform::from_xyz(0.0, 0.8, 0.0),
-                Beacon(beacon),
-                Feu::Balise,
-            ));
+            let feux = [
+                (Feu::Gauche, Lampe::Navigation, mat(1.0, 0.05, 0.03), Color::srgb(1.0, 0.1, 0.05)),
+                (Feu::Droite, Lampe::Navigation, mat(0.05, 1.0, 0.2), Color::srgb(0.1, 1.0, 0.3)),
+                (Feu::Queue, Lampe::Navigation, mat(1.0, 1.0, 0.95), Color::WHITE),
+                (Feu::Balise, Lampe::Anticollision, mat(1.0, 0.05, 0.03), Color::srgb(1.0, 0.1, 0.05)),
+                (Feu::StrobeGauche, Lampe::Strobe, mat(1.0, 1.0, 1.0), Color::srgb(0.9, 0.95, 1.0)),
+                (Feu::StrobeDroite, Lampe::Strobe, mat(1.0, 1.0, 1.0), Color::srgb(0.9, 0.95, 1.0)),
+                (Feu::Phare, Lampe::Phare, mat(1.0, 0.97, 0.88), Color::srgb(1.0, 0.96, 0.88)),
+            ];
+            for (role, lampe, m, couleur) in feux {
+                p.spawn((Transform::from_translation(role.defaut()), Visibility::default(), role, lampe))
+                    .with_children(|l| {
+                        l.spawn((
+                            Mesh3d(globe.clone()),
+                            MeshMaterial3d(m),
+                            Transform::from_scale(Vec3::splat(lampe.rayon())),
+                            Globe(lampe.rayon()),
+                            bevy::pbr::NotShadowCaster,
+                        ));
+                        match lampe {
+                            Lampe::Phare => {
+                                // Projecteur : vers l'avant, légèrement plongeant.
+                                l.spawn((
+                                    SpotLight {
+                                        color: couleur,
+                                        intensity: 0.0,
+                                        range: 600.0,
+                                        inner_angle: 0.08,
+                                        outer_angle: 0.22,
+                                        shadows_enabled: false,
+                                        ..default()
+                                    },
+                                    Transform::from_xyz(0.0, 0.0, -0.3).looking_to(Vec3::new(0.0, -0.06, -1.0), Vec3::Y),
+                                    Eclaire(lampe),
+                                ));
+                            }
+                            _ => {
+                                l.spawn((
+                                    PointLight { color: couleur, intensity: 0.0, range: lampe.portee(), shadows_enabled: false, ..default() },
+                                    Transform::default(),
+                                    Eclaire(lampe),
+                                ));
+                            }
+                        }
+                    });
+            }
         });
 }
 
@@ -137,24 +191,54 @@ pub(crate) fn update_aircraft(
 pub(crate) fn update_nav_lights(
     sim: Res<Sim>,
     time: Res<Time>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    nav_q: Query<(&NavLight, &MeshMaterial3d<StandardMaterial>)>,
-    beacon_q: Query<(&Beacon, &MeshMaterial3d<StandardMaterial>)>,
+    input: Res<crate::flight::FlightInput>,
+    clock: Res<crate::world::GameClock>,
+    cam: Query<&GlobalTransform, With<crate::camera::ChaseCam>>,
+    lampes: Query<(&Lampe, &Children)>,
+    mut globes: Query<(&Globe, &mut Transform, &mut Visibility, &GlobalTransform)>,
+    mut spots: Query<(&Eclaire, Option<&mut SpotLight>, Option<&mut PointLight>)>,
 ) {
-    let off = LinearRgba::rgb(0.0, 0.0, 0.0);
-    let powered = sim.0.telemetry.electrical_on;
-
-    for (nav, mat) in &nav_q {
-        if let Some(m) = materials.get_mut(&mat.0) {
-            m.emissive = if powered { nav.0 } else { off };
-        }
-    }
-
-    // Flash bref ~1 fois par seconde.
-    let flash = powered && (time.elapsed_secs() % 1.0) < 0.12;
-    for (beacon, mat) in &beacon_q {
-        if let Some(m) = materials.get_mut(&mat.0) {
-            m.emissive = if flash { beacon.0 } else { off };
+    let alim = sim.0.telemetry.electrical_on;
+    let t = time.elapsed_secs();
+    let c = cam.get_single().map(|g| g.translation()).unwrap_or(Vec3::ZERO);
+    let interieur = input.cockpit_view;
+    // En plein jour, les feux n'éclairent pas le sol (les globes restent visibles).
+    let jour = crate::world::nuit(clock.hours);
+    for (lampe, enfants) in &lampes {
+        let on = alim && lampe.allumee(t) && (*lampe != Lampe::Phare || input.phares);
+        for e in enfants.iter() {
+            if let Ok((g, mut tr, mut vis, gt)) = globes.get_mut(*e) {
+                vis.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
+                // Taille apparente minimale (~2 px), éclairs des strobes plus gros.
+                let d = gt.translation().distance(c);
+                let mut r = g.0.max(d * 0.0012);
+                if matches!(*lampe, Lampe::Strobe | Lampe::Anticollision) {
+                    r *= 2.0;
+                }
+                if (tr.scale.x - r).abs() > 0.02 * r {
+                    tr.scale = Vec3::splat(r);
+                }
+            }
+            if let Ok((ecl, spot, point)) = spots.get_mut(*e) {
+                let i = if !on {
+                    0.0
+                } else {
+                    match ecl.0 {
+                        Lampe::Phare => 6.0e7,
+                        Lampe::Strobe => 4.0e6,
+                        Lampe::Anticollision => 1.5e6,
+                        // Feux de position : éclairent un peu le bout d'aile (pas
+                        // en vue intérieure, où ils colorent le cockpit).
+                        Lampe::Navigation => if interieur { 0.0 } else { 6.0e4 },
+                    }
+                };
+                if let Some(mut s) = spot {
+                    s.intensity = i * jour;
+                }
+                if let Some(mut p) = point {
+                    p.intensity = i * jour;
+                }
+            }
         }
     }
 }
@@ -173,6 +257,9 @@ pub(crate) enum Feu {
     Droite,
     Queue,
     Balise,
+    StrobeGauche,
+    StrobeDroite,
+    Phare,
 }
 
 impl Feu {
@@ -183,16 +270,25 @@ impl Feu {
             Feu::Droite => Vec3::new(5.5, 0.4, -0.3),
             Feu::Queue => Vec3::new(0.0, 0.3, 2.9),
             Feu::Balise => Vec3::new(0.0, 0.8, 0.0),
+            Feu::StrobeGauche => Vec3::new(-5.5, 0.4, -0.15),
+            Feu::StrobeDroite => Vec3::new(5.5, 0.4, -0.15),
+            Feu::Phare => Vec3::new(-2.1, 0.4, -0.6),
         }
     }
 
     fn sur(self, f: &crate::fleet::Feux) -> Vec3 {
-        Vec3::from_array(match self {
-            Feu::Gauche => f.gauche,
-            Feu::Droite => f.droite,
-            Feu::Queue => f.queue,
-            Feu::Balise => f.balise,
-        })
+        let v = |a: [f32; 3]| Vec3::from_array(a);
+        match self {
+            Feu::Gauche => v(f.gauche),
+            Feu::Droite => v(f.droite),
+            Feu::Queue => v(f.queue),
+            Feu::Balise => v(f.balise),
+            // Strobes juste derrière les feux de position, en bout d'aile.
+            Feu::StrobeGauche => v(f.gauche) + Vec3::new(0.0, 0.0, 0.12),
+            Feu::StrobeDroite => v(f.droite) + Vec3::new(0.0, 0.0, 0.12),
+            // Phare au bord d'attaque de l'aile gauche (≈ 40 % de la demi-envergure).
+            Feu::Phare => Vec3::new(f.gauche[0] * 0.4, f.gauche[1], f.gauche[2] - 0.55),
+        }
     }
 }
 
@@ -369,5 +465,20 @@ pub(crate) fn animate_aircraft(
         if *vis != v {
             *vis = v;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests_feux {
+    use super::*;
+
+    #[test]
+    fn clignotements() {
+        // Strobe : double éclair (0–50 ms et 140–190 ms) toutes les 1,2 s.
+        assert!(Lampe::Strobe.allumee(0.02) && !Lampe::Strobe.allumee(0.1) && Lampe::Strobe.allumee(0.16));
+        assert!(!Lampe::Strobe.allumee(0.6) && Lampe::Strobe.allumee(1.21));
+        // Anticollision : un éclat par 1,1 s ; navigation : fixe.
+        assert!(Lampe::Anticollision.allumee(0.05) && !Lampe::Anticollision.allumee(0.5));
+        assert!(Lampe::Navigation.allumee(0.5));
     }
 }

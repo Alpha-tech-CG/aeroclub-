@@ -338,69 +338,7 @@ pub(crate) fn setup_aerodrome(
         commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mat.clone()), Transform::from_xyz(0.0, FIELD_ELEV_M, 0.0), NotShadowCaster));
     }
 
-    // --- Feux. ---
-    let glow = |m: &mut Assets<StandardMaterial>, r: f32, g: f32, b: f32| {
-        m.add(StandardMaterial {
-            base_color: Color::srgb(r, g, b),
-            emissive: LinearRgba::rgb(r * 6.0, g * 6.0, b * 6.0),
-            ..default()
-        })
-    };
-    let white_light = glow(&mut materials, 1.0, 0.95, 0.75);
-    let green_light = glow(&mut materials, 0.1, 1.0, 0.3);
-    let red_light = glow(&mut materials, 1.0, 0.08, 0.05);
-    let blue_light = glow(&mut materials, 0.15, 0.3, 1.0);
-    let lamp = meshes.add(Cuboid::new(0.45, 0.35, 0.45));
-    commands.entity(root).with_children(|p| {
-        let mut light = |m: &Handle<StandardMaterial>, lat: f32, along: f32| {
-            p.spawn((Mesh3d(lamp.clone()), MeshMaterial3d(m.clone()), at(lat, 0.3, along), NotShadowCaster));
-        };
-        // Feux de bord tous les 60 m, à 1,5 m du bord.
-        let n = (RWY_LEN / 60.0) as i32;
-        for i in 0..=n {
-            let a = THR05 + i as f32 * RWY_LEN / n as f32;
-            for s in [-1.0, 1.0] {
-                light(&white_light, s * (RWY_WIDTH / 2.0 + 1.5), a);
-            }
-        }
-        // Seuils (vert) et extrémités (rouge), de part et d'autre.
-        for k in 0..12 {
-            let lat = -RWY_WIDTH / 2.0 + 1.9 + k as f32 * 3.75;
-            light(&green_light, lat, THR05 - 1.5);
-            light(&green_light, lat, -THR05 + 1.5);
-            light(&red_light, lat, THR05 - 62.0);
-            light(&red_light, lat, -THR05 + 62.0);
-        }
-    });
-    // Feux bleus de bord des voies de circulation (OSM), tous les 60 m.
-    for v in &geo.voies {
-        let pts: Vec<Vec2> = v.axe.iter().map(|p| Vec2::new(p[0], p[1])).collect();
-        let mut reste = 0.0;
-        for w in pts.windows(2) {
-            let (a, b) = (w[0], w[1]);
-            let l = a.distance(b);
-            let d = (b - a) / l.max(1e-3);
-            let n = Vec2::new(-d.y, d.x);
-            let mut s = reste;
-            while s < l {
-                let p = a + d * s;
-                let (al, la) = ned_to_rwy(p.y, p.x);
-                if !(al.abs() < RWY_LEN / 2.0 + 60.0 && la.abs() < 60.0) {
-                    for k in [-1.0, 1.0] {
-                        let q = p + n * k * (v.largeur / 2.0 + 1.0);
-                        commands.spawn((
-                            Mesh3d(lamp.clone()),
-                            MeshMaterial3d(blue_light.clone()),
-                            Transform::from_xyz(q.x, FIELD_ELEV_M + 0.3, -q.y),
-                            NotShadowCaster,
-                        ));
-                    }
-                }
-                s += 60.0;
-            }
-            reste = s - l;
-        }
-    }
+    // (Feux de piste, d'approche et de voies : `balisage.rs`.)
 
     // --- PAPI piste 05 : 4 boîtiers à gauche, au droit du point de visée.
     // Le boîtier le plus proche de la piste a le calage le plus haut (OACI).
@@ -411,11 +349,7 @@ pub(crate) fn setup_aerodrome(
         for (i, ang) in [3.5_f32, 3.17, 2.83, 2.5].into_iter().enumerate() {
             let lat = -(RWY_WIDTH / 2.0 + 15.0) - i as f32 * 9.0;
             let along = TD_ALONG;
-            let m = materials.add(StandardMaterial {
-                base_color: Color::WHITE,
-                emissive: LinearRgba::rgb(6.0, 6.0, 6.0),
-                ..default()
-            });
+            let m = materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, ..default() });
             p.spawn((Mesh3d(papi_foot.clone()), MeshMaterial3d(papi_base.clone()), at(lat, 0.2, along)));
             p.spawn((Mesh3d(papi_box.clone()), MeshMaterial3d(m), at(lat, 0.75, along), Papi { angle: ang }));
         }
@@ -664,12 +598,9 @@ pub(crate) fn update_papi(
     let app = approach05(pos[0], pos[1], sim.0.state.altitude());
     for (papi, mat) in &q {
         if let Some(m) = materials.get_mut(&mat.0) {
-            if app.slope_deg >= papi.angle {
-                m.base_color = Color::WHITE;
-                m.emissive = LinearRgba::rgb(6.0, 6.0, 6.0);
-            } else {
-                m.base_color = Color::srgb(1.0, 0.12, 0.10);
-                m.emissive = LinearRgba::rgb(6.0, 0.3, 0.2);
+            let c = if app.slope_deg >= papi.angle { Color::WHITE } else { Color::srgb(1.0, 0.08, 0.05) };
+            if m.base_color != c {
+                m.base_color = c;
             }
         }
     }

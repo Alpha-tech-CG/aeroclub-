@@ -1,8 +1,8 @@
 //! Arbres réels détectés sur l'imagerie (`tools/arbres_hd.py`, dev-only) :
 //! un arbre 3D (tronc + houppier) à l'emplacement de chaque houppier vu du
 //! ciel, de la taille mesurée sur la photo. Les arbres d'un chunk sont
-//! fusionnés en UN maillage (construit en tâche de fond), chargé à moins de
-//! `DIST` m de la caméra. Sans fichier (version distribuée), rien ne change.
+//! d'une sous-tuile de 1 km sont fusionnés en UN maillage (construit en tâche
+//! de fond), chargé à moins de `DIST` m de la caméra. Sans fichier (version distribuée), rien ne change.
 
 use std::collections::{HashMap, HashSet};
 
@@ -16,13 +16,17 @@ use crate::camera::ChaseCam;
 use crate::carte::Carte;
 use crate::world::terrain_mesh_height;
 
-const DIST: f32 = 2200.0;
+const DIST: f32 = 1200.0;
+/// Sous-tuiles (3 × 3 par chunk) : on ne charge que les arbres proches.
+const SOUS: i32 = 3;
+
+type Cle = (i32, i32, i32, i32);
 
 #[derive(Resource, Default)]
 pub(crate) struct Arbres {
-    taches: HashMap<(i32, i32), Task<Option<Mesh>>>,
-    charges: HashMap<(i32, i32), Entity>,
-    absents: HashSet<(i32, i32)>,
+    taches: HashMap<Cle, Task<Option<Mesh>>>,
+    charges: HashMap<Cle, Entity>,
+    absents: HashSet<Cle>,
     materiau: Option<Handle<StandardMaterial>>,
 }
 
@@ -33,7 +37,7 @@ fn hash(x: f32, y: f32) -> f32 {
 }
 
 /// Maillage fusionné des arbres listés (est, nord, rayon) : tronc (prisme à
-/// 3 pans) et houppier (dôme à 6 pans, aplati), couleurs par sommet.
+/// 3 pans) et houppier (dôme à 5 pans, aplati), couleurs par sommet.
 pub(crate) fn maillage_arbres(arbres: &[[f32; 3]]) -> Mesh {
     let mut pos = Vec::with_capacity(arbres.len() * 20);
     let mut nor = Vec::with_capacity(arbres.len() * 20);
@@ -74,8 +78,8 @@ pub(crate) fn maillage_arbres(arbres: &[[f32; 3]]) -> Mesh {
         let sombre = [vert[0] * 0.6, vert[1] * 0.6, vert[2] * 0.6, 1.0];
         let j0 = pos.len() as u32;
         let rot = v * 6.28;
-        for k in 0..6 {
-            let a = rot + k as f32 * std::f32::consts::TAU / 6.0;
+        for k in 0..5 {
+            let a = rot + k as f32 * std::f32::consts::TAU / 5.0;
             let d = Vec3::new(a.cos(), 0.0, a.sin());
             let rr = rh * (0.85 + 0.3 * hash(e + k as f32, n));
             pos.push((c + d * rr).to_array());
@@ -88,9 +92,9 @@ pub(crate) fn maillage_arbres(arbres: &[[f32; 3]]) -> Mesh {
         pos.push((c - Vec3::Y * rv * 0.8).to_array());
         nor.push([0.0, -1.0, 0.0]);
         col.push(sombre);
-        let (haut, bas) = (j0 + 6, j0 + 7);
-        for k in 0..6u32 {
-            let (a, b) = (j0 + k, j0 + (k + 1) % 6);
+        let (haut, bas) = (j0 + 5, j0 + 6);
+        for k in 0..5u32 {
+            let (a, b) = (j0 + k, j0 + (k + 1) % 5);
             idx.extend_from_slice(&[a, haut, b, b, bas, a]);
         }
     }
@@ -126,13 +130,21 @@ pub(crate) fn maj_arbres(
     let (est, nord) = (p.x, -p.z);
     let t = carte.region.taille_chunk_m;
     let region = carte.region.id.clone();
+    let c = t / SOUS as f32;
     let mut voulus = Vec::new();
     for &(cx, cy) in carte.chunks.keys() {
-        let (e0, n0) = (cx as f32 * t, cy as f32 * t);
-        let dx = (e0 - est).max(est - (e0 + t)).max(0.0);
-        let dy = (n0 - nord).max(nord - (n0 + t)).max(0.0);
-        if (dx * dx + dy * dy).sqrt() < DIST && carte.chunk_debloque(cx, cy) {
-            voulus.push((cx, cy));
+        if !carte.chunk_debloque(cx, cy) {
+            continue;
+        }
+        for i in 0..SOUS {
+            for j in 0..SOUS {
+                let (e0, n0) = (cx as f32 * t + i as f32 * c, cy as f32 * t + j as f32 * c);
+                let dx = (e0 - est).max(est - (e0 + c)).max(0.0);
+                let dy = (n0 - nord).max(nord - (n0 + c)).max(0.0);
+                if (dx * dx + dy * dy).sqrt() < DIST {
+                    voulus.push((cx, cy, i, j));
+                }
+            }
         }
     }
     let pool = AsyncComputeTaskPool::get();
@@ -145,7 +157,16 @@ pub(crate) fn maj_arbres(
             arbres.absents.insert(k);
             continue;
         }
-        arbres.taches.insert(k, pool.spawn(async move { lire(path).map(|a| maillage_arbres(&a)) }));
+        let (e0, n0) = (k.0 as f32 * t + k.2 as f32 * c, k.1 as f32 * t + k.3 as f32 * c);
+        arbres.taches.insert(
+            k,
+            pool.spawn(async move {
+                lire(path).map(|a| {
+                    let dans: Vec<_> = a.into_iter().filter(|p| p[0] >= e0 && p[0] < e0 + c && p[1] >= n0 && p[1] < n0 + c).collect();
+                    maillage_arbres(&dans)
+                })
+            }),
+        );
     }
     let mat = arbres
         .materiau
@@ -180,11 +201,11 @@ mod tests {
 
     #[test]
     fn un_arbre_complet() {
-        // Un arbre loin de l'aérodrome et du fleuve : 14 sommets, 18 triangles.
+        // Un arbre loin de l'aérodrome et du fleuve : 13 sommets, 16 triangles.
         let (n, e) = crate::region::geo_to_local(-4.2700, 15.2330);
         let m = maillage_arbres(&[[e, n, 4.0]]);
-        assert_eq!(m.count_vertices(), 14);
-        assert_eq!(m.indices().unwrap().len(), 18 * 3);
+        assert_eq!(m.count_vertices(), 13);
+        assert_eq!(m.indices().unwrap().len(), 16 * 3);
         // Sur l'aérodrome : pas d'arbre.
         assert_eq!(maillage_arbres(&[[0.0, 275.0, 4.0]]).count_vertices(), 0);
     }

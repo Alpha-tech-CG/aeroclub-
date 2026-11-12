@@ -100,8 +100,8 @@ impl Plugin for RenderPlugin {
         app.add_plugins(FrameTimeDiagnosticsPlugin)
             .init_resource::<Graphics>()
             .init_resource::<SkyColors>()
-            .add_systems(PostStartup, setup_render)
-            .add_systems(Update, (update_sky, follow_sky, apply_graphics, fps_toggle, fps_update))
+            .add_systems(PostStartup, (preset_selon_gpu, setup_render).chain())
+            .add_systems(Update, (update_sky, follow_sky, apply_graphics, fps_toggle, fps_update, mesure_perf))
             .add_systems(OnEnter(AppState::Flight), spawn_fps);
     }
 }
@@ -149,9 +149,11 @@ fn setup_render(
     for sun in &suns {
         commands.entity(sun).insert(
             CascadeShadowConfigBuilder {
-                num_cascades: 4,
-                first_cascade_far_bound: 40.0,
-                maximum_distance: 3_000.0,
+                // 3 cascades jusqu'à 1,5 km : au-delà, les ombres ne se voient plus
+                // depuis l'avion et coûtent cher (bâti des chunks).
+                num_cascades: 3,
+                first_cascade_far_bound: 60.0,
+                maximum_distance: 1_500.0,
                 ..default()
             }
             .build(),
@@ -281,6 +283,17 @@ fn follow_sky(cams: Query<&Transform, (With<ChaseCam>, Without<SkyDome>)>, mut d
     }
 }
 
+/// Préréglage par défaut selon la carte graphique : GPU intégré → Bas (mesure
+/// sur Radeon intégrée, ville de Brazzaville : Bas ≈ 33 i/s, Moyen ≈ 20,
+/// Haut ≈ 18) ; GPU dédié → Haut. Modifiable ensuite dans Options.
+fn preset_selon_gpu(info: Option<Res<bevy::render::renderer::RenderAdapterInfo>>, mut gfx: ResMut<Graphics>) {
+    let Some(info) = info else { return };
+    if format!("{:?}", info.device_type) == "IntegratedGpu" {
+        gfx.preset = Preset::Bas;
+        info!("GPU intégré ({}) : préréglage graphique Bas par défaut", info.name);
+    }
+}
+
 /// Applique le préréglage graphique (quand il change).
 fn apply_graphics(
     gfx: Res<Graphics>,
@@ -361,5 +374,43 @@ fn fps_update(diag: Res<DiagnosticsStore>, gfx: Res<Graphics>, mut q: Query<(&mu
             .and_then(|d| d.smoothed())
             .unwrap_or(0.0);
         t.0 = format!("{fps:.0} i/s · {ms:.1} ms · graphismes {}", gfx.preset.label());
+    }
+}
+
+/// Outil de mesure : `ACADEMIE_PERF=n` écrit dans la console, toutes les
+/// 2 s, les images/seconde moyennes et le pire temps d'image, puis quitte
+/// après `n` secondes. Préréglage graphique : `ACADEMIE_GRAPHISMES=bas|moyen|haut`.
+fn mesure_perf(
+    time: Res<Time<Real>>,
+    mut gfx: ResMut<Graphics>,
+    mut etat: Local<(f32, u32, f32, f32, bool)>,
+    mut exit: EventWriter<AppExit>,
+) {
+    let Ok(duree) = std::env::var("ACADEMIE_PERF").map(|v| v.parse::<f32>().unwrap_or(30.0)) else { return };
+    let (t_fen, n, pire, total, init) = &mut *etat;
+    if !*init {
+        *init = true;
+        if let Ok(p) = std::env::var("ACADEMIE_GRAPHISMES") {
+            gfx.preset = match p.as_str() {
+                "bas" => Preset::Bas,
+                "moyen" => Preset::Moyen,
+                _ => Preset::Haut,
+            };
+        }
+    }
+    let dt = time.delta_secs();
+    *total += dt;
+    if *total < 3.0 {
+        return; // chauffe : chargements initiaux
+    }
+    *t_fen += dt;
+    *n += 1;
+    *pire = pire.max(dt);
+    if *t_fen >= 2.0 {
+        info!("PERF t={:.0}s  {:.1} i/s  pire {:.1} ms", *total, *n as f32 / *t_fen, *pire * 1000.0);
+        (*t_fen, *n, *pire) = (0.0, 0, 0.0);
+    }
+    if *total >= duree {
+        exit.send(AppExit::Success);
     }
 }

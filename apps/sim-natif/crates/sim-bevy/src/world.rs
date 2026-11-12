@@ -112,10 +112,17 @@ pub(crate) fn terrain_mesh_height(north: f32, east: f32) -> f32 {
 /// Avec `satellite`, les couleurs viennent de l'image Sentinel-2 (UV 0 =
 /// position dans la région) : sommets blancs. Sinon, couleurs procédurales et
 /// texture de savane répétée (UV 1).
+#[allow(dead_code)] // maillage complet d'un seul tenant (outils, tests)
 pub(crate) fn build_terrain_mesh(satellite: bool) -> Mesh {
+    let nx = ((REGION_E[1] - REGION_E[0]) / TERRAIN_CELL) as usize;
+    let ny = ((REGION_N[1] - REGION_N[0]) / TERRAIN_CELL) as usize;
+    build_terrain_tile(satellite, 0, 0, nx, ny)
+}
+
+/// Tuile du relief : mailles [i0, i0+nx] × [j0, j0+ny] de la grille régionale
+/// (mêmes sommets que le maillage complet : pas de couture entre tuiles).
+pub(crate) fn build_terrain_tile(satellite: bool, i0: usize, j0: usize, nx: usize, ny: usize) -> Mesh {
     const CELL: f32 = TERRAIN_CELL;
-    let nx = ((REGION_E[1] - REGION_E[0]) / CELL) as usize;
-    let ny = ((REGION_N[1] - REGION_N[0]) / CELL) as usize;
 
     let n_verts = (nx + 1) * (ny + 1);
     let mut positions = Vec::with_capacity(n_verts);
@@ -127,8 +134,8 @@ pub(crate) fn build_terrain_mesh(satellite: bool) -> Mesh {
 
     for j in 0..=ny {
         for i in 0..=nx {
-            let east = REGION_E[0] + i as f32 * CELL;
-            let north = REGION_N[0] + j as f32 * CELL;
+            let east = REGION_E[0] + (i0 + i) as f32 * CELL;
+            let north = REGION_N[0] + (j0 + j) as f32 * CELL;
             let elev = terrain_height(north, east);
             positions.push([east, elev, -north]); // z Bevy = Sud
             colors.push(if satellite {
@@ -180,7 +187,19 @@ pub(crate) struct GameClock {
 
 impl Default for GameClock {
     fn default() -> Self {
-        Self { hours: 9.0 } // on démarre en milieu de matinée
+        // Milieu de matinée ; `ACADEMIE_HEURE=h` (captures de nuit, crépuscule).
+        let h = std::env::var("ACADEMIE_HEURE").ok().and_then(|v| v.parse().ok()).unwrap_or(9.0);
+        Self { hours: h }
+    }
+}
+
+/// Part de « nuit » (0 = plein jour, 1 = nuit noire) : l'éclairage urbain
+/// s'allume entre 17 h 45 et 18 h 45, s'éteint entre 5 h 45 et 6 h 30.
+pub(crate) fn nuit(h: f32) -> f32 {
+    if h >= 12.0 {
+        smoothstep(17.75, 18.75, h)
+    } else {
+        1.0 - smoothstep(5.75, 6.5, h)
     }
 }
 
@@ -215,11 +234,24 @@ pub(crate) fn setup_world(
         perceptual_roughness: 0.95,
         ..default()
     });
-    commands.spawn((
-        Mesh3d(meshes.add(build_terrain_mesh(satellite.is_some()))),
-        MeshMaterial3d(terrain_mat),
-        Transform::default(),
-    ));
+    // Relief en tuiles de ~3 km : le moteur n'envoie au GPU que les tuiles
+    // dans le champ de la caméra (un seul maillage de 540 000 triangles était
+    // toujours dessiné en entier).
+    let nx = ((REGION_E[1] - REGION_E[0]) / TERRAIN_CELL) as usize;
+    let ny = ((REGION_N[1] - REGION_N[0]) / TERRAIN_CELL) as usize;
+    let pas = (3000.0 / TERRAIN_CELL) as usize;
+    for j0 in (0..ny).step_by(pas) {
+        for i0 in (0..nx).step_by(pas) {
+            commands.spawn((
+                Mesh3d(meshes.add(build_terrain_tile(satellite.is_some(), i0, j0, pas.min(nx - i0), pas.min(ny - j0)))),
+                MeshMaterial3d(terrain_mat.clone()),
+                Transform::default(),
+                // Le relief (collines douces) ne projette pas d'ombre visible :
+                // le redessiner dans chaque cascade coûtait cher pour rien.
+                bevy::pbr::NotShadowCaster,
+            ));
+        }
+    }
 
     // L'aérodrome (piste 05/23, bâtiments) est construit par `aerodrome.rs`.
 }
@@ -233,7 +265,9 @@ pub(crate) fn update_daynight(
     mut ambient: ResMut<AmbientLight>,
     mut q: Query<(&mut Transform, &mut DirectionalLight), With<Sun>>,
 ) {
-    clock.hours = (clock.hours + time.delta_secs() * (24.0 / 480.0)) % 24.0;
+    if std::env::var("ACADEMIE_HEURE_FIGE").is_err() {
+        clock.hours = (clock.hours + time.delta_secs() * (24.0 / 480.0)) % 24.0;
+    }
     let h = clock.hours;
 
     // Progression du jour entre 6 h et 18 h ; élévation du soleil = sin.

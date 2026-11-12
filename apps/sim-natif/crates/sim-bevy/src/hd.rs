@@ -39,7 +39,7 @@ pub(crate) const MARGE: f32 = 96.0;
 
 /// Couche fine : sous-tuiles de 1 km (3 × 3 par chunk, ≈ 0,5 m/pixel) posées
 /// juste au-dessus de la couche du chunk, à moins de `DIST_FIN` m.
-const DIST_FIN: f32 = 1300.0;
+const DIST_FIN: f32 = 1000.0;
 const SOUS: i32 = 3;
 /// Marge (m) des sous-tuiles fines (= tools/maxar_hd.py, osm_vers_glb.py).
 const MARGE_FIN: f32 = 30.0;

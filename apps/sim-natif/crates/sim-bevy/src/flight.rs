@@ -91,6 +91,8 @@ pub(crate) struct FlightInput {
     pub(crate) cockpit_view: bool,
     /// Vue satellite : caméra verticale au-dessus de l'avion, Nord en haut.
     pub(crate) satellite_view: bool,
+    /// Phares d'atterrissage et de roulage (touche L).
+    pub(crate) phares: bool,
     /// Trim en cours d'ajustement : +1 cabreur, -1 piqueur, 0 rien.
     pub(crate) trim_cmd: f32,
     /// Calage altimétrique en cours d'ajustement : +1 monte, -1 baisse.
@@ -109,6 +111,7 @@ impl Default for FlightInput {
             gear_down: true,
             cockpit_view: false,
             satellite_view: false,
+            phares: true,
             trim_cmd: 0.0,
             qnh_cmd: 0.0,
         }
@@ -217,6 +220,7 @@ pub(crate) fn apply_commands(
                 input.cockpit_view = !input.cockpit_view;
                 input.satellite_view = false;
             }
+            SimCommand::LandingLights => input.phares = !input.phares,
             SimCommand::ViewSatellite => {
                 input.satellite_view = !input.satellite_view;
                 input.cockpit_view = false;

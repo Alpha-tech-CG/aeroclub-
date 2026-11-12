@@ -243,3 +243,65 @@ procéduraux, ombres de la photo qui ne suivent pas le soleil du jeu.
 ![Tours jumelles de Mpila](images/carte-m_tours.png)
 ![Basilique Sainte-Anne refaite d'après photos](images/carte-m_basilique.png)
 ![Aérogare de Maya-Maya](images/carte-m_aerogare.png)
+
+## Performances (mesurées le 12/11/2026)
+
+Machine de test : GPU **intégré** AMD Radeon (Vulkan), build `--release`, survol
+de l'ouest de Brazzaville à 80 m sol, toute la ville chargée (chunks OSM, imagerie
+HD, arbres, circulation, piétons). Outil : `ACADEMIE_PERF=secondes`
+(+ `ACADEMIE_GRAPHISMES=bas|moyen|haut`, `ACADEMIE_SANS=chunks,hd,arbres,trafic,pietons`,
+`ACADEMIE_FENETRE=LxH`).
+
+| Préréglage | Avant | Après optimisation |
+| --- | --- | --- |
+| Haut (ombres, SSAO, SMAA, bloom) | 11,6 i/s | 17,8 i/s |
+| Moyen (ombres, MSAA ×2) | 13,5 i/s | 20,3 i/s |
+| Bas | 24,5 i/s | **32,7 i/s** |
+
+Diagnostic : le nombre d'images ne dépend pas de la taille de la fenêtre, et
+remonte à 59 i/s en regardant le ciel → la limite est la **géométrie dessinée**
+(et redessinée dans chaque cascade d'ombre). Optimisations faites :
+
+- niveaux de détail plus courts (LOD 0 < 1,2 km, LOD 1 < 3,5 km, LOD 2 < 10 km) ;
+- ombres du bâti des chunks seulement en LOD 0 et en préréglage Haut ; relief
+  sans ombre ; 3 cascades jusqu'à 1,5 km (au lieu de 4 jusqu'à 3 km) ;
+- relief découpé en tuiles de 3 km (culling par frustum) au lieu d'un seul
+  maillage de 540 000 triangles ;
+- arbres par sous-tuile de 1 km chargés à moins de 1,2 km, houppier à 5 pans ;
+  imagerie fine à moins de 1 km ;
+- **préréglage par défaut selon la carte graphique** : Bas sur GPU intégré,
+  Haut sur GPU dédié (modifiable dans Options).
+
+Prochaine étape pour aller plus loin : découper aussi les chunks OSM en
+sous-tuiles (culling fin), fusionner les matériaux de toits et murs (moins
+d'appels de dessin), instancier véhicules et piétons.
+
+## Ville la nuit
+
+| Élément | Où | Détail |
+| --- | --- | --- |
+| Fenêtres allumées | `decor.rs`, `facades.rs` | textures de façade en atlas de 8 travées × 8 étages (le matériau les répète tous les 24 × 25,6 m) + masque émissif : ~45 % des fenêtres de maisons, ~35 % des bureaux allumées, en ampoule chaude, néon ou lueur de télévision ; intensité selon l'heure |
+| Lampadaires | `eclairage.rs` | 8 617 lampes au sodium (orangées) le long des voies OSM principales (tous les 32 m des deux côtés sur les grands axes, 40–55 m d'un côté ailleurs), un maillage par tuile de 3 km ; projecteurs de 25 m sur le pourtour des aires de trafic de Maya-Maya |
+| Heure | `world.rs` | `nuit(h)` : allumage entre 17 h 45 et 18 h 45, extinction entre 5 h 45 et 6 h 30. Dev : `ACADEMIE_HEURE=22`, `ACADEMIE_HEURE_FIGE=1` |
+
+Performances : la nuit est plus légère que le jour (moins visible) : 43 i/s en Bas
+sur GPU intégré.
+
+## Balisage lumineux de FCBB (`balisage.rs`)
+
+Disposition réglementaire OACI (Annexe 14, piste avec approche de précision CAT I),
+pas un relevé exact de FCBB — 1 522 feux :
+
+| Feux | Disposition |
+| --- | --- |
+| Bords de piste | blancs tous les 60 m, jaunes sur les 600 derniers mètres (sens 05) |
+| Axe de piste | tous les 15 m, blancs ; alternés rouge/blanc de 900 à 300 m de la fin, rouges sur les 300 derniers m |
+| Zone de toucher (05) | barrettes de 3 feux blancs de part et d'autre de l'axe, tous les 30 m sur 900 m |
+| Seuil 05 / extrémité | rangée verte + barres de flanc / rangée rouge (feux omnidirectionnels : sens préférentiel 05) |
+| Rampe d'approche | 05 : barrettes de 5 feux tous les 30 m sur 900 m, barre transversale à 300 m ; 23 : 420 m |
+| Voies de circulation (OSM) | axe vert tous les 30 m, bords bleus tous les 60 m |
+| PAPI 05 | 4 boîtiers rouge/blanc selon la pente |
+
+Un vrai feu se voit à des kilomètres : la taille affichée de chaque feu grandit avec
+la distance pour garder ~2,5 pixels à l'écran (« light points »). Allumés jour et
+nuit (pâles de jour, éclatants de nuit).

@@ -6,17 +6,17 @@
 # À remplacer par un modèle Blender à nous (ou une licence obtenue de l'auteur).
 # Source : https://sketchfab.com/3d-models/cessna-182-skylane-0bd4834504a24c1ca3c0d7eedc030ef8
 fichier = "dev-only/c182/scene.gltf"
-echelle = 1.0
+echelle = 1.084                   # envergure 10,15 m → 11,0 m (C172 réel)
 rotation_deg = [0.0, 0.0, 0.0]    # déjà nez vers −Z
-decalage_m = [0.0, -0.29, 0.0]    # roues au sol quand le centre de gravité est à 1,5 m
+decalage_m = [0.0, -0.18, 0.0]    # roues au sol quand le centre de gravité est à 1,5 m
 distribuable = false
 credit = "Cessna 182 Skylane par VTX (sketchfab.com/VTX_car), CC-BY-NC-SA 4.0 — développement uniquement"
 
 [feux]                            # positions dans le repère avion du jeu (m)
-gauche = [-5.05, 0.27, 0.2]
-droite = [5.05, 0.27, 0.2]
-queue = [0.0, 0.05, 5.15]
-balise = [0.0, 0.95, 4.6]
+gauche = [-5.47, 0.43, 0.22]
+droite = [5.47, 0.43, 0.22]
+queue = [0.0, 0.19, 5.58]
+balise = [0.0, 1.16, 4.99]
 
 [animation]                       # noms des nœuds du glTF
 aileron_gauche = "aileron_l_23_132"

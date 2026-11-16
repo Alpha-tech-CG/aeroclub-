@@ -46,6 +46,7 @@ mod audio;
 mod instruments;
 mod simvars;
 mod fleet;
+mod ciel_env;
 mod render;
 mod screens;
 

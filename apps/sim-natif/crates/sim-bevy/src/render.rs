@@ -101,7 +101,7 @@ impl Plugin for RenderPlugin {
             .init_resource::<Graphics>()
             .init_resource::<SkyColors>()
             .add_systems(PostStartup, (preset_selon_gpu, setup_render).chain())
-            .add_systems(Update, (update_sky, follow_sky, apply_graphics, fps_toggle, fps_update, mesure_perf))
+            .add_systems(Update, (update_sky, follow_sky, crate::ciel_env::ambiance, apply_graphics, fps_toggle, fps_update, mesure_perf))
             .add_systems(OnEnter(AppState::Flight), spawn_fps);
     }
 }
@@ -126,7 +126,14 @@ fn setup_render(
     sky: Res<SkyColors>,
     gfx: Res<Graphics>,
     tex: Option<Res<crate::decor::Textures>>,
+    mut images: ResMut<Assets<Image>>,
 ) {
+    use crate::region::{REGION_E, REGION_N};
+    // Couleur moyenne de l'image satellite si elle existe (raccord sans couture).
+    let lointain = tex.as_ref().and_then(|t| t.sol.as_ref().map(|(_, c)| *c)).unwrap_or(Color::srgb(0.30, 0.43, 0.25));
+    // Éclairage d'ambiance par le ciel (remplace l'ambiance uniforme).
+    let env = crate::ciel_env::creer(&mut images, &sky, lointain);
+
     // (La caméra des instruments rend dans sa propre texture : elle ne partage
     // plus le réglage HDR de la vue 3D.)
     for (entity, mut cam) in &mut cams {
@@ -142,8 +149,23 @@ fn setup_render(
                 directional_light_exponent: 24.0,
                 falloff: FogFalloff::from_visibility_squared(gfx.visibility_m),
             },
+            EnvironmentMapLight {
+                diffuse_map: env.diffus.clone(),
+                specular_map: env.speculaire.clone(),
+                intensity: crate::ciel_env::INTENSITE,
+                ..default()
+            },
+            // Étalonnage : un peu plus de contraste et de couleur (l'image
+            // tonemappée paraissait délavée), ombres légèrement refroidies.
+            bevy::render::view::ColorGrading {
+                global: bevy::render::view::ColorGradingGlobal { post_saturation: 1.12, ..default() },
+                shadows: bevy::render::view::ColorGradingSection { contrast: 1.0, saturation: 1.05, ..default() },
+                midtones: bevy::render::view::ColorGradingSection { contrast: 1.06, ..default() },
+                highlights: bevy::render::view::ColorGradingSection { contrast: 1.04, ..default() },
+            },
         ));
     }
+    commands.insert_resource(env);
 
     // Ombres en cascades : nettes près de l'avion, encore présentes au loin.
     for sun in &suns {
@@ -181,9 +203,6 @@ fn setup_render(
     // bord de la zone jouable), couleur de savane, fondu dans la brume.
     // Cadre de 4 bandes AUTOUR de la région détaillée (sinon il masquerait le
     // fleuve, plus bas que le plateau).
-    use crate::region::{REGION_E, REGION_N};
-    // Couleur moyenne de l'image satellite si elle existe (raccord sans couture).
-    let lointain = tex.as_ref().and_then(|t| t.sol.as_ref().map(|(_, c)| *c)).unwrap_or(Color::srgb(0.30, 0.43, 0.25));
     let ground_mat = materials.add(StandardMaterial {
         base_color: lointain,
         perceptual_roughness: 1.0,
@@ -228,6 +247,8 @@ fn update_sky(
     domes: Query<&Mesh3d, With<SkyDome>>,
     mut fogs: Query<&mut DistanceFog>,
     mut last: Local<f32>,
+    env: Option<Res<crate::ciel_env::CielEnv>>,
+    mut images: ResMut<Assets<Image>>,
 ) {
     // Hauteur du soleil (0 la nuit, 1 à midi), comme `update_daynight`.
     let h = clock.hours;
@@ -268,6 +289,9 @@ fn update_sky(
         if let Some(mesh) = meshes.get_mut(&m.0) {
             paint_dome(mesh, &sky);
         }
+    }
+    if let Some(env) = env {
+        crate::ciel_env::mettre_a_jour(&mut images, &env, &sky);
     }
     for mut fog in &mut fogs {
         fog.color = sky.horizon;

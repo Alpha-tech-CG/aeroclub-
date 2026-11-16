@@ -262,7 +262,6 @@ pub(crate) fn setup_world(
 pub(crate) fn update_daynight(
     time: Res<Time>,
     mut clock: ResMut<GameClock>,
-    mut ambient: ResMut<AmbientLight>,
     mut q: Query<(&mut Transform, &mut DirectionalLight), With<Sun>>,
 ) {
     if std::env::var("ACADEMIE_HEURE_FIGE").is_err() {
@@ -283,6 +282,6 @@ pub(crate) fn update_daynight(
         light.color = lerp3([1.0, 0.6, 0.35], [1.0, 0.98, 0.95], elev); // chaud → blanc
     }
 
-    ambient.brightness = 60.0 + 480.0 * elev;
+    // L'ambiance (ciel + reste uniforme) est réglée par `ciel_env::ambiance`.
     // (Les couleurs du ciel et de la brume sont gérées par `render::update_sky`.)
 }

@@ -214,12 +214,12 @@ pub(crate) struct Avionique {
 
 impl Default for Avionique {
     fn default() -> Self {
-        Self { obs: [RWY_HDG_DEG, RWY_HDG_DEG], cap_bug: RWY_HDG_DEG, adf_carte: 0.0, compas: RWY_HDG_DEG,
+        Self { obs: [RWY_HDG_DEG + 2.0, RWY_HDG_DEG + 2.0], cap_bug: RWY_HDG_DEG + 2.0, adf_carte: 0.0, compas: RWY_HDG_DEG + 2.0,
             huile_t: 86.0,
             huile_p: 0.0,
             init: false,
             vsi: 0.0,
-            dg: RWY_HDG_DEG,
+            dg: RWY_HDG_DEG + 2.0,
             hdg_prec: RWY_HDG_DEG,
             gyro: 1.0,
             horizon: [0.0, 0.0],
@@ -1087,13 +1087,13 @@ pub(crate) fn update_instruments(
         if tourne && !t.on_ground {
             av.huile_t = 185.0;
         }
-        av.compas = hdg;
+        av.compas = magnetique(hdg);
         av.vsi = vs;
         av.hdg_prec = hdg;
         av.v_prec = Vec3::new(s.velocity.x, s.velocity.y, s.velocity.z);
         if tourne {
             av.gyro = 1.0;
-            av.dg = hdg;
+            av.dg = magnetique(hdg);
             av.horizon = [s.pitch_deg(), s.roll_deg()];
         } else {
             // Avion froid : gyroscopes arrêtés, horizon penché, conservateur
@@ -1195,7 +1195,8 @@ pub(crate) fn update_instruments(
     // --- VOR de l'aérodrome sur NAV 2. ---
     let (dn, de) = (pos[0] - VOR_NE[0], pos[1] - VOR_NE[1]);
     let dist_vor = dn.hypot(de);
-    let radial = de.atan2(dn).to_degrees().rem_euclid(360.0);
+    // Radiales magnétiques (comme un vrai VOR) : déclinaison 2° W.
+    let radial = magnetique(de.atan2(dn).to_degrees());
     let vor_ok = avio && dist_vor < PORTEE_VOR_M && dist_vor > 150.0;
     let (cdi_vor, vers) = indication_vor(radial, av.obs[1]);
 
@@ -1397,8 +1398,14 @@ pub(crate) fn cap_compas_dip(nez: Vec3, bas_avion: Vec3, acc: Vec3, inclinaison_
     n.dot(bp.cross(xp)).atan2(bp.dot(xp)).to_degrees().rem_euclid(360.0)
 }
 
+/// Cap magnétique lu au compas : déclinaison de Brazzaville (2° W) comprise.
 fn cap_compas(nez: Vec3, bas_avion: Vec3, acc: Vec3) -> f32 {
-    cap_compas_dip(nez, bas_avion, acc, INCLINAISON_MAG_DEG)
+    (cap_compas_dip(nez, bas_avion, acc, INCLINAISON_MAG_DEG) - crate::plan_vol::DECLINAISON_DEG).rem_euclid(360.0)
+}
+
+/// Cap vrai → cap magnétique (déclinaison 2° W : on ajoute 2°).
+pub(crate) fn magnetique(vrai: f32) -> f32 {
+    (vrai - crate::plan_vol::DECLINAISON_DEG).rem_euclid(360.0)
 }
 
 /// Trait de l'échelle de tangage de l'horizon (`deg` au-dessus de l'horizon ;

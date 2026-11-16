@@ -54,6 +54,7 @@ mod instructeur;
 mod plan_vol;
 mod carte_nav;
 mod atlas;
+mod ils;
 mod materiaux;
 mod sol_detail;
 mod render;

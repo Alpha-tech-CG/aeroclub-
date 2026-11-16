@@ -535,6 +535,8 @@ pub(crate) struct Cartes {
     pub(crate) atlas: Handle<Image>,
     pub(crate) atlas_emprise: Option<crate::atlas::Emprise>,
     atlas_cle: Option<Option<String>>,
+    /// Carte ILS Z RWY 05 de Maya-Maya.
+    pub(crate) ils: Handle<Image>,
     /// VAC générée de l'aérodrome choisi dans l'atlas.
     pub(crate) vac_ad: Handle<Image>,
     vac_ad_cle: Option<String>,
@@ -547,6 +549,8 @@ impl Cartes {
             self.fond_nav = fond_carte(&NAV, false);
             self.nav = images.add(image(&NAV, self.fond_nav.clone()));
             self.vac = images.add(image(&VAC, fond_carte(&VAC, true)));
+            let v = Vue { e0: 0.0, e1: 1.0, n0: 0.0, n1: 1.0, w: crate::ils::W, h: crate::ils::H };
+            self.ils = images.add(image(&v, crate::ils::carte_ils()));
         }
         if self.route.as_deref() != Some(route) {
             if let Some(img) = images.get_mut(&self.nav) {
@@ -604,6 +608,12 @@ pub(crate) enum Style {
     Aerodrome,
     Balise,
     Echelle,
+    /// Carte d'approche aux instruments (texte noir) : titre, normal, gras, petit, alerte.
+    PlaqueTitre,
+    Plaque,
+    PlaqueGras,
+    PlaquePetit,
+    PlaqueAlerte,
 }
 
 pub(crate) struct Etiquette {

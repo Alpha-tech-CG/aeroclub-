@@ -1332,6 +1332,7 @@ fn page_planifier(c: &mut ChildBuilder, f: &Fonts, art: &DashArt, d: &Donnees, p
         ligne(k, |r| {
             bouton(r, f, "Carte de navigation", act(Act::OngletCarte(0)), o == 0);
             bouton(r, f, "VAC Maya-Maya", act(Act::OngletCarte(1)), o == 1);
+            bouton(r, f, "Approche ILS 05", act(Act::OngletCarte(3)), o == 3);
             bouton(r, f, "Atlas Afrique centrale", act(Act::OngletCarte(2)), o == 2);
             if o == 0 && mission.is_none() {
                 espace(r);
@@ -1341,6 +1342,10 @@ fn page_planifier(c: &mut ChildBuilder, f: &Fonts, art: &DashArt, d: &Donnees, p
         });
         match o {
             1 => carte_vac(k, f, &d.cartes),
+            3 => {
+                text(k, "Carte d'approche aux instruments ILS Z RWY 05 — procédure du jeu, construite sur l'ILS simulé (localizer, plan à 3°, NDB, VOR-DME).", f.r(14.0), MUTED);
+                carte_image(k, f, d.cartes.ils.clone(), (crate::ils::W, crate::ils::H), crate::ils::etiquettes(), 0, 900.0);
+            }
             2 => atlas_ui(k, f, &d.cartes, d.ecrans_etat.atlas_pays, d.ecrans_etat.atlas_ad.as_deref()),
             _ => carte_navigation(k, f, &d.cartes, mission.is_none()),
         }
@@ -1663,6 +1668,7 @@ fn dev_actes(mut frame: Local<u32>, mut acts: EventWriter<Act>) {
             "itineraire" => Act::PlanItineraire(n(1) as i8),
             "vac" => Act::OngletCarte(1),
             "atlas" => Act::OngletCarte(2),
+            "ils" => Act::OngletCarte(3),
             "pays" => Act::AtlasPays(n(1) as i8),
             "aerodrome" => {
                 let id = p.get(1).copied().unwrap_or("");
@@ -1786,6 +1792,11 @@ fn carte_image(k: &mut ChildBuilder, f: &Fonts, img: Handle<Image>, px: (u32, u3
                 Style::Aerodrome => (Color::srgb(0.55, 0.03, 0.38), 12.0, true),
                 Style::Balise => (Color::srgb(0.04, 0.16, 0.55), 11.0, false),
                 Style::Echelle => (Color::srgb(0.02, 0.02, 0.03), 11.0, true),
+                Style::PlaqueTitre => (Color::srgb(0.02, 0.02, 0.03), 17.0, true),
+                Style::Plaque => (Color::srgb(0.05, 0.05, 0.06), 11.5, false),
+                Style::PlaqueGras => (Color::srgb(0.02, 0.02, 0.03), 13.0, true),
+                Style::PlaquePetit => (Color::srgb(0.10, 0.10, 0.12), 9.5, false),
+                Style::PlaqueAlerte => (Color::srgb(0.70, 0.04, 0.04), 11.0, true),
             };
             c.spawn((
                 Node { position_type: PositionType::Absolute, left: Val::Percent(e.pos.x * 100.0), top: Val::Percent(e.pos.y * 100.0), ..default() },

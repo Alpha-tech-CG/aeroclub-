@@ -438,6 +438,10 @@ pub(crate) struct ActiveMission {
     pub(crate) gained_xp: u32,
     pub(crate) gained_credits: u32,
     pub(crate) first_time: bool,
+    /// Note par lettre (A à E) et observations de l'instructeur (libellé, nombre).
+    pub(crate) lettre: String,
+    pub(crate) observations: Vec<(String, u32)>,
+    pub(crate) penalite_instructeur: u32,
 }
 
 // ===========================================================================
@@ -601,6 +605,7 @@ fn heading_diff(a: f32, b: f32) -> f32 {
 fn track_mission(
     sim: Res<crate::Sim>,
     time: Res<Time>,
+    ins: Res<crate::instructeur::Instructeur>,
     mut am: ResMut<ActiveMission>,
     mut career: ResMut<Career>,
     mut next: ResMut<NextState<AppState>>,
@@ -641,7 +646,7 @@ fn track_mission(
     // Toucher des roues après un vrai vol → débriefing.
     if on_ground && !am.prev_ground && am.air_secs > 8.0 {
         let sink = (-sim.0.state.vertical_speed() * MS_TO_FPM).max(0.0);
-        finalize_mission(&mut am, &mut career, &m, sink);
+        finalize_mission(&mut am, &mut career, &m, sink, &ins.observations);
         next.set(AppState::Debrief);
     }
     am.prev_ground = on_ground;
@@ -682,7 +687,13 @@ fn update_mission_hud(
 }
 
 /// Calcule la note, la mention et les récompenses, et les applique à la carrière.
-fn finalize_mission(am: &mut ActiveMission, career: &mut Career, m: &Mission, sink: f32) {
+fn finalize_mission(
+    am: &mut ActiveMission,
+    career: &mut Career,
+    m: &Mission,
+    sink: f32,
+    observations: &std::collections::HashMap<crate::instructeur::Correction, u32>,
+) {
     let mut got = 0u32;
     let mut max = 0u32;
     for (i, o) in m.objectives.iter().enumerate() {
@@ -713,16 +724,17 @@ fn finalize_mission(am: &mut ActiveMission, career: &mut Career, m: &Mission, si
     if am.stalled_ever {
         note = note.saturating_sub(10);
     }
+    // Corrections de l'instructeur en vol (§6.3 : sécurité, vitesse, altitude…).
+    let penalite = crate::instructeur::penalite(observations);
+    note = note.saturating_sub(penalite);
 
-    let mention = if note >= 85 {
-        "Excellent"
-    } else if note >= 70 {
-        "Bien — mission validée"
-    } else if note >= 50 {
-        "Passable"
-    } else {
-        "À refaire"
-    };
+    let (lettre, libelle) = crate::instructeur::lettre(note);
+    let mention = if note >= 70 { format!("{libelle} — mission validée") } else { format!("{libelle} — à refaire") };
+    let mut obs: Vec<(String, u32)> = observations.iter().map(|(c, n)| (c.observation().to_string(), *n)).collect();
+    obs.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    am.lettre = lettre.to_string();
+    am.observations = obs;
+    am.penalite_instructeur = penalite;
 
     let first = note >= 70 && !career.completed.contains(&m.id);
     let gained_xp = (m.reward_xp * note / 100).max(10);

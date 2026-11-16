@@ -1071,7 +1071,7 @@ fn page_debrief(c: &mut ChildBuilder, f: &Fonts, d: &Donnees) {
         BorderRadius::all(Val::Px(18.0)),
     ))
     .with_children(|r| {
-        text(r, &format!("{} / 100", am.note), f.b(46.0), fg);
+        text(r, &format!("{}  ·  {} / 100", am.lettre, am.note), f.b(46.0), fg);
         text(r, &am.mention, f.b(18.0), SOFT);
     });
 
@@ -1097,6 +1097,20 @@ fn page_debrief(c: &mut ChildBuilder, f: &Fonts, d: &Donnees) {
         text(k, &format!("Taux de chute au toucher : {:.0} ft/min ({qualite})", am.sink_fpm), f.r(16.0), SOFT);
         if am.stalled_ever {
             text(k, "Décrochage détecté en vol : −10 points.", f.b(15.0), RED);
+        }
+    });
+
+    section(c, f, "OBSERVATIONS DE L'INSTRUCTEUR", |k| {
+        if am.observations.is_empty() {
+            text(k, "Aucune correction en vol : pilotage propre.", f.r(16.0), GREEN);
+        } else {
+            for (o, n) in &am.observations {
+                ligne(k, |r| {
+                    pill_dot(r, 10.0, RED);
+                    text(r, &format!("{}{}", o[..1].to_uppercase() + &o[1..], if *n > 1 { format!(" (×{n})") } else { String::new() }), f.r(16.0), SOFT);
+                });
+            }
+            text(k, &format!("Corrections de l'instructeur : −{} points.", am.penalite_instructeur), f.b(15.0), RED);
         }
     });
 

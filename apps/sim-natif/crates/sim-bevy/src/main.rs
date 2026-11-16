@@ -51,6 +51,7 @@ mod commandes;
 mod prevol;
 mod carburant;
 mod instructeur;
+mod plan_vol;
 mod materiaux;
 mod sol_detail;
 mod render;

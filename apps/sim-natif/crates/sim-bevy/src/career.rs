@@ -88,6 +88,10 @@ pub struct PlannedFlight {
     pub day: i64,
     pub hour: u32,
     pub kind: FlightKind,
+    /// Plan de vol déposé (itinéraire, carburant, passagers…) ; absent pour
+    /// les vols lancés directement.
+    #[serde(default)]
+    pub plan: Option<crate::plan_vol::PlanVol>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
@@ -549,6 +553,10 @@ fn launch_requested_flight(
     // Nouveau vol propre, au sol, à l'heure prévue.
     sim.0 = Simulation::new(crate::fleet::aircraft(&code), crate::aerodrome::runway_start_state())
         .with_weather(crate::default_weather());
+    // Plan de vol déposé : carburant embarqué et masse (instructeur à bord en mission).
+    if let Some(pv) = &p.plan {
+        crate::plan_vol::appliquer(pv, &mut sim.0, p.is_mission());
+    }
     *flight = crate::FlightInput::default();
     *landing = crate::Landing::default();
     clock.hours = p.hour as f32;

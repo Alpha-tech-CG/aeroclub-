@@ -54,6 +54,10 @@ pub(crate) enum Act {
     PlanAvion(i8),
     PlanJour(i8),
     PlanHeure(i8),
+    PlanItineraire(i8),
+    PlanAltitude(i8),
+    PlanCarburant(i8),
+    PlanPassagers(i8),
     Planifier,
     ChoisirAvion(usize),
     ChoisirScenario(usize),
@@ -99,12 +103,41 @@ struct Plan {
     /// Décalage en jours à partir d'aujourd'hui (0..=13).
     jour: i64,
     heure: u32,
+    /// Plan de vol : itinéraire, altitude, carburant, passagers.
+    vol: crate::plan_vol::PlanVol,
 }
 
 impl Default for Plan {
     fn default() -> Self {
-        Self { activite: 0, avion: 0, jour: 1, heure: 9 }
+        Self { activite: 0, avion: 0, jour: 1, heure: 9, vol: crate::plan_vol::PlanVol::default() }
     }
+}
+
+/// Avion du formulaire (imposé par la mission, sinon choisi) et vrai si c'est une mission.
+fn avion_du_plan(backend: &net::Backend, plan: &Plan) -> (String, bool) {
+    let acts = activites(backend);
+    let id = acts.get(plan.activite.min(acts.len().saturating_sub(1))).and_then(|(_, id)| id.clone());
+    match id.and_then(|id| missions().into_iter().find(|m| m.id == id)) {
+        Some(m) => (m.aircraft_code, true),
+        None => (pages::catalog_lists(backend).0.get(plan.avion).map(|(_, c)| c.clone()).unwrap_or_else(|| "C172".into()), false),
+    }
+}
+
+/// Vérifications du plan de vol en cours de saisie.
+fn verifier_plan(backend: &net::Backend, plan: &Plan) -> (crate::plan_vol::Calcul, Vec<crate::plan_vol::Verification>) {
+    let (code, mission) = avion_du_plan(backend, plan);
+    let a = crate::plan_vol::AvionPlan::depuis(&crate::fleet::aircraft(&code));
+    let vol = vol_du_plan(plan, mission);
+    (crate::plan_vol::calculer(&vol, &a, plan.heure, mission), crate::plan_vol::verifier(&vol, &a, plan.heure, mission))
+}
+
+/// Plan de vol effectif : une mission impose le tour de piste à Maya-Maya.
+fn vol_du_plan(plan: &Plan, mission: bool) -> crate::plan_vol::PlanVol {
+    let mut v = plan.vol;
+    if mission {
+        v.itineraire = 0;
+    }
+    v
 }
 
 #[derive(Resource, Default)]
@@ -145,6 +178,10 @@ const ETATS: [AppState; 7] = [
 
 pub(crate) struct ScreensPlugin;
 
+/// Reconstruction du contenu des pages (le tableau de bord remplit ses listes après).
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct ReconstructionPages;
+
 impl Plugin for ScreensPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Ecrans>().add_event::<Act>();
@@ -153,7 +190,7 @@ impl Plugin for ScreensPlugin {
         }
         app.add_systems(
             Update,
-            (dev_actes, echap, traiter_actes, reconstruire).chain().run_if(|s: Res<State<AppState>>| ETATS.contains(s.get())),
+            (dev_actes, echap, traiter_actes, reconstruire.in_set(ReconstructionPages)).chain().run_if(|s: Res<State<AppState>>| ETATS.contains(s.get())),
         );
     }
 }
@@ -302,7 +339,7 @@ fn traiter_actes(
             Act::RetourMissions => ecrans.missions = VueMissions::Liste,
             Act::DemarrerMission(i) => {
                 if let Some(m) = missions().get(i) {
-                    launch.0 = Some(PlannedFlight { day: today_epoch_day(), hour: 9, kind: FlightKind::Mission(m.id.clone()) });
+                    launch.0 = Some(PlannedFlight { day: today_epoch_day(), hour: 9, kind: FlightKind::Mission(m.id.clone()), plan: None });
                 }
             }
             Act::PlanifierMission(i) => {
@@ -313,6 +350,25 @@ fn traiter_actes(
             Act::PlanAvion(d) => ecrans.plan.avion = wrap(ecrans.plan.avion, d, pages::catalog_lists(&backend).0.len()),
             Act::PlanJour(d) => ecrans.plan.jour = (ecrans.plan.jour + d as i64).clamp(0, 13),
             Act::PlanHeure(d) => ecrans.plan.heure = (ecrans.plan.heure as i64 + d as i64).clamp(6, 20) as u32,
+            Act::PlanItineraire(d) => {
+                let v = &mut ecrans.plan.vol;
+                v.itineraire = wrap(v.itineraire, d, crate::plan_vol::ITINERAIRES.len());
+            }
+            Act::PlanAltitude(d) => {
+                let v = &mut ecrans.plan.vol;
+                v.altitude_ft = (v.altitude_ft + 500.0 * d as f32).clamp(1500.0, 9500.0);
+            }
+            Act::PlanCarburant(d) => {
+                let (code, _) = avion_du_plan(&backend, &ecrans.plan);
+                let cap = crate::fleet::aircraft(&code).fuel_capacity_l;
+                let v = &mut ecrans.plan.vol;
+                // Pas de 10 L ; le dernier cran fait le plein complet.
+                v.carburant_l = ((v.carburant_l / 10.0).round() * 10.0 + 10.0 * d as f32).clamp(20.0, cap);
+            }
+            Act::PlanPassagers(d) => {
+                let v = &mut ecrans.plan.vol;
+                v.passagers = (v.passagers as i32 + d as i32).clamp(0, 3) as u32;
+            }
             Act::Planifier => {
                 let acts = activites(&backend);
                 let Some((label, id)) = acts.get(ecrans.plan.activite).cloned() else { continue };
@@ -327,7 +383,17 @@ fn traiter_actes(
                         FlightKind::Free { aircraft_code: ac, aircraft_label: al, scenario: label }
                     }
                 };
-                career.plan_flight(PlannedFlight { day: today_epoch_day() + ecrans.plan.jour, hour: ecrans.plan.heure, kind });
+                // Plan de vol refusé tant qu'une vérification bloque (§5.5).
+                let (_, verifs) = verifier_plan(&backend, &ecrans.plan);
+                if !crate::plan_vol::valide(&verifs) {
+                    continue;
+                }
+                career.plan_flight(PlannedFlight {
+                    day: today_epoch_day() + ecrans.plan.jour,
+                    hour: ecrans.plan.heure,
+                    kind,
+                    plan: Some(vol_du_plan(&ecrans.plan, avion_du_plan(&backend, &ecrans.plan).1)),
+                });
             }
             Act::ChoisirAvion(i) => sel.aircraft_idx = i,
             Act::ChoisirScenario(i) => sel.scenario_idx = i,
@@ -339,6 +405,7 @@ fn traiter_actes(
                     day: today_epoch_day(),
                     hour: 9,
                     kind: FlightKind::Free { aircraft_code: ac, aircraft_label: al, scenario: sc },
+                    plan: None,
                 });
             }
             Act::BasculerSon => opts.sound_on = !opts.sound_on,
@@ -1195,12 +1262,59 @@ fn page_planifier(c: &mut ChildBuilder, f: &Fonts, art: &DashArt, d: &Donnees, p
         }
         champ(k, "JOUR", &jour_txt, Some(Act::PlanJour(-1)), Some(Act::PlanJour(1)));
         champ(k, "HEURE", &format!("{:02}:00", plan.heure), Some(Act::PlanHeure(-1)), Some(Act::PlanHeure(1)));
+        let vol = vol_du_plan(&plan, mission.is_some());
+        let (nom, nm) = crate::plan_vol::ITINERAIRES[vol.itineraire.min(crate::plan_vol::ITINERAIRES.len() - 1)];
+        if mission.is_some() {
+            champ(k, "ITINÉRAIRE", &format!("{nom} · {nm:.0} NM (imposé par la mission)"), None, None);
+        } else {
+            champ(k, "ITINÉRAIRE", &format!("{nom} · {nm:.0} NM"), Some(Act::PlanItineraire(-1)), Some(Act::PlanItineraire(1)));
+        }
+        champ(k, "ALTITUDE", &format!("{:.0} ft", vol.altitude_ft), Some(Act::PlanAltitude(-1)), Some(Act::PlanAltitude(1)));
+        champ(k, "CARBURANT", &format!("{:.0} L", vol.carburant_l), Some(Act::PlanCarburant(-1)), Some(Act::PlanCarburant(1)));
+        let pax = match vol.passagers {
+            0 => "Aucun".to_string(),
+            1 => "1 passager".to_string(),
+            n => format!("{n} passagers"),
+        };
+        champ(k, "PASSAGERS", &pax, Some(Act::PlanPassagers(-1)), Some(Act::PlanPassagers(1)));
         let desc = match &mission {
             Some(m) => format!("Mission encadrée — {}", court(&m.brief, 140)),
             None => "Vol libre : aucun objectif imposé ; le vol compte dans ton carnet et ta récence.".into(),
         };
         text(k, &desc, f.r(14.0), MUTED);
-        ligne(k, |r| bouton(r, f, "Planifier ce vol", act(Act::Planifier), true));
+    });
+
+    // Vérifications du plan de vol : le vol ne peut être planifié que si aucune ne bloque.
+    let (calc, verifs) = verifier_plan(&d.backend, &plan);
+    section(c, f, "VÉRIFICATIONS DU PLAN DE VOL", |k| {
+        text(
+            k,
+            &format!(
+                "Distance {:.0} NM · durée ≈ {} min à {:.0} kt · carburant nécessaire {:.0} L (réserve 30 min comprise)",
+                calc.distance_nm,
+                (calc.duree_h * 60.0).round(),
+                crate::plan_vol::CROISIERE_KT,
+                calc.carburant_necessaire_l
+            ),
+            f.r(14.0),
+            MUTED,
+        );
+        for v in &verifs {
+            let col = match v.niveau {
+                crate::plan_vol::Niveau::Ok => GREEN,
+                crate::plan_vol::Niveau::Attention => GOLD,
+                crate::plan_vol::Niveau::Bloquant => RED,
+            };
+            ligne(k, |r| {
+                pill_dot(r, 10.0, col);
+                text(r, &v.texte, f.r(15.0), SOFT);
+            });
+        }
+        if crate::plan_vol::valide(&verifs) {
+            ligne(k, |r| bouton(r, f, "Planifier ce vol", act(Act::Planifier), true));
+        } else {
+            text(k, "Corrige les points en rouge pour pouvoir déposer ce plan de vol.", f.b(15.0), RED);
+        }
     });
 
     let n = d.career.upcoming().len();
@@ -1459,7 +1573,7 @@ fn page_vol_libre(c: &mut ChildBuilder, f: &Fonts, art: &DashArt, d: &Donnees) {
 /// Outil de dev : `ACADEMIE_ACTES="quiz:1;rep:0:2;rep:1:2;valider"` rejoue des
 /// actions (comme des clics) au démarrage, pour vérifier les pages par capture.
 /// Jetons : lecon:i, quiz:i, rep:q:c, valider, recommencer, mission:i, demarrer:i,
-/// planifier, activite:±n, jour:±n, heure:±n, avion:i, scenario:i, son, graphismes, decoller.
+/// planifier, activite:±n, jour:±n, heure:±n, itineraire:±n, altitude:±n, carburant:±n, passagers:±n, avion:i, scenario:i, son, graphismes, decoller.
 fn dev_actes(mut frame: Local<u32>, mut acts: EventWriter<Act>) {
     *frame += 1;
     if *frame != 10 {
@@ -1481,6 +1595,10 @@ fn dev_actes(mut frame: Local<u32>, mut acts: EventWriter<Act>) {
             "activite" => Act::PlanActivite(n(1) as i8),
             "jour" => Act::PlanJour(n(1) as i8),
             "heure" => Act::PlanHeure(n(1) as i8),
+            "itineraire" => Act::PlanItineraire(n(1) as i8),
+            "altitude" => Act::PlanAltitude(n(1) as i8),
+            "carburant" => Act::PlanCarburant(n(1) as i8),
+            "passagers" => Act::PlanPassagers(n(1) as i8),
             "avion" => Act::ChoisirAvion(n(1) as usize),
             "scenario" => Act::ChoisirScenario(n(1) as usize),
             "son" => Act::BasculerSon,

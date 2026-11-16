@@ -281,7 +281,9 @@ impl Plugin for DashboardPlugin {
             .add_systems(Update, dev_capture)
             .add_systems(
                 Update,
-                (search_input, dash_clicks, dash_hover, dash_tooltips, dash_scroll, dash_values, dash_lists, search_view)
+                // `dash_lists` APRÈS la reconstruction des pages : sinon il remplit
+                // une liste que la page vient de supprimer (plantage de Planifier).
+                (search_input, dash_clicks, dash_hover, dash_tooltips, dash_scroll, dash_values, dash_lists.after(crate::screens::ReconstructionPages), search_view)
                     .run_if(any_with_component::<ShellRoot>),
             );
     }

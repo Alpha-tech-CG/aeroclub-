@@ -505,6 +505,8 @@ fn launch_requested_flight(
     mut clock: ResMut<crate::GameClock>,
     mut career: ResMut<Career>,
     mut next: ResMut<NextState<AppState>>,
+    mut prevol: ResMut<crate::prevol::Prevol>,
+    mut av: ResMut<crate::instruments::Avionique>,
 ) {
     let Some(p) = req.0.take() else { return };
     career.cancel_flight(&p);
@@ -541,6 +543,8 @@ fn launch_requested_flight(
     *flight = crate::FlightInput::default();
     *landing = crate::Landing::default();
     clock.hours = p.hour as f32;
+    // Avant chaque vol : visite prévol, avion froid, autour de l'avion.
+    crate::prevol::preparer_visite(&mut prevol, &mut sim.0, &mut flight, &mut av);
     next.set(AppState::Flight);
 }
 

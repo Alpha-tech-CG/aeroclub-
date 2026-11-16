@@ -48,6 +48,7 @@ mod simvars;
 mod fleet;
 mod ciel_env;
 mod commandes;
+mod prevol;
 mod materiaux;
 mod sol_detail;
 mod render;
@@ -111,8 +112,9 @@ fn main() {
         // Météo par zones : vent qui forcit avec l'altitude + couche givrante.
         .insert_resource(Sim({
             let mut s = Simulation::new(fleet::aircraft("C172"), dev_start_state()).with_weather(default_weather());
-            // `ACADEMIE_FROID=1` : avion « froid et sombre » (mise en route complète).
-            if std::env::var("ACADEMIE_FROID").is_ok() {
+            // `ACADEMIE_FROID=1` : avion « froid et sombre » (mise en route complète) ;
+            // `ACADEMIE_PREVOL=1` : visite prévol au démarrage (avion froid aussi).
+            if std::env::var("ACADEMIE_FROID").is_ok() || std::env::var("ACADEMIE_PREVOL").is_ok() {
                 s.cold_and_dark();
             }
             s
@@ -147,6 +149,7 @@ fn main() {
         // Ciel, brume, HDR, ombres, préréglages graphiques, compteur F3.
         .add_plugins(sol_detail::SolDetailPlugin)
         .add_plugins(commandes::CommandesPlugin)
+        .add_plugins(prevol::PrevolPlugin)
         .add_plugins(render::RenderPlugin)
         .add_audio_source::<EngineAudio>()
         .add_systems(

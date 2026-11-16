@@ -95,6 +95,7 @@ pub(crate) fn spawn_panel_overlay(mut commands: Commands, panel: Res<PanelImage>
 pub(crate) fn update_panel_power(
     in_flight: Res<pages::InFlight>,
     input: Res<FlightInput>,
+    prevol: Res<crate::prevol::Prevol>,
     mut q: Query<&mut Camera, With<InstrumentCam>>,
     mut overlay: Query<&mut Visibility, With<PanelOverlay>>,
 ) {
@@ -104,7 +105,8 @@ pub(crate) fn update_panel_power(
             cam.is_active = on;
         }
     }
-    let show = if on && !input.cockpit_view { Visibility::Inherited } else { Visibility::Hidden };
+    // Pas de bandeau d'instruments pendant la visite prévol (on est dehors).
+    let show = if on && !input.cockpit_view && !prevol.actif { Visibility::Inherited } else { Visibility::Hidden };
     for mut v in &mut overlay {
         v.set_if_neq(show);
     }
@@ -201,6 +203,10 @@ pub(crate) struct Avionique {
     pub(crate) horizon: [f32; 2],
     /// Pompe à vide en panne (entraînement).
     pub(crate) panne_vide: bool,
+    /// Cache rouge oublié sur le tube Pitot (visite prévol) : badin à zéro.
+    pub(crate) cache_pitot: bool,
+    /// Niveau d'huile bas (visite prévol) : huile plus chaude, pression plus faible.
+    pub(crate) huile_basse: bool,
     /// Accélération de l'avion (m/s², repère NED), lissée : penche la rose du compas.
     acc: Vec3,
     v_prec: Vec3,
@@ -218,6 +224,8 @@ impl Default for Avionique {
             gyro: 1.0,
             horizon: [0.0, 0.0],
             panne_vide: false,
+            cache_pitot: false,
+            huile_basse: false,
             acc: Vec3::ZERO,
             v_prec: Vec3::ZERO,
         }
@@ -1066,7 +1074,8 @@ pub(crate) fn update_instruments(
     // Radios alimentées : bus électrique ET master avionique.
     let avio = t.electrical_on && sim.0.avionics_on;
     // Prise Pitot bouchée par le givre sans réchauffage : le badin tombe à zéro.
-    let kt = if sim.0.ice() > 0.3 && !input.feux.pitot { 0.0 } else { kt };
+    // Cache oublié sur le tube Pitot (visite prévol bâclée) : même effet.
+    let kt = if (sim.0.ice() > 0.3 && !input.feux.pitot) || av.cache_pitot { 0.0 } else { kt };
     let tourne = power > 0.05 && rpm > 400.0;
     let turn = turn_rate_deg(s);
     let fuel = sim.0.tank_fractions();
@@ -1122,9 +1131,11 @@ pub(crate) fn update_instruments(
     av.compas = c.rem_euclid(360.0);
     // Huile : la température monte lentement avec la puissance (τ ≈ 2 min),
     // la pression suit le régime (plus forte huile froide).
-    let t_cible = if tourne { 140.0 + 90.0 * input.throttle - 0.15 * kt } else { 86.0 };
+    // Huile basse : moins d'huile pour évacuer la chaleur, pression plus faible.
+    let (chaud, moins_p) = if av.huile_basse { (35.0, 14.0) } else { (0.0, 0.0) };
+    let t_cible = if tourne { 140.0 + chaud + 90.0 * input.throttle - 0.15 * kt } else { 86.0 };
     av.huile_t += (t_cible - av.huile_t) * (dt / 120.0).min(1.0);
-    let p_cible = if tourne { 25.0 + 50.0 * (rpm / 2700.0).min(1.1) + 15.0 * ((180.0 - av.huile_t) / 100.0).clamp(0.0, 1.0) } else { 0.0 };
+    let p_cible = if tourne { 25.0 - moins_p + 50.0 * (rpm / 2700.0).min(1.1) + 15.0 * ((180.0 - av.huile_t) / 100.0).clamp(0.0, 1.0) } else { 0.0 };
     av.huile_p += (p_cible - av.huile_p) * (dt * 2.0).min(1.0);
     // Pompe à vide entraînée par le moteur : ~5 inHg dès 1 000 tr/min.
     let depression = 5.0 * ((rpm - 300.0) / 700.0).clamp(0.0, 1.0) + 0.3 * (rpm / 2700.0).min(1.0);

@@ -45,7 +45,7 @@ pub(crate) fn dev_start_input() -> FlightInput {
         i.throttle = 0.65;
         i.parking = false;
     }
-    if std::env::var("ACADEMIE_FROID").is_ok() {
+    if std::env::var("ACADEMIE_FROID").is_ok() || std::env::var("ACADEMIE_PREVOL").is_ok() {
         i.feux = Feux::eteints();
         i.phares = false;
         i.parking = true;

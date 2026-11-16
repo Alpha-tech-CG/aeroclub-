@@ -127,6 +127,7 @@ pub(crate) enum Needle {
     Airspeed,
     AltHundreds,
     AltThousands,
+    AltTenThousands,
     Vsi,
     /// Rose du conservateur de cap.
     Heading,
@@ -246,6 +247,21 @@ const MOTEUR_Y: [f32; 2] = [19.0, -104.0];
 const R_DOUBLE: f32 = 46.0;
 /// Rayon du cadran de la montre.
 const R_CHRONO: f32 = 42.0;
+
+/// Boutons de réglage au coin des cadrans (centre en px, `true` = orange) :
+/// calage de l'altimètre, recalage et repère de cap du conservateur, OBS des
+/// deux NAV, rose de l'ADF. `cockpit.rs` les pose en 3D.
+pub(crate) fn boutons() -> Vec<(Vec2, bool)> {
+    let d = (DIAL_R + 16.0) / std::f32::consts::SQRT_2;
+    vec![
+        (Vec2::new(X6[2] - d, Y_HAUT - d), false),
+        (Vec2::new(X6[1] - d, Y_BAS - d), false),
+        (Vec2::new(X6[1] + d, Y_BAS - d), true),
+        (Vec2::new(NAV_X - d, NAV_Y[0] - d), false),
+        (Vec2::new(NAV_X - d, NAV_Y[1] - d), false),
+        (Vec2::new(NAV_X - d, ADF_Y - d), false),
+    ]
+}
 
 /// Tous les cadrans ronds du tableau : centre (px, relatif au centre du
 /// tableau) et rayon de la face (px). `cockpit.rs` pose dessus des lunettes
@@ -411,8 +427,14 @@ pub(crate) fn setup_instruments(
     let m_bezel = meshes.add(Annulus::new(DIAL_R, DIAL_R + 6.0));
     let m_tick = meshes.add(Rectangle::new(2.5, 10.0));
     let m_tick_s = meshes.add(Rectangle::new(1.5, 6.0));
-    let m_needle = meshes.add(Rectangle::new(3.5, DIAL_R - 8.0));
-    let m_needle_s = meshes.add(Rectangle::new(5.0, DIAL_R - 30.0));
+    // Aiguilles effilées avec contrepoids (même repère qu'un rectangle centré :
+    // l'axe du cadran est à −longueur/2).
+    let m_needle = meshes.add(aiguille_mesh(DIAL_R - 8.0, 4.5, 12.0));
+    let m_needle_s = meshes.add(aiguille_mesh(DIAL_R - 30.0, 8.0, 6.0));
+    let m_hub = meshes.add(Circle::new(5.5));
+    let m_hub_c = meshes.add(Circle::new(2.2));
+    let hub = mats.add(Color::srgb(0.10, 0.10, 0.11));
+    let hub_c = mats.add(Color::srgb(0.55, 0.55, 0.58));
     let m_redline = meshes.add(Rectangle::new(3.0, 12.0));
 
     // Pas de fond : la texture est transparente hors des cadrans, pour que la
@@ -468,6 +490,7 @@ pub(crate) fn setup_instruments(
                 n.spawn((Mesh2d(m_needle.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, (DIAL_R - 8.0) / 2.0, 0.0), layer.clone()));
             });
         p.spawn((Text2d::new("KNOTS"), font(9.0), TextColor(label_col), Transform::from_xyz(0.0, -24.0, 4.0), layer.clone()));
+        p.spawn((Text2d::new("AIRSPEED"), font(7.0), TextColor(label_col), Transform::from_xyz(0.0, 22.0, 4.0), layer.clone()));
         title(p, "VITESSE kt");
     });
 
@@ -477,28 +500,62 @@ pub(crate) fn setup_instruments(
     let m_sky = meshes.add(attitude_half(0.0, 0.0, true));
     let m_ground = meshes.add(attitude_half(0.0, 0.0, false));
     let m_ring = meshes.add(Annulus::new(DIAL_R, DIAL_R + 6.0));
-    let m_wing = meshes.add(Rectangle::new(46.0, 4.0));
-    let m_dot = meshes.add(Rectangle::new(7.0, 7.0));
-    let m_rollptr = meshes.add(Rectangle::new(4.0, 10.0));
+    let m_wing = meshes.add(Rectangle::new(26.0, 4.0));
+    let m_coude = meshes.add(Rectangle::new(4.0, 9.0));
+    let m_dot = meshes.add(Circle::new(3.5));
+    let m_rollptr = meshes.add(Triangle2d::new(Vec2::new(0.0, 8.0), Vec2::new(-6.0, -4.0), Vec2::new(6.0, -4.0)));
+    let m_ligne = meshes.add(Rectangle::new(1.0, 2.0));
     commands
         .spawn((Transform::from_xyz(col[1], top, 1.0), Visibility::default(), layer.clone()))
         .with_children(|p| {
             p.spawn((Mesh2d(m_sky), MeshMaterial2d(sky.clone()), Transform::from_xyz(0.0, 0.0, 2.0), AttitudeHalf(true), layer.clone()));
             p.spawn((Mesh2d(m_ground), MeshMaterial2d(ground.clone()), Transform::from_xyz(0.0, 0.0, 2.1), AttitudeHalf(false), layer.clone()));
             p.spawn((Mesh2d(m_ring.clone()), MeshMaterial2d(bezel.clone()), Transform::from_xyz(0.0, 0.0, 4.0), layer.clone()));
-            // Échelle d'inclinaison fixe (10, 20, 30, 60°) en haut du cadran.
-            for deg in [-60.0_f32, -30.0, -20.0, -10.0, 10.0, 20.0, 30.0, 60.0] {
-                let big = deg.abs() == 30.0 || deg.abs() == 60.0;
-                mark(p, if big { &m_tick } else { &m_tick_s }, &white, deg.to_radians(), DIAL_R - if big { 6.0 } else { 4.0 });
+            // Ligne d'horizon et échelle de tangage (5, 10, 15, 20°) : elles
+            // suivent l'assiette et l'inclinaison (voir `update_attitude`).
+            p.spawn((Mesh2d(m_ligne.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, 0.0, 3.0), LigneTangage { deg: 0.0, demi: 0.0 }, layer.clone()));
+            for deg in [-20.0_f32, -15.0, -10.0, -5.0, 5.0, 10.0, 15.0, 20.0] {
+                let dix = deg.rem_euclid(10.0) == 0.0;
+                let demi = if dix { 17.0 } else { 9.0 };
+                p.spawn((Mesh2d(m_ligne.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, 0.0, 3.0).with_scale(Vec3::new(2.0 * demi, 0.75, 1.0)), LigneTangage { deg, demi }, layer.clone()))
+                    .with_children(|l| {
+                        if dix {
+                            // (Le parent est mis à l'échelle : on compense pour le texte.)
+                            for sx in [-1.0_f32, 1.0] {
+                                l.spawn((
+                                    Text2d::new(format!("{}", deg.abs() as i32)),
+                                    font(8.0),
+                                    TextColor(Color::srgb(0.95, 0.95, 0.97)),
+                                    Transform::from_xyz(sx * 0.72, 0.0, 0.1).with_scale(Vec3::new(1.0 / (2.0 * demi), 1.0 / 0.75, 1.0)),
+                                    layer.clone(),
+                                ));
+                            }
+                        }
+                    });
             }
-            // Symbole avion fixe (ailes + point central) et index de roulis.
-            p.spawn((Mesh2d(m_wing.clone()), MeshMaterial2d(orange.clone()), Transform::from_xyz(0.0, 0.0, 6.0), layer.clone()));
+            // Échelle d'inclinaison (10, 20, 30, 60, 90°) : elle tourne avec
+            // l'horizon sous l'index fixe du haut du cadran.
+            p.spawn((Transform::from_xyz(0.0, 0.0, 3.5), Visibility::default(), EchelleInclinaison, layer.clone()))
+                .with_children(|e| {
+                    for deg in [-90.0_f32, -60.0, -30.0, -20.0, -10.0, 0.0, 10.0, 20.0, 30.0, 60.0, 90.0] {
+                        let big = deg == 0.0 || deg.abs() == 30.0 || deg.abs() == 60.0 || deg.abs() == 90.0;
+                        mark(e, if big { &m_tick } else { &m_tick_s }, &white, deg.to_radians(), DIAL_R - if big { 6.0 } else { 4.0 });
+                    }
+                });
+            // Maquette fixe : deux demi-ailes coudées et un point central.
+            for sx in [-1.0_f32, 1.0] {
+                p.spawn((Mesh2d(m_wing.clone()), MeshMaterial2d(orange.clone()), Transform::from_xyz(sx * 27.0, 0.0, 6.0), layer.clone()));
+                p.spawn((Mesh2d(m_coude.clone()), MeshMaterial2d(orange.clone()), Transform::from_xyz(sx * 14.0, -3.5, 6.0), layer.clone()));
+            }
             p.spawn((Mesh2d(m_dot.clone()), MeshMaterial2d(orange.clone()), Transform::from_xyz(0.0, 0.0, 6.1), layer.clone()));
-            p.spawn((Mesh2d(m_rollptr.clone()), MeshMaterial2d(yellow.clone()), Transform::from_xyz(0.0, DIAL_R - 6.0, 6.0), layer.clone()));
+            // Index d'inclinaison fixe (triangle orange, pointe vers le haut).
+            p.spawn((Mesh2d(m_rollptr.clone()), MeshMaterial2d(orange.clone()), Transform::from_xyz(0.0, DIAL_R - 17.0, 6.0), layer.clone()));
             title(p, "HORIZON");
         });
 
-    // ---- Altimètre : chiffres 0–9 (centaines), grande + petite aiguille. ----
+    // ---- Altimètre : chiffres 0–9, trois aiguilles (100, 1 000, 10 000 ft). ----
+    let m_dixmille_trait = meshes.add(Rectangle::new(1.6, DIAL_R - 14.0));
+    let m_dixmille_tri = meshes.add(Triangle2d::new(Vec2::new(0.0, -7.0), Vec2::new(-5.0, 4.0), Vec2::new(5.0, 4.0)));
     let d = spawn_dial(&mut commands, &layer, Vec2::new(col[2], top), &face, &bezel, &tick, &m_face, &m_bezel, &m_tick, 0);
     commands.entity(d).with_children(|p| {
         for i in 0..50 {
@@ -510,9 +567,17 @@ pub(crate) fn setup_instruments(
             }
         }
         p.spawn((Text2d::new("ALT"), font(9.0), TextColor(label_col), Transform::from_xyz(0.0, 22.0, 4.0), layer.clone()));
+        p.spawn((Text2d::new("100 FT"), font(6.5), TextColor(label_col), Transform::from_xyz(-22.0, -4.0, 4.0), layer.clone()));
+        p.spawn((Text2d::new("1000 FT"), font(6.5), TextColor(label_col), Transform::from_xyz(0.0, -26.0, 4.0), layer.clone()));
         // Fenêtre de calage (hPa), à 3 h comme sur l'altimètre réel.
         p.spawn((Mesh2d(meshes.add(Rectangle::new(34.0, 15.0))), MeshMaterial2d(bezel.clone()), Transform::from_xyz(30.0, 0.0, 4.0), layer.clone()));
         p.spawn((Text2d::new("1013"), font(11.0), TextColor(Color::srgb(0.92, 0.92, 0.95)), Transform::from_xyz(30.0, 0.0, 4.5), Affiche::Kollsman, layer.clone()));
+        // Aiguille des 10 000 ft : trait fin terminé par un triangle au bord.
+        p.spawn((Transform::from_xyz(0.0, 0.0, 5.5), Visibility::default(), Needle::AltTenThousands, layer.clone()))
+            .with_children(|n| {
+                n.spawn((Mesh2d(m_dixmille_trait.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, (DIAL_R - 14.0) / 2.0, 0.0), layer.clone()));
+                n.spawn((Mesh2d(m_dixmille_tri.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, DIAL_R - 12.0, 0.0), layer.clone()));
+            });
         p.spawn((Transform::from_xyz(0.0, 0.0, 6.0), Visibility::default(), Needle::AltThousands, layer.clone()))
             .with_children(|n| {
                 n.spawn((Mesh2d(m_needle_s.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, (DIAL_R - 30.0) / 2.0, 0.0), layer.clone()));
@@ -548,9 +613,11 @@ pub(crate) fn setup_instruments(
 
     // ---- Bille-aiguille (indicateur de virage) : maquette qui s'incline avec
     // le taux de virage (repères « taux standard » 3°/s) + bille de dérapage. ----
-    let m_tc_wing = meshes.add(Rectangle::new(84.0, 5.0));
-    let m_tc_body = meshes.add(Circle::new(7.0));
-    let m_tc_fin = meshes.add(Rectangle::new(3.0, 14.0));
+    // Maquette vue de derrière : ailes effilées, fuselage rond, dérive et plan fixe.
+    let m_tc_wing = meshes.add(poly_mesh(&[Vec2::new(-44.0, -1.2), Vec2::new(-7.0, -3.2), Vec2::new(7.0, -3.2), Vec2::new(44.0, -1.2), Vec2::new(44.0, 1.2), Vec2::new(7.0, 3.2), Vec2::new(-7.0, 3.2), Vec2::new(-44.0, 1.2)]));
+    let m_tc_body = meshes.add(Circle::new(7.5));
+    let m_tc_fin = meshes.add(poly_mesh(&[Vec2::new(-1.8, -6.0), Vec2::new(1.8, -6.0), Vec2::new(1.0, 7.0), Vec2::new(-1.0, 7.0)]));
+    let m_tc_plan = meshes.add(Rectangle::new(22.0, 2.4));
     let m_tube = meshes.add(Rectangle::new(80.0, 15.0));
     let m_ball = meshes.add(Circle::new(6.5));
     let d = spawn_dial(&mut commands, &layer, Vec2::new(col[0], bot), &face, &bezel, &tick, &m_face, &m_bezel, &m_tick, 0);
@@ -566,8 +633,11 @@ pub(crate) fn setup_instruments(
             .with_children(|n| {
                 n.spawn((Mesh2d(m_tc_wing.clone()), MeshMaterial2d(white.clone()), Transform::default(), layer.clone()));
                 n.spawn((Mesh2d(m_tc_body.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, 0.0, 0.1), layer.clone()));
-                n.spawn((Mesh2d(m_tc_fin.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, 9.0, 0.1), layer.clone()));
+                n.spawn((Mesh2d(m_tc_fin.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, 11.0, 0.1), layer.clone()));
+                n.spawn((Mesh2d(m_tc_plan.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, 9.0, 0.1), layer.clone()));
             });
+        p.spawn((Text2d::new("TURN COORDINATOR"), font(6.5), TextColor(label_col), Transform::from_xyz(0.0, 38.0, 4.0), layer.clone()));
+        p.spawn((Text2d::new("NO PITCH INFORMATION"), font(5.5), TextColor(label_col), Transform::from_xyz(0.0, -48.0, 4.0), layer.clone()));
         p.spawn((Mesh2d(m_tube.clone()), MeshMaterial2d(tube.clone()), Transform::from_xyz(0.0, -30.0, 4.0), layer.clone()));
         for x in [-8.5_f32, 8.5] {
             p.spawn((Mesh2d(m_tick_s.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(x, -30.0, 4.5).with_scale(Vec3::new(1.0, 2.6, 1.0)), layer.clone()));
@@ -581,8 +651,11 @@ pub(crate) fn setup_instruments(
     let d = spawn_dial(&mut commands, &layer, Vec2::new(col[1], bot), &face, &bezel, &tick, &m_face, &m_bezel, &m_tick, 0);
     let m_index = meshes.add(Rectangle::new(4.0, 12.0));
     let m_bug = meshes.add(Rectangle::new(12.0, 7.0));
-    let m_dg_body = meshes.add(Rectangle::new(4.0, 30.0));
-    let m_dg_wing = meshes.add(Rectangle::new(28.0, 4.0));
+    // Maquette vue de dessus : fuselage effilé, ailes, plan fixe.
+    let m_dg_body = meshes.add(poly_mesh(&[Vec2::new(-2.6, -24.0), Vec2::new(2.6, -24.0), Vec2::new(3.2, 10.0), Vec2::new(0.0, 26.0), Vec2::new(-3.2, 10.0)]));
+    let m_dg_wing = meshes.add(poly_mesh(&[Vec2::new(-26.0, -3.0), Vec2::new(26.0, -3.0), Vec2::new(26.0, 0.5), Vec2::new(4.0, 4.0), Vec2::new(-4.0, 4.0), Vec2::new(-26.0, 0.5)]));
+    let m_dg_plan = meshes.add(Rectangle::new(20.0, 4.0));
+    let m_dg_45 = meshes.add(Triangle2d::new(Vec2::new(0.0, -5.0), Vec2::new(-4.0, 3.0), Vec2::new(4.0, 3.0)));
     commands.entity(d).with_children(|p| {
         p.spawn((Transform::from_xyz(0.0, 0.0, 3.0), Visibility::default(), Needle::Heading, layer.clone()))
             .with_children(|c| {
@@ -616,8 +689,19 @@ pub(crate) fn setup_instruments(
                     });
             });
         p.spawn((Mesh2d(m_index.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, DIAL_R - 4.0, 8.0), layer.clone()));
-        p.spawn((Mesh2d(m_dg_body.clone()), MeshMaterial2d(orange.clone()), Transform::from_xyz(0.0, 0.0, 8.0), layer.clone()));
-        p.spawn((Mesh2d(m_dg_wing.clone()), MeshMaterial2d(orange.clone()), Transform::from_xyz(0.0, 4.0, 8.0), layer.clone()));
+        p.spawn((Mesh2d(m_dg_body.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, 0.0, 8.0), layer.clone()));
+        p.spawn((Mesh2d(m_dg_wing.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, 4.0, 8.0), layer.clone()));
+        p.spawn((Mesh2d(m_dg_plan.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, -19.0, 8.0), layer.clone()));
+        // Repères fixes tous les 45° au bord (lecture des caps relatifs).
+        for k in 1..8 {
+            let phi = k as f32 * std::f32::consts::FRAC_PI_4;
+            p.spawn((
+                Mesh2d(m_dg_45.clone()),
+                MeshMaterial2d(white.clone()),
+                Transform::from_translation((dir(phi) * (DIAL_R - 3.0)).extend(8.0)).with_rotation(Quat::from_rotation_z(phi)),
+                layer.clone(),
+            ));
+        }
         title(p, "CAP");
     });
 
@@ -634,12 +718,20 @@ pub(crate) fn setup_instruments(
         }
         p.spawn((Text2d::new("UP"), font(9.0), TextColor(label_col), Transform::from_xyz(-24.0, 16.0, 4.0), layer.clone()));
         p.spawn((Text2d::new("DN"), font(9.0), TextColor(label_col), Transform::from_xyz(-24.0, -16.0, 4.0), layer.clone()));
+        p.spawn((Text2d::new("VERTICAL\nSPEED"), font(6.5), TextColor(label_col), Transform::from_xyz(22.0, 14.0, 4.0), layer.clone()));
+        p.spawn((Text2d::new("100 FEET\nPER MINUTE"), font(5.5), TextColor(label_col), Transform::from_xyz(24.0, -14.0, 4.0), layer.clone()));
         p.spawn((Transform::from_xyz(0.0, 0.0, 7.0), Visibility::default(), Needle::Vsi, layer.clone()))
             .with_children(|n| {
                 n.spawn((Mesh2d(m_needle.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, (DIAL_R - 8.0) / 2.0, 0.0), layer.clone()));
             });
         title(p, "VARIO x100 ft/min");
     });
+
+    // Moyeux des aiguilles (anémomètre, altimètre, variomètre, compte-tours).
+    for c in [Vec2::new(col[0], top), Vec2::new(col[2], top), Vec2::new(col[2], bot), Vec2::new(X6[2], STRIP_Y + Y_TACH)] {
+        commands.spawn((Mesh2d(m_hub.clone()), MeshMaterial2d(hub.clone()), Transform::from_xyz(c.x, c.y, 9.4), layer.clone()));
+        commands.spawn((Mesh2d(m_hub_c.clone()), MeshMaterial2d(hub_c.clone()), Transform::from_xyz(c.x, c.y, 9.5), layer.clone()));
+    }
 
     // ---- Indicateurs de navigation, colonne à droite du six-pack : NAV 1
     // (VOR/ILS avec glide), NAV 2 (VOR), ADF. ----
@@ -842,6 +934,35 @@ fn dir(phi: f32) -> Vec2 {
 }
 
 /// Arc de couronne entre deux angles d'aiguille (zones colorées des cadrans).
+/// Polygone convexe plein (éventail de triangles), points dans le sens trigonométrique.
+fn poly_mesh(pts: &[Vec2]) -> Mesh {
+    use bevy::render::mesh::{Indices, PrimitiveTopology};
+    let pos: Vec<[f32; 3]> = pts.iter().map(|p| [p.x, p.y, 0.0]).collect();
+    let mut idx = Vec::new();
+    for i in 1..pts.len() as u32 - 1 {
+        idx.extend_from_slice(&[0, i, i + 1]);
+    }
+    let n = pos.len();
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 0.0, 1.0]; n])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0, 0.0]; n])
+        .with_inserted_indices(Indices::U32(idx))
+}
+
+/// Aiguille effilée, dans le repère d'un rectangle centré de hauteur `l` :
+/// pointe en +l/2, axe de rotation en −l/2, contrepoids de `queue` px derrière.
+fn aiguille_mesh(l: f32, larg: f32, queue: f32) -> Mesh {
+    let (h, w) = (l / 2.0, larg / 2.0);
+    poly_mesh(&[
+        Vec2::new(-w, -h - queue),
+        Vec2::new(w, -h - queue),
+        Vec2::new(w, h - 2.2 * larg),
+        Vec2::new(0.0, h),
+        Vec2::new(-w, h - 2.2 * larg),
+    ])
+}
+
 fn arc_mesh(r0: f32, r1: f32, phi0: f32, phi1: f32) -> Mesh {
     use bevy::render::mesh::{Indices, PrimitiveTopology};
     const N: u32 = 24;
@@ -1082,6 +1203,10 @@ pub(crate) fn update_instruments(
                 let f = alt.rem_euclid(1000.0) / 1000.0;
                 tr.rotation = Quat::from_rotation_z(-f * TAU);
             }
+            Needle::AltTenThousands => {
+                let f = alt.rem_euclid(100_000.0) / 100_000.0;
+                tr.rotation = Quat::from_rotation_z(-f * TAU);
+            }
             Needle::AltThousands => {
                 let f = alt.rem_euclid(10000.0) / 10000.0;
                 tr.rotation = Quat::from_rotation_z(-f * TAU);
@@ -1264,6 +1389,37 @@ fn cap_compas(nez: Vec3, bas_avion: Vec3, acc: Vec3) -> f32 {
     cap_compas_dip(nez, bas_avion, acc, INCLINAISON_MAG_DEG)
 }
 
+/// Trait de l'échelle de tangage de l'horizon (`deg` au-dessus de l'horizon ;
+/// `demi` = demi-largeur en px, 0 pour la ligne d'horizon qui va d'un bord à l'autre).
+#[derive(Component)]
+pub(crate) struct LigneTangage {
+    deg: f32,
+    demi: f32,
+}
+
+/// Échelle d'inclinaison de l'horizon (tourne avec le roulis).
+#[derive(Component)]
+pub(crate) struct EchelleInclinaison;
+
+/// Pixels par degré de tangage sur l'horizon artificiel.
+const PX_PAR_DEG_TANGAGE: f32 = 2.0;
+
+/// Position (centre) et demi-largeur visible d'un trait de tangage, ou `None`
+/// s'il sort de la fenêtre de l'instrument.
+fn trait_tangage(deg: f32, demi: f32, pitch: f32, roll_deg: f32) -> Option<(Vec2, f32)> {
+    let r = roll_deg.to_radians();
+    let n = Vec2::new(-r.sin(), r.cos());
+    let d = ((deg - pitch) * PX_PAR_DEG_TANGAGE).clamp(-DIAL_R * 2.0, DIAL_R * 2.0);
+    let limite = DIAL_R - 9.0;
+    if demi == 0.0 {
+        // Ligne d'horizon : même butée que les moitiés ciel / sol.
+        let d = (-pitch * PX_PAR_DEG_TANGAGE).clamp(-DIAL_R * 0.9, DIAL_R * 0.9);
+        return Some((n * d, (DIAL_R * DIAL_R - d * d).max(0.0).sqrt()));
+    }
+    // Trait entièrement dans la fenêtre, à l'écart de l'échelle d'inclinaison.
+    (d.hypot(demi) < limite - 8.0).then_some((n * d, demi))
+}
+
 /// Moitié de l'horizon artificiel : `true` = ciel, `false` = sol.
 #[derive(Component)]
 pub(crate) struct AttitudeHalf(bool);
@@ -1321,12 +1477,32 @@ pub(crate) fn update_attitude(
     av: Res<Avionique>,
     mut meshes: ResMut<Assets<Mesh>>,
     q: Query<(&AttitudeHalf, &Mesh2d)>,
+    mut lignes: Query<(&LigneTangage, &mut Transform, &mut Visibility), Without<EchelleInclinaison>>,
+    mut echelle: Query<&mut Transform, With<EchelleInclinaison>>,
 ) {
     let [pitch, roll] = av.horizon;
     for (half, mesh) in &q {
         if let Some(m) = meshes.get_mut(&mesh.0) {
             *m = attitude_half(pitch, roll, half.0);
         }
+    }
+    let rot = Quat::from_rotation_z(roll.to_radians());
+    for (l, mut tr, mut vis) in &mut lignes {
+        match trait_tangage(l.deg, l.demi, pitch, roll) {
+            Some((c, demi)) => {
+                tr.translation.x = c.x;
+                tr.translation.y = c.y;
+                tr.rotation = rot;
+                tr.scale.x = 2.0 * demi;
+                vis.set_if_neq(Visibility::Inherited);
+            }
+            None => {
+                vis.set_if_neq(Visibility::Hidden);
+            }
+        }
+    }
+    for mut tr in &mut echelle {
+        tr.rotation = rot;
     }
 }
 
@@ -1389,6 +1565,12 @@ mod tests {
             assert!(x.abs() + r <= w && y.abs() + r <= h, "{x} {y}");
         }
         assert!(MOTEUR_X[0].abs() + R_DOUBLE + 4.0 <= w);
+        // Les boutons ne touchent aucune lunette.
+        for (b, _) in boutons() {
+            for (c, r) in cadrans() {
+                assert!(b.distance(c) >= r + 6.0 + 9.0 - 2.0, "bouton {b} / cadran {c}");
+            }
+        }
         // Les lunettes 3D (face + 6 px) ne se chevauchent pas.
         let c = cadrans();
         assert_eq!(c.len(), 15);
@@ -1437,6 +1619,23 @@ mod tests {
         let a = Vec3::new(0.0, 1.5, 0.0);
         let c = cap_compas_dip(Vec3::Y, Vec3::Z, a, 65.0);
         assert!(ecart(c - 90.0) < -2.0, "{c}");
+    }
+
+    #[test]
+    fn echelle_de_tangage_suit_l_assiette() {
+        // À plat : le trait +10° est 20 px au-dessus du centre.
+        let (c, demi) = trait_tangage(10.0, 17.0, 0.0, 0.0).unwrap();
+        assert!((c - Vec2::new(0.0, 20.0)).length() < 1e-4 && demi == 17.0);
+        // Nez haut de 10° : il passe au centre ; le trait −20° sort de la fenêtre.
+        let (c, _) = trait_tangage(10.0, 17.0, 10.0, 0.0).unwrap();
+        assert!(c.length() < 1e-4);
+        assert!(trait_tangage(-20.0, 17.0, 15.0, 0.0).is_none());
+        // Incliné à droite de 90° : « au-dessus de l'horizon » pointe à gauche.
+        let (c, _) = trait_tangage(10.0, 17.0, 0.0, 90.0).unwrap();
+        assert!((c - Vec2::new(-20.0, 0.0)).length() < 1e-3);
+        // La ligne d'horizon reste dans le cadran et le traverse.
+        let (c, demi) = trait_tangage(0.0, 0.0, 80.0, 0.0).unwrap();
+        assert!(c.length() <= DIAL_R * 0.9 + 1e-3 && demi > 0.0);
     }
 
     #[test]

@@ -15,7 +15,7 @@ use bevy::prelude::*;
 
 use crate::aircraft_view::AircraftRoot;
 use crate::flight::FlightInput;
-use crate::instruments::{cadrans, PanelImage, AFFICHEURS, BANDE_H, COMPAS_CENTRE, COMPAS_TAILLE, PANEL_H, PANEL_W, TEXTURE_H};
+use crate::instruments::{boutons, cadrans, PanelImage, AFFICHEURS, BANDE_H, COMPAS_CENTRE, COMPAS_TAILLE, PANEL_H, PANEL_W, TEXTURE_H};
 
 /// Position des yeux du pilote (place gauche), repère avion.
 pub(crate) const EYE: Vec3 = Vec3::new(-0.28, 0.85, -0.55);
@@ -302,6 +302,46 @@ pub(crate) fn setup_cockpit(
                     PickingBehavior::IGNORE,
                 ));
             }
+            // Boutons de réglage et vis de fixation des instruments.
+            let plastique_bouton = materials.add(StandardMaterial {
+                base_color: Color::srgb(0.04, 0.04, 0.045),
+                perceptual_roughness: 0.55,
+                ..default()
+            });
+            let bouton_orange = materials.add(StandardMaterial {
+                base_color: Color::srgb(0.85, 0.42, 0.06),
+                perceptual_roughness: 0.5,
+                ..default()
+            });
+            let acier_vis = materials.add(StandardMaterial {
+                base_color: Color::srgb(0.30, 0.30, 0.31),
+                metallic: 0.8,
+                perceptual_roughness: 0.4,
+                ..default()
+            });
+            let vers_pilote = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+            let m_bouton = meshes.add(Cylinder::new(0.0068, 0.015));
+            let m_jupe = meshes.add(Cylinder::new(0.0082, 0.004));
+            let m_vis = meshes.add(Cylinder::new(0.0019, 0.002));
+            let liste_boutons = boutons();
+            for (c, orange) in &liste_boutons {
+                let centre = SCREEN_POS + Vec3::new(c.x * px, c.y * px, 0.0);
+                let mat_b = if *orange { bouton_orange.clone() } else { plastique_bouton.clone() };
+                p.spawn((Mesh3d(m_jupe.clone()), MeshMaterial3d(plastique_bouton.clone()), Transform::from_translation(centre + Vec3::Z * 0.002).with_rotation(vers_pilote), PickingBehavior::IGNORE));
+                p.spawn((Mesh3d(m_bouton.clone()), MeshMaterial3d(mat_b), Transform::from_translation(centre + Vec3::Z * 0.010).with_rotation(vers_pilote), PickingBehavior::IGNORE));
+            }
+            for (c, r) in cadrans() {
+                let d = (r + 15.0) / std::f32::consts::SQRT_2;
+                for (sx, sy) in [(-1.0_f32, -1.0_f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                    let v = c + Vec2::new(sx * d, sy * d);
+                    // Pas de vis sous un bouton.
+                    if liste_boutons.iter().any(|(b, _)| b.distance(v) < 16.0) {
+                        continue;
+                    }
+                    let centre = SCREEN_POS + Vec3::new(v.x * px, v.y * px, 0.0015);
+                    p.spawn((Mesh3d(m_vis.clone()), MeshMaterial3d(acier_vis.clone()), Transform::from_translation(centre).with_rotation(vers_pilote), NotShadowCaster, PickingBehavior::IGNORE));
+                }
+            }
             // Compas magnétique : la bande dessinée avec les instruments, vue
             // dans la fenêtre du boîtier posé sur l'auvent.
             p.spawn((
@@ -473,6 +513,16 @@ pub(crate) fn update_head_look(
     }
 }
 
+/// Outil de dev : `ACADEMIE_ORBITE=cap,site,distance` (°, °, m) place la vue
+/// extérieure autour de l'avion (captures du modèle).
+fn orbite_dev() -> Option<[f32; 3]> {
+    static O: std::sync::OnceLock<Option<[f32; 3]>> = std::sync::OnceLock::new();
+    *O.get_or_init(|| {
+        let v: Vec<f32> = std::env::var("ACADEMIE_ORBITE").ok()?.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+        <[f32; 3]>::try_from(v).ok()
+    })
+}
+
 /// Caméra : vue cockpit (yeux du pilote) ou poursuite extérieure.
 pub(crate) fn place_camera(
     input: &FlightInput,
@@ -504,6 +554,13 @@ pub(crate) fn place_camera(
     } else {
         let fwd = rot * Vec3::NEG_Z;
         let up = rot * Vec3::Y;
+        if let Some([cap, site, dist]) = orbite_dev() {
+            // Outil de capture : caméra autour de l'avion (cap 0 = derrière).
+            let d = rot * (Quat::from_rotation_y(cap.to_radians()) * Quat::from_rotation_x(-site.to_radians()) * Vec3::Z);
+            t.translation = pos + d * dist;
+            t.look_at(pos, up);
+            return;
+        }
         // Poursuite rapprochée : l'avion occupe une bonne part de l'écran.
         t.translation = pos - fwd * 16.0 + up * 4.5;
         t.look_at(pos + fwd * 5.0, up);

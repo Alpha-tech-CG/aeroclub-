@@ -15,13 +15,13 @@ use bevy::prelude::*;
 
 use crate::aircraft_view::AircraftRoot;
 use crate::flight::FlightInput;
-use crate::instruments::{PanelImage, BANDE_H, COMPAS_CENTRE, COMPAS_TAILLE, PANEL_H, PANEL_W, TEXTURE_H};
+use crate::instruments::{PanelImage, AFFICHEURS, BANDE_H, COMPAS_CENTRE, COMPAS_TAILLE, PANEL_H, PANEL_W, TEXTURE_H};
 
 /// Position des yeux du pilote (place gauche), repère avion.
 pub(crate) const EYE: Vec3 = Vec3::new(-0.28, 0.85, -0.55);
 /// Écran des instruments sur le tableau : centre et largeur (m). Largeur
 /// choisie pour des cadrans de taille réelle (3 1/8", ~8 cm de lunette).
-const SCREEN_POS: Vec3 = Vec3::new(-0.165, 0.535, -1.222);
+const SCREEN_POS: Vec3 = Vec3::new(-0.299, 0.57, -1.222);
 const SCREEN_W: f32 = 0.58;
 /// Fenêtre du compas magnétique sur l'auvent (`cockpit_c172.py`) : centre, taille (m).
 const COMPAS_POS: Vec3 = Vec3::new(0.0, 0.86, -1.2055);
@@ -169,15 +169,15 @@ pub(crate) fn setup_cockpit(
             // Plancher.
             p.spawn((Mesh3d(cube_t.clone()), MeshMaterial3d(moquette.clone()), boxed(Vec3::new(0.0, 0.05, -0.6), Vec3::new(1.2, 0.04, 1.6))));
             // Manette des gaz (tige chromée + gros bouton noir) et levier de volets.
-            let base_gaz = Vec3::new(0.0, 0.32, -1.30);
+            let base_gaz = Vec3::new(0.014, 0.335, -1.30);
             p.spawn((Transform::from_translation(base_gaz), Visibility::default(), ManetteGaz { base: base_gaz }))
                 .with_children(|g| {
                     g.spawn((Mesh3d(meshes.add(Cylinder::new(0.005, 0.16))), MeshMaterial3d(metal.clone()),
                         Transform::from_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2))));
-                    g.spawn((Mesh3d(meshes.add(Cylinder::new(0.034, 0.03))), MeshMaterial3d(dark.clone()),
+                    g.spawn((Mesh3d(meshes.add(Cylinder::new(0.028, 0.03))), MeshMaterial3d(metal.clone()),
                         Transform::from_xyz(0.0, 0.0, 0.08).with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2))));
                 });
-            let base_volets = Vec3::new(0.40, 0.39, -1.225);
+            let base_volets = Vec3::new(0.265, 0.36, -1.225);
             p.spawn((Transform::from_translation(base_volets), Visibility::default(), LevierVolets { base: base_volets }))
                 .with_children(|v| {
                     v.spawn((Mesh3d(cube.clone()), MeshMaterial3d(paint.clone()), boxed(Vec3::new(0.0, 0.0, 0.02), Vec3::new(0.05, 0.03, 0.04))));
@@ -234,15 +234,24 @@ pub(crate) fn setup_cockpit(
             // Compas magnétique : la bande dessinée avec les instruments, vue
             // dans la fenêtre du boîtier posé sur l'auvent.
             p.spawn((
-                Mesh3d(meshes.add(maillage_compas())),
-                MeshMaterial3d(screen_compas),
+                Mesh3d(meshes.add(maillage_bande(COMPAS_CENTRE, COMPAS_TAILLE, COMPAS_W))),
+                MeshMaterial3d(screen_compas.clone()),
                 Transform::from_translation(COMPAS_POS),
                 NotShadowCaster,
             ));
+            // Afficheurs des radios (fréquences, transpondeur…) sur leurs appareils.
+            for a in &AFFICHEURS {
+                p.spawn((
+                    Mesh3d(meshes.add(maillage_bande(a.centre, a.taille, a.largeur))),
+                    MeshMaterial3d(screen_compas.clone()),
+                    Transform::from_translation(a.pos),
+                    NotShadowCaster,
+                ));
+            }
             // Deux manches : colonne + volant (pivotent avec les ailerons,
             // avancent/reculent avec la profondeur).
             for x in [EYE.x, -EYE.x] {
-                let base = Vec3::new(x, 0.355, -1.09);
+                let base = Vec3::new(x, 0.40, -1.09);
                 let mut y = p.spawn((Transform::from_translation(base), Visibility::default(), Yoke { base }));
                 if modele_manche {
                     y.with_children(|y| {
@@ -314,17 +323,17 @@ fn maillage_tableau(w: f32) -> Mesh {
     m
 }
 
-/// Rectangle de la fenêtre du compas, avec les UV de la bande du compas dans
-/// la texture des instruments.
-fn maillage_compas() -> Mesh {
+/// Rectangle de `largeur` m montrant la zone (`centre`, `taille`, px) de la
+/// bande du haut de la texture des instruments (compas, afficheurs radio).
+fn maillage_bande(centre: Vec2, taille: Vec2, largeur: f32) -> Mesh {
     use bevy::render::mesh::VertexAttributeValues;
-    let h = COMPAS_W * COMPAS_TAILLE.y / COMPAS_TAILLE.x;
-    let mut m = Mesh::from(Rectangle::new(COMPAS_W, h));
-    let u0 = (COMPAS_CENTRE.x - COMPAS_TAILLE.x / 2.0) / PANEL_W + 0.5;
-    let u1 = (COMPAS_CENTRE.x + COMPAS_TAILLE.x / 2.0) / PANEL_W + 0.5;
+    let h = largeur * taille.y / taille.x;
+    let mut m = Mesh::from(Rectangle::new(largeur, h));
+    let u0 = (centre.x - taille.x / 2.0) / PANEL_W + 0.5;
+    let u1 = (centre.x + taille.x / 2.0) / PANEL_W + 0.5;
     // y relatif au centre du tableau ; le haut de la texture est à PANEL_H/2 + BANDE_H.
     let v = |y: f32| (PANEL_H / 2.0 + BANDE_H - y) / TEXTURE_H;
-    let (v0, v1) = (v(COMPAS_CENTRE.y + COMPAS_TAILLE.y / 2.0), v(COMPAS_CENTRE.y - COMPAS_TAILLE.y / 2.0));
+    let (v0, v1) = (v(centre.y + taille.y / 2.0), v(centre.y - taille.y / 2.0));
     if let Some(VertexAttributeValues::Float32x2(uv)) = m.attribute_mut(Mesh::ATTRIBUTE_UV_0) {
         for t in uv.iter_mut() {
             *t = [u0 + t[0] * (u1 - u0), v0 + t[1] * (v1 - v0)];

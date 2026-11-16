@@ -168,85 +168,128 @@ def boutons(x0, z, n, pas, r, nom, y=None):
         cyl(x0 + k * pas, (YF - 0.008) if y is None else y, z, r, 0.012, nom, n=10)
 
 
+def interrupteur(x, z, nom="chrome"):
+    """Interrupteur à levier (« bat-handle ») : embase noire + levier incliné."""
+    cyl(x, YF - 0.006, z, 0.007, 0.008, "noir", n=12)
+    ob = cyl(x, YF - 0.018, z + 0.004, 0.0028, 0.022, nom, n=8)
+    ob.rotation_euler = (math.pi / 2 + 0.35, 0, 0)
+
+
+def disjoncteur(x, z):
+    cyl(x, YF - 0.006, z, 0.0065, 0.008, "noir", n=12)
+    cyl(x, YF - 0.012, z, 0.0045, 0.006, "gris_clair", n=12)
+
+
 def cockpit():
+    """Disposition d'un tableau de C172S (relevée sur une vue de face) :
+    six-pack, colonne NAV/ADF et jauges moteur dessinés par le jeu (zone
+    x ∈ [-0,59 ; -0,01], z ∈ [0,40 ; 0,74]) ; ici tout le reste."""
     # Tableau gris clair.
     plaque(profil_tableau(LARG, Z0, Z1, 0.16), YF, YF + 0.05, "tableau")
     # Gros cadre noir arrondi (auvent compris) qui entoure tout le tableau.
     ext = profil_tableau(LARG + 0.12, Z0 - 0.05, Z1 + 0.07, 0.24)
     inte = profil_tableau(LARG - 0.01, Z0 - 0.005, Z1 - 0.005, 0.155)
     cadre(ext, inte, YF - 0.07, YF + 0.32, "noir_mat")
-    # Bande basse noire (interrupteurs, manettes).
-    boite(0.0, YF - 0.004, Z0 + 0.045, LARG - 0.02, 0.012, 0.09, "bande")
     # Vis du tableau.
-    for x in (-0.56, 0.14, 0.41, 0.56):
-        for z in (0.40, 0.70):
-            cyl(x, YF - 0.006, z, 0.005, 0.006, "vis", n=8)
+    for x, z in ((-0.56, 0.72), (-0.005, 0.72), (0.56, 0.60), (-0.005, 0.40), (0.56, 0.40), (0.21, 0.72)):
+        cyl(x, YF - 0.006, z, 0.005, 0.006, "vis", n=8)
 
-    # ---- Pile radio (centre droit) ----
-    xr, lr = 0.27, 0.24
-    # GPS : grand écran, boutons de part et d'autre, molettes.
-    z = 0.665
-    boite(xr, YF - 0.014, z, lr, 0.028, 0.085, "radio", biseau=0.003)
-    boite(xr, YF - 0.03, z + 0.004, 0.12, 0.004, 0.06, "lcd_gps")
-    boutons(xr - 0.105, z + 0.025, 2, 0.0, 0.006, "gris_clair", YF - 0.03)
-    for dz in (0.025, 0.0, -0.025):
-        cyl(xr - 0.095, YF - 0.03, z + dz, 0.005, 0.012, "gris_clair", n=8)
-        cyl(xr + 0.095, YF - 0.03, z + dz, 0.005, 0.012, "gris_clair", n=8)
-    cyl(xr + 0.095, YF - 0.035, z - 0.03, 0.011, 0.02, "noir", n=14)
-    # Boîte de mélange audio : deux rangées de petits boutons.
-    z = 0.605
-    boite(xr, YF - 0.012, z, lr, 0.024, 0.03, "radio", biseau=0.002)
-    for dz in (0.007, -0.007):
-        for k in range(10):
-            boite(xr - 0.095 + k * 0.021, YF - 0.026, z + dz, 0.014, 0.006, 0.008, "gris_clair")
-    # NAV/COM, ADF, transpondeur, pilote auto : deux afficheurs par appareil.
-    for k, (g, d) in enumerate([("led_verte", "led_verte"), ("led_verte", "led_verte"),
-                                 ("led_ambre", "led_ambre"), ("led_ambre", None), ("led_ambre", None)]):
-        z = 0.555 - k * 0.046
-        boite(xr, YF - 0.012, z, lr, 0.024, 0.042, "radio", biseau=0.002)
-        boite(xr - 0.06, YF - 0.026, z + 0.006, 0.075, 0.004, 0.015, g)
-        if d:
-            boite(xr + 0.035, YF - 0.026, z + 0.006, 0.075, 0.004, 0.015, d)
-        for bx in (xr - 0.095, xr - 0.03, xr + 0.02):
-            boite(bx, YF - 0.026, z - 0.012, 0.012, 0.006, 0.007, "gris_clair")
-        cyl(xr + 0.095, YF - 0.034, z - 0.002, 0.012, 0.018, "noir", n=14)
-        cyl(xr + 0.095, YF - 0.045, z - 0.002, 0.007, 0.01, "noir", n=12)
-
-    # ---- Partie droite ----
-    # (Montre, cadrans moteur, dépression et ampèremètre : dessinés et animés
-    # par le jeu sur le tableau d'instruments, à gauche et à droite du six-pack.)
-    # Aérateur rond, ELT.
-    cyl(0.48, YF - 0.012, 0.43, 0.032, 0.024, "noir", n=24, biseau=0.004)
-    cyl(0.48, YF - 0.026, 0.43, 0.02, 0.008, "vis", n=20)
-    boite(0.56, YF - 0.008, 0.43, 0.03, 0.012, 0.045, "noir")
-
-    # ---- Rangée basse ----
-    # Clé de magnétos, master rouge (double), interrupteurs blancs.
-    cyl(-0.53, YF - 0.02, Z0 + 0.045, 0.022, 0.02, "chrome", n=20)
-    boite(-0.53, YF - 0.035, Z0 + 0.045, 0.006, 0.02, 0.03, "noir")
-    for dx in (-0.47, -0.445):
-        boite(dx, YF - 0.02, Z0 + 0.045, 0.022, 0.03, 0.05, "rouge", biseau=0.003)
+    # ---- Pile radio (x ≈ 0 à 0,19) : audio, GPS, NAV/COM 1 et 2, ADF,
+    # transpondeur, pilote automatique. Les afficheurs (fréquences…) sont
+    # dessinés par le jeu sur des fenêtres posées devant ces faces. ----
+    xr, lr = 0.095, 0.198
+    # Boîte de mélange audio.
+    z = 0.7185
+    boite(xr, YF - 0.012, z, lr, 0.024, 0.035, "radio", biseau=0.002)
     for k in range(9):
-        x = -0.40 + k * 0.035
-        boite(x, YF - 0.012, Z0 + 0.045, 0.022, 0.012, 0.04, "noir")
-        boite(x, YF - 0.024, Z0 + 0.05, 0.016, 0.012, 0.022, "blanc", biseau=0.002)
-    # Réchauffage carburateur (gris), mixture (rouge, cannelée), aérateurs.
-    cyl(-0.06, YF - 0.05, Z0 + 0.05, 0.004, 0.08, "chrome", n=8)
-    cyl(-0.06, YF - 0.09, Z0 + 0.05, 0.022, 0.018, "gris_clair", n=14, biseau=0.003)
-    cyl(0.10, YF - 0.06, Z0 + 0.05, 0.004, 0.1, "chrome", n=8)
-    cyl(0.10, YF - 0.11, Z0 + 0.05, 0.03, 0.03, "rouge", n=16, biseau=0.004)
-    for x in (0.50, 0.55):
-        cyl(x, YF - 0.03, Z0 + 0.045, 0.016, 0.03, "blanc", n=16, biseau=0.003)
-    # Disjoncteurs (rangée de petits boutons noirs).
-    boutons(0.16, Z0 + 0.065, 8, 0.028, 0.006, "noir")
-    boutons(0.16, Z0 + 0.03, 8, 0.028, 0.006, "noir")
-    # Fente du levier de volets.
-    boite(0.40, YF - 0.006, Z0 + 0.06, 0.02, 0.01, 0.12, "noir")
-    # Console centrale : trim (roue noire), robinet carburant, micro.
-    boite(0.0, YF - 0.12, 0.13, 0.15, 0.22, 0.26, "noir_mat", biseau=0.01)
-    cyl(-0.078, YF - 0.12, 0.16, 0.07, 0.016, "noir", axe="X", n=28)
-    boite(0.0, YF - 0.235, 0.05, 0.10, 0.012, 0.025, "blanc", biseau=0.003)
-    boite(0.03, YF - 0.235, 0.2, 0.025, 0.02, 0.06, "noir")
+        boite(xr - 0.07 + k * 0.016, YF - 0.026, z + 0.006, 0.011, 0.006, 0.007, "gris_clair")
+        boite(xr - 0.07 + k * 0.016, YF - 0.026, z - 0.008, 0.011, 0.006, 0.007, "gris_clair")
+    cyl(xr + 0.085, YF - 0.03, z, 0.009, 0.014, "noir", n=14)
+    # GPS : grand écran, boutons de part et d'autre, molettes.
+    z = 0.6655
+    boite(xr, YF - 0.014, z, lr, 0.028, 0.057, "radio", biseau=0.003)
+    boite(xr - 0.005, YF - 0.03, z + 0.004, 0.11, 0.004, 0.04, "lcd_gps")
+    for dz in (0.015, 0.0, -0.015):
+        cyl(xr - 0.08, YF - 0.03, z + dz, 0.005, 0.012, "gris_clair", n=8)
+    cyl(xr + 0.08, YF - 0.035, z - 0.012, 0.011, 0.02, "noir", n=14)
+    for k in range(8):
+        boite(xr - 0.05 + k * 0.014, YF - 0.03, z - 0.022, 0.01, 0.006, 0.006, "gris_clair")
+    # NAV/COM 1 et 2 : afficheur en haut, boutons et molettes doubles dessous.
+    for z, zaff in ((0.601, 0.612), (0.5425, 0.553)):
+        boite(xr, YF - 0.012, z, lr, 0.024, 0.054, "radio", biseau=0.002)
+        for bx in (xr - 0.08, xr - 0.02, xr + 0.03):
+            boite(bx, YF - 0.026, zaff - 0.026, 0.012, 0.006, 0.008, "gris_clair")
+        for bx in (xr - 0.045, xr + 0.075):
+            cyl(bx, YF - 0.034, zaff - 0.026, 0.011, 0.018, "noir", n=14)
+            cyl(bx, YF - 0.045, zaff - 0.026, 0.007, 0.01, "noir", n=12)
+    # ADF, transpondeur, pilote auto : afficheur à gauche, commandes à droite.
+    for z in (0.489, 0.4455, 0.40):
+        boite(xr, YF - 0.012, z, lr, 0.024, 0.039, "radio", biseau=0.002)
+        cyl(xr + 0.075, YF - 0.034, z, 0.011, 0.018, "noir", n=14)
+        for k in range(3):
+            boite(xr - 0.05 + k * 0.03, YF - 0.026, z - 0.014, 0.012, 0.006, 0.006, "gris_clair")
+
+    # ---- Partie droite : interrupteur de l'ELT, horamètre. ----
+    boite(0.509, YF - 0.006, 0.678, 0.034, 0.012, 0.03, "noir", biseau=0.002)
+    boite(0.509, YF - 0.016, 0.678, 0.012, 0.01, 0.012, "blanc")
+    boite(0.509, YF - 0.006, 0.634, 0.055, 0.012, 0.022, "noir", biseau=0.002)
+    boite(0.509, YF - 0.013, 0.634, 0.04, 0.003, 0.01, "blanc")
+
+    # ---- Sous les jauges moteur : rangée de disjoncteurs de l'avionique. ----
+    boite(-0.448, YF - 0.003, 0.428, 0.275, 0.006, 0.034, "bande", biseau=0.002)
+    for k in range(7):
+        disjoncteur(-0.555 + k * 0.035, 0.425)
+    # Passages des colonnes de manche.
+    for x in (-0.278, 0.281):
+        cyl(x, YF - 0.003, 0.459, 0.036, 0.006, "noir_mat", n=28)
+        cyl(x, YF - 0.006, 0.459, 0.022, 0.006, "noir", n=24)
+
+    # ---- Tableau inférieur (bande noire, z 0,27 à 0,38). ----
+    boite(0.0, YF - 0.004, Z0 + 0.055, LARG - 0.02, 0.012, 0.11, "bande")
+    # Clé de magnétos (OFF R L BOTH START) et master séparé ALT / BAT (rouge).
+    cyl(-0.54, YF - 0.012, 0.335, 0.024, 0.008, "chrome", n=24)
+    cyl(-0.54, YF - 0.02, 0.335, 0.012, 0.012, "noir", n=16)
+    boite(-0.54, YF - 0.034, 0.335, 0.006, 0.022, 0.03, "chrome")
+    for dx in (-0.492, -0.474):
+        boite(dx, YF - 0.016, 0.322, 0.016, 0.022, 0.05, "rouge", biseau=0.003)
+    # Disjoncteurs (volets, instruments, bus avionique, bille-aiguille, éclairage).
+    for k in range(6):
+        disjoncteur(-0.445 + k * 0.0285, 0.356)
+    # Interrupteurs : pompe, anticollision, phare, roulage, navigation, strobe, réchauffage Pitot.
+    for k in range(7):
+        interrupteur(-0.445 + k * 0.0285, 0.305)
+    # Master avionique (double bascule).
+    for dx in (-0.25, -0.236):
+        boite(dx, YF - 0.012, 0.33, 0.012, 0.016, 0.034, "blanc", biseau=0.002)
+    # Alarme alternateur, avertisseur.
+    disjoncteur(-0.20, 0.356)
+    disjoncteur(-0.17, 0.356)
+    # Rhéostats d'éclairage du tableau.
+    for z in (0.355, 0.31):
+        cyl(-0.069, YF - 0.016, z, 0.011, 0.016, "gris_clair", n=18, biseau=0.002)
+    # (Manette des gaz : animée par le jeu, x = 0,014.)  Mixture : rouge cannelée.
+    cyl(0.108, YF - 0.035, 0.335, 0.004, 0.06, "chrome", n=8)
+    cyl(0.108, YF - 0.065, 0.335, 0.028, 0.026, "rouge", n=20, biseau=0.004)
+    # Air de statique de secours (petit bouton noir).
+    cyl(0.062, YF - 0.012, 0.284, 0.007, 0.014, "noir", n=12)
+    # Volets : fente + index 0 / 10 / 20 / 30° (le levier est animé par le jeu).
+    boite(0.265, YF - 0.006, 0.318, 0.018, 0.01, 0.10, "noir")
+    for k in range(4):
+        boite(0.243, YF - 0.008, 0.36 - k * 0.03, 0.012, 0.004, 0.003, "blanc")
+    # Air cabine (deux tirettes).
+    for z in (0.348, 0.30):
+        cyl(0.377, YF - 0.025, z, 0.016, 0.03, "gris_clair", n=18, biseau=0.003)
+
+    # ---- Piédestal central : trim de profondeur, coupe-carburant, micro ;
+    # sélecteur carburant au plancher. ----
+    boite(-0.005, YF - 0.06, 0.165, 0.20, 0.12, 0.21, "bande", biseau=0.008)
+    cyl(-0.066, YF - 0.115, 0.185, 0.055, 0.016, "noir", axe="X", n=32)
+    boite(-0.085, YF - 0.122, 0.185, 0.006, 0.004, 0.09, "blanc")  # index de trim
+    cyl(0.07, YF - 0.13, 0.13, 0.013, 0.02, "rouge", n=16, biseau=0.002)  # coupe-carburant
+    boite(0.06, YF - 0.13, 0.215, 0.022, 0.016, 0.055, "noir", biseau=0.004)  # micro
+    boite(-0.01, YF - 0.29, 0.074, 0.18, 0.14, 0.006, "bande")
+    boite(-0.01, YF - 0.29, 0.088, 0.11, 0.02, 0.014, "blanc", biseau=0.004)  # sélecteur (BOTH)
+    cyl(-0.01, YF - 0.29, 0.081, 0.012, 0.012, "chrome", axe="Z", n=12)
     # Compas magnétique sur l'auvent.
     boite(0.0, YF + 0.0, Z1 + 0.10, 0.07, 0.06, 0.07, "noir", biseau=0.01)
     boite(0.0, YF - 0.032, Z1 + 0.10, 0.05, 0.004, 0.025, "blanc")

@@ -100,6 +100,8 @@ pub(crate) struct FlightInput {
     /// Sélecteur OBS du NAV 2 et repère de cap en cours de rotation (+1 / -1).
     pub(crate) obs_cmd: f32,
     pub(crate) bug_cmd: f32,
+    /// Rose de l'ADF en cours de rotation (+1 / -1).
+    pub(crate) adf_cmd: f32,
 }
 
 impl Default for FlightInput {
@@ -119,6 +121,7 @@ impl Default for FlightInput {
             qnh_cmd: 0.0,
             obs_cmd: 0.0,
             bug_cmd: 0.0,
+            adf_cmd: 0.0,
         }
     }
 }

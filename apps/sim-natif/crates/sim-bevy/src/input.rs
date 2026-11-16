@@ -59,6 +59,8 @@ enum Action {
     ObsMoins,
     CapPlus,
     CapMoins,
+    AdfPlus,
+    AdfMoins,
     Command(SimCommand),
 }
 
@@ -80,6 +82,8 @@ const ACTIONS: &[(&str, Action, &str, &str)] = &[
     ("obs_moins", Action::ObsMoins, "Semicolon", ""),
     ("repere_cap_plus", Action::CapPlus, "Equal", ""),
     ("repere_cap_moins", Action::CapMoins, "Minus", ""),
+    ("adf_rose_plus", Action::AdfPlus, "Digit0", ""),
+    ("adf_rose_moins", Action::AdfMoins, "Digit9", ""),
     ("volets", Action::Command(SimCommand::FlapsCycle), "KeyF", "East"),
     ("train", Action::Command(SimCommand::GearToggle), "KeyG", "West"),
     ("frein_parking", Action::Command(SimCommand::ParkingToggle), "Space", "Select"),
@@ -433,6 +437,7 @@ pub(crate) fn read_input(
     input.qnh_cmd = (held(Action::QnhPlus) as i32 - held(Action::QnhMoins) as i32) as f32;
     input.obs_cmd = (held(Action::ObsPlus) as i32 - held(Action::ObsMoins) as i32) as f32;
     input.bug_cmd = (held(Action::CapPlus) as i32 - held(Action::CapMoins) as i32) as f32;
+    input.adf_cmd = (held(Action::AdfPlus) as i32 - held(Action::AdfMoins) as i32) as f32;
 
     for c in pressed {
         commands.send(c);

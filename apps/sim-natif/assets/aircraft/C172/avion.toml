@@ -8,7 +8,7 @@ code = "C172"
 nom = "Cessna 172 Skyhawk"
 
 [masse]
-masse_kg = 1043.0          # masse à vide + équipage, sans carburant
+masse_kg = 1013.0          # masse à vide + équipage, sans carburant (+ pleins = 1 158 kg, masse max)
 ixx = 1285.0               # inerties (kg·m²) : roulis, tangage, lacet
 iyy = 1825.0
 izz = 2667.0
@@ -51,8 +51,11 @@ cn_dr = -0.0657
 cn_da = -0.053
 
 [moteur]                    # hélice à pas fixe : poussée qui décroît avec la vitesse
-poussee_max_n = 3000.0
-vitesse_poussee_nulle_ms = 120.0
+# Recalé sur le manuel du C172S : T = Tmax·(1 - (v/v0)^3), poussée presque
+# constante au décollage puis chute vers la vitesse max (hélice à pas fixe).
+poussee_max_n = 2300.0
+vitesse_poussee_nulle_ms = 91.0
+exposant_poussee = 3.0
 surface_disque_helice_m2 = 2.84   # hélice Ø 1,90 m
 trainee_moulinet = 0.15         # hélice en moulinet (gaz réduits, moteur coupé)
 
@@ -66,9 +69,9 @@ points = [[1.1, 0.0, 1.5], [-0.5, -1.2, 1.5], [-0.5, 1.2, 1.5]]
 raideur_n_m = 150000.0
 amortissement_ns_m = 12000.0
 frottement_roulement = 0.04
-frottement_freinage = 0.5
+frottement_freinage = 0.15
 frottement_lateral = 0.8
 
 [carburant]
-capacite_l = 160.0
+capacite_l = 201.0         # 53 gal US utilisables (C172S)
 consommation_plein_gaz_lph = 38.0

@@ -65,6 +65,12 @@ pub const METERS_PER_HPA: f32 = 8.23;
 /// Pression standard (hPa) au niveau de la mer (atmosphère ISA).
 pub const QNH_STANDARD: f32 = 1013.25;
 
+// Réglages du C172 recalés sur le manuel (aussi dans assets/aircraft/C172/avion.toml).
+const THRUST_MAX_C172: f32 = 2300.0;
+const THRUST_V0_C172: f32 = 91.0;
+const THRUST_EXP_C172: f32 = 3.0;
+const MU_BRAKE_C172: f32 = 0.15;
+
 /// Paramètres physiques et aérodynamiques d'un avion.
 ///
 /// Les valeurs par défaut (`Aircraft::cessna_172`) décrivent un Cessna 172
@@ -110,6 +116,10 @@ pub struct Aircraft {
     // Moteur/hélice : poussée max statique (N) et vitesse où la poussée s'annule.
     pub thrust_max: f32,
     pub thrust_v0: f32,
+    // Forme de la courbe de poussée : T = Tmax·(1 - (v/v0)^n). n = 1 : droite ;
+    // n ≈ 2-3 : hélice à pas fixe (poussée presque constante à basse vitesse,
+    // qui chute vers la vitesse max).
+    pub thrust_exp: f32,
     // Hélice : surface du (des) disque(s) (m²) et coefficient de traînée en
     // moulinet : moteur réduit ou coupé, l'hélice tourne dans le vent et freine.
     pub prop_disk_area: f32,
@@ -133,7 +143,9 @@ impl Aircraft {
     /// Cessna 172 (valeurs approchées, suffisantes pour un vol crédible).
     pub fn cessna_172() -> Self {
         Self {
-            mass: 1043.0,
+            // Sans carburant : 1 013 kg + 201 L (145 kg) = 1 158 kg, la masse
+            // max du C172S (2 550 lb).
+            mass: 1013.0,
             wing_area: 16.2,
             wing_span: 10.9,
             chord: 1.49,
@@ -160,10 +172,11 @@ impl Aircraft {
             cnr: -0.099,
             cn_dr: -0.0657,
             cn_da: -0.053,
-            thrust_max: 3000.0,
-            // Recalé le 12/11/2026 sur les vols de référence (était 160) :
-            // montée ≈ 730 ft/min, vitesse max ≈ 125 kt.
-            thrust_v0: 120.0,
+            // Recalé sur le manuel du C172S (16/11/2026) : roulage 293 m,
+            // montée 730 ft/min, vitesse max 126 kt (voir tests/vols_de_reference.rs).
+            thrust_max: THRUST_MAX_C172,
+            thrust_v0: THRUST_V0_C172,
+            thrust_exp: THRUST_EXP_C172,
             prop_disk_area: 2.84, // hélice Ø 1,90 m
             windmill_cd: 0.15,
             flap_cl: 0.9,
@@ -176,9 +189,9 @@ impl Aircraft {
             gear_k: 150000.0,
             gear_c: 12000.0,
             mu_roll: 0.04,
-            mu_brake: 0.5,
+            mu_brake: MU_BRAKE_C172,
             mu_side: 0.8,
-            fuel_capacity_l: 160.0,
+            fuel_capacity_l: 201.0, // 53 gal US utilisables (C172S)
             fuel_burn_lph: 38.0,
         }
     }
@@ -198,6 +211,8 @@ impl Aircraft {
             k: 0.058,
             thrust_max: 2500.0,
             thrust_v0: 105.0, // × 0,75 comme le C172 (était 140)
+            thrust_exp: 1.0,
+            mu_brake: 0.5,
             prop_disk_area: 2.78, // hélice Ø 1,88 m
             flap_cl: 0.85,
             flap_cd: 0.09,
@@ -225,6 +240,8 @@ impl Aircraft {
             k: 0.045,
             thrust_max: 2800.0,
             thrust_v0: 158.0, // × 0,75 comme le C172 (était 210)
+            thrust_exp: 1.0,
+            mu_brake: 0.5,
             prop_disk_area: 2.54, // hélice Ø 1,80 m
             flap_cl: 0.8,
             flap_cd: 0.07,
@@ -1121,7 +1138,7 @@ impl Simulation {
         let puissance = engine_power * magnetos.power() * mixture_power(mixture);
         let sigma = rho / air_density(0.0);
         let thrust = if running {
-            puissance * c.throttle * ac.thrust_max * sigma * (1.0 - (v / ac.thrust_v0)).clamp(0.0, 1.0)
+            puissance * c.throttle * ac.thrust_max * sigma * (1.0 - (v.max(0.0) / ac.thrust_v0).powf(ac.thrust_exp)).clamp(0.0, 1.0)
         } else {
             0.0
         };
@@ -1817,7 +1834,8 @@ mod tests {
             sim.step(1.0 / 120.0, c);
         }
         let [l, r] = sim.fuel_tanks;
-        assert!(l < 80.0 && (r - 80.0).abs() < 1e-3, "gauche {l}, droit {r}");
+        let plein = sim.aircraft.fuel_capacity_l / 2.0;
+        assert!(l < plein && (r - plein).abs() < 1e-3, "gauche {l}, droit {r}");
         // En BOTH, les deux baissent autant.
         sim.refuel();
         sim.set_fuel_selector(FuelSelector::Both);
@@ -1825,7 +1843,7 @@ mod tests {
             sim.step(1.0 / 120.0, c);
         }
         let [l, r] = sim.fuel_tanks;
-        assert!(l < 80.0 && (l - r).abs() < 1e-3, "gauche {l}, droit {r}");
+        assert!(l < plein && (l - r).abs() < 1e-3, "gauche {l}, droit {r}");
         assert!((sim.fuel_l() - (l + r)).abs() < 1e-3);
     }
 

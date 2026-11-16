@@ -124,6 +124,9 @@ struct Lacet {
 struct Moteur {
     poussee_max_n: f32,
     vitesse_poussee_nulle_ms: f32,
+    /// Exposant de la courbe de poussée (1 = droite, ≈ 3 = hélice à pas fixe).
+    #[serde(default = "exposant_defaut")]
+    exposant_poussee: f32,
     /// Surface totale du (des) disque(s) d'hélice (m²) : π·(Ø/2)² par hélice.
     #[serde(default = "disque_defaut")]
     surface_disque_helice_m2: f32,
@@ -134,6 +137,10 @@ struct Moteur {
 
 fn disque_defaut() -> f32 {
     2.84
+}
+
+fn exposant_defaut() -> f32 {
+    1.0
 }
 
 fn moulinet_defaut() -> f32 {
@@ -202,6 +209,7 @@ impl Aircraft {
             cn_da: f.lacet.cn_da,
             thrust_max: f.moteur.poussee_max_n,
             thrust_v0: f.moteur.vitesse_poussee_nulle_ms,
+            thrust_exp: f.moteur.exposant_poussee,
             prop_disk_area: f.moteur.surface_disque_helice_m2,
             windmill_cd: f.moteur.trainee_moulinet,
             flap_cl: f.volets.gain_cl,
@@ -231,6 +239,7 @@ impl Aircraft {
             ("izz", self.izz),
             ("poussee_max_n", self.thrust_max),
             ("vitesse_poussee_nulle_ms", self.thrust_v0),
+            ("exposant_poussee", self.thrust_exp),
             ("raideur_n_m", self.gear_k),
             ("capacite_l", self.fuel_capacity_l),
         ];
@@ -299,7 +308,7 @@ mod tests {
 
     #[test]
     fn valeur_absurde_refusee() {
-        let bad = C172.replace("masse_kg = 1043.0", "masse_kg = -5.0");
+        let bad = C172.replace("masse_kg = 1013.0", "masse_kg = -5.0");
         let err = Aircraft::from_toml(&bad).unwrap_err();
         assert!(err.contains("masse_kg"), "{err}");
     }

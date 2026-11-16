@@ -214,8 +214,9 @@ pub(crate) fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> Color {
 pub(crate) fn setup_world(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
     tex: Res<Textures>,
+    mut sols: ResMut<Assets<crate::sol_detail::MatSol>>,
+    detail: Res<crate::sol_detail::Detail>,
 ) {
     // Soleil.
     commands.spawn((
@@ -227,13 +228,14 @@ pub(crate) fn setup_world(
     // Terrain en relief : image satellite Sentinel-2 si elle est installée,
     // sinon couleurs par sommet × texture de savane répétée.
     let satellite = tex.sol.as_ref().map(|(h, _)| h.clone());
-    let terrain_mat = materials.add(StandardMaterial {
+    // + texture de détail près de la caméra (`sol_detail`).
+    let terrain_mat = sols.add(detail.sol(StandardMaterial {
         base_color: Color::WHITE,
         base_color_channel: if satellite.is_some() { bevy::pbr::UvChannel::Uv0 } else { bevy::pbr::UvChannel::Uv1 },
         base_color_texture: Some(satellite.clone().unwrap_or_else(|| tex.grass.clone())),
         perceptual_roughness: 0.95,
         ..default()
-    });
+    }));
     // Relief en tuiles de ~3 km : le moteur n'envoie au GPU que les tuiles
     // dans le champ de la caméra (un seul maillage de 540 000 triangles était
     // toujours dessiné en entier).

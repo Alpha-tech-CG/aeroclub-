@@ -181,6 +181,8 @@ pub(crate) fn maj_hd(
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut sols: ResMut<Assets<crate::sol_detail::MatSol>>,
+    detail: Res<crate::sol_detail::Detail>,
     cam: Query<&GlobalTransform, With<ChaseCam>>,
 ) {
     let Ok(cam) = cam.get_single() else { return };
@@ -227,8 +229,10 @@ pub(crate) fn maj_hd(
             reflectance: 0.2,
             ..default()
         });
+        // Le sol reçoit le détail ; `mat` (standard) reste pour les toits.
+        let sol = sols.add(detail.sol(materials.get(&mat).cloned().unwrap_or_default()));
         let e = commands
-            .spawn((Mesh3d(meshes.add(maillage_sol(k.0, k.1, t))), MeshMaterial3d(mat.clone()), SolHd, NotShadowCaster))
+            .spawn((Mesh3d(meshes.add(maillage_sol(k.0, k.1, t))), MeshMaterial3d(sol), SolHd, NotShadowCaster))
             .id();
         hd.materiaux.insert(k, mat);
         hd.sols.insert(k, e);
@@ -269,12 +273,12 @@ pub(crate) fn maj_hd(
             continue;
         };
         let image = images.add(img);
-        let mat = materials.add(StandardMaterial {
+        let mat = sols.add(detail.sol(StandardMaterial {
             base_color_texture: Some(image.clone()),
             perceptual_roughness: 0.92,
             reflectance: 0.2,
             ..default()
-        });
+        }));
         // Même image pour les toits, lue avec leur 2e jeu d'UV (cadrage sous-tuile).
         let toits = materials.add(StandardMaterial {
             base_color_texture: Some(image),

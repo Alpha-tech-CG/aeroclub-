@@ -48,6 +48,7 @@ mod simvars;
 mod fleet;
 mod ciel_env;
 mod materiaux;
+mod sol_detail;
 mod render;
 mod screens;
 
@@ -138,6 +139,7 @@ fn main() {
         // Pages (connexion, menus, formation, carnet…) : un état Bevy par page.
         .add_plugins(pages::PagesPlugin)
         // Ciel, brume, HDR, ombres, préréglages graphiques, compteur F3.
+        .add_plugins(sol_detail::SolDetailPlugin)
         .add_plugins(render::RenderPlugin)
         .add_audio_source::<EngineAudio>()
         .add_systems(

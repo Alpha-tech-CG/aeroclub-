@@ -340,6 +340,8 @@ pub(crate) fn ombres_chunks(
     parents: Query<&Parent>,
     lods: Query<&LodChunk>,
 ) {
+    // `try_insert` : le chunk a pu être déchargé (streaming) entre la requête
+    // et l'application des commandes ; sans cela le jeu plantait en vol.
     for (e, p) in &q {
         let mut cur = p.get();
         let mut lod = None;
@@ -354,9 +356,9 @@ pub(crate) fn ombres_chunks(
             }
         }
         if let Some(l) = lod {
-            commands.entity(e).insert((OmbreReglee, ParentLod(l)));
+            commands.entity(e).try_insert((OmbreReglee, ParentLod(l)));
             if !(l == 0 && gfx.preset == crate::render::Preset::Haut) {
-                commands.entity(e).insert(bevy::pbr::NotShadowCaster);
+                commands.entity(e).try_insert(bevy::pbr::NotShadowCaster);
             }
         }
     }
@@ -366,7 +368,7 @@ pub(crate) fn ombres_chunks(
             if l.0 == 0 && gfx.preset == crate::render::Preset::Haut {
                 commands.entity(e).remove::<bevy::pbr::NotShadowCaster>();
             } else {
-                commands.entity(e).insert(bevy::pbr::NotShadowCaster);
+                commands.entity(e).try_insert(bevy::pbr::NotShadowCaster);
             }
         }
     }

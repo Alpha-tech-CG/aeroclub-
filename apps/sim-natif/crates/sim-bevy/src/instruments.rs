@@ -18,6 +18,8 @@ use crate::pages;
 
 /// Taille du bandeau d'instruments (px logiques) = zone rendue dans la texture.
 pub(crate) const PANEL_W: f32 = 740.0;
+/// Gris de la tôle du tableau (le même que le tableau 3D du cockpit).
+const TOLE: Color = Color::srgb(0.36, 0.38, 0.39);
 pub(crate) const PANEL_H: f32 = 350.0;
 /// Taille du bandeau en vue extérieure, relative à la texture.
 const OVERLAY_SCALE: f32 = 0.72;
@@ -211,7 +213,7 @@ pub(crate) fn setup_instruments(
         Camera {
             order: -1,
             target: RenderTarget::Image(panel_img.0.clone()),
-            clear_color: ClearColorConfig::Custom(Color::srgb(0.08, 0.08, 0.09)),
+            clear_color: ClearColorConfig::Custom(TOLE),
             ..default()
         },
         OrthographicProjection {
@@ -226,7 +228,7 @@ pub(crate) fn setup_instruments(
     let label_col = Color::srgb(0.75, 0.75, 0.80);
 
     // Matériaux.
-    let panel = mats.add(Color::srgb(0.08, 0.08, 0.09));
+    let panel = mats.add(TOLE);
     let bezel = mats.add(Color::srgb(0.03, 0.03, 0.04));
     let face = mats.add(Color::srgb(0.11, 0.12, 0.14));
     let tick = mats.add(Color::srgb(0.80, 0.82, 0.86));
@@ -276,7 +278,7 @@ pub(crate) fn setup_instruments(
     };
     let arc = |meshes: &mut Assets<Mesh>, r0: f32, r1: f32, phi0: f32, phi1: f32| meshes.add(arc_mesh(r0, r1, phi0, phi1));
     let title = |p: &mut ChildBuilder, txt: &str| {
-        p.spawn((Text2d::new(txt), font(11.0), TextColor(label_col), Transform::from_xyz(0.0, -DIAL_R - 10.0, 8.0), layer.clone()));
+        p.spawn((Text2d::new(txt), font(11.0), TextColor(Color::srgb(0.08, 0.08, 0.09)), Transform::from_xyz(0.0, -DIAL_R - 10.0, 8.0), layer.clone()));
     };
 
     // ---- Anémomètre (0–180 kt) : arcs blanc (volets), vert, jaune, trait rouge VNE. ----

@@ -143,7 +143,7 @@ pub(crate) fn setup_cockpit(
             // Plancher.
             part(p, &dark, boxed(Vec3::new(0.0, 0.05, -0.6), Vec3::new(1.2, 0.04, 1.6)));
             // Manette des gaz (tige chromée + gros bouton noir) et levier de volets.
-            let base_gaz = Vec3::new(0.0, 0.315, -1.30);
+            let base_gaz = Vec3::new(0.0, 0.32, -1.30);
             p.spawn((Transform::from_translation(base_gaz), Visibility::default(), ManetteGaz { base: base_gaz }))
                 .with_children(|g| {
                     g.spawn((Mesh3d(meshes.add(Cylinder::new(0.005, 0.16))), MeshMaterial3d(metal.clone()),
@@ -151,7 +151,7 @@ pub(crate) fn setup_cockpit(
                     g.spawn((Mesh3d(meshes.add(Cylinder::new(0.034, 0.03))), MeshMaterial3d(dark.clone()),
                         Transform::from_xyz(0.0, 0.0, 0.08).with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2))));
                 });
-            let base_volets = Vec3::new(0.33, 0.39, -1.225);
+            let base_volets = Vec3::new(0.40, 0.39, -1.225);
             p.spawn((Transform::from_translation(base_volets), Visibility::default(), LevierVolets { base: base_volets }))
                 .with_children(|v| {
                     v.spawn((Mesh3d(cube.clone()), MeshMaterial3d(paint.clone()), boxed(Vec3::new(0.0, 0.0, 0.02), Vec3::new(0.05, 0.03, 0.04))));
@@ -208,7 +208,7 @@ pub(crate) fn setup_cockpit(
             // Deux manches : colonne + volant (pivotent avec les ailerons,
             // avancent/reculent avec la profondeur).
             for x in [EYE.x, -EYE.x] {
-                let base = Vec3::new(x, 0.40, -0.98);
+                let base = Vec3::new(x, 0.355, -1.09);
                 let mut y = p.spawn((Transform::from_translation(base), Visibility::default(), Yoke { base }));
                 if modele_manche {
                     y.with_children(|y| {

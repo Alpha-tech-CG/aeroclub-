@@ -159,10 +159,10 @@ fn condition_auto(sim: &Sim) -> bool {
 fn maj(
     carte: Res<CarteApproche>,
     sim: Res<Sim>,
-    mut racine: Query<&mut Visibility, With<Racine>>,
-    mut titre: Query<&mut Text, (With<Titre>, Without<Guidage>)>,
-    mut guidage: Query<(&mut Text, &mut TextColor), (With<Guidage>, Without<Titre>)>,
-    mut avion: Query<(&mut Node, &mut Text, &mut Visibility), (With<Avion>, Without<Racine>)>,
+    mut racine: Query<&mut Visibility, (With<Racine>, Without<Avion>)>,
+    mut titre: Query<&mut Text, (With<Titre>, Without<Guidage>, Without<Avion>)>,
+    mut guidage: Query<(&mut Text, &mut TextColor), (With<Guidage>, Without<Titre>, Without<Avion>)>,
+    mut avion: Query<(&mut Node, &mut Text, &mut Visibility), (With<Avion>, Without<Racine>, Without<Titre>, Without<Guidage>)>,
 ) {
     let visible = match carte.mode {
         Mode::Eteinte => false,

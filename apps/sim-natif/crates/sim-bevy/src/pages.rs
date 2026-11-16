@@ -46,6 +46,9 @@ pub enum AppState {
     Planner,
     Carnet,
     Options,
+    /// Cours en salle de classe (scène 3D : élèves assis, instructeur au
+    /// tableau, narration) — voir `salle_cours.rs`.
+    Cours,
 }
 
 /// Police des pages (Inter). La police par défaut (HUD) est remplacée par FiraMono.
@@ -134,6 +137,7 @@ impl Plugin for PagesPlugin {
             Ok("planifier") => AppState::Planner,
             Ok("vol") => AppState::Flight,
             Ok("cours") => AppState::Formation,
+            Ok("salle") => AppState::Cours,
             Ok("missions") => AppState::Mission,
             Ok("carnet") => AppState::Carnet,
             Ok("parametres") => AppState::Options,
@@ -148,6 +152,7 @@ impl Plugin for PagesPlugin {
             .init_resource::<GameOptions>()
             .init_resource::<Selection>()
             .init_resource::<OpenLesson>()
+            .init_resource::<CoursOuvert>()
             .init_resource::<MenuCursor>()
             .add_plugins(crate::portail::PortailPlugin)
             .add_plugins(crate::career::CareerPlugin)
@@ -462,6 +467,10 @@ pub(crate) fn module_label(m: &str) -> &str {
 /// (code de la leçon, démarrer directement le quiz ?).
 #[derive(Resource, Default)]
 pub(crate) struct OpenLesson(pub Option<(String, bool)>);
+
+/// Leçon à présenter en salle de cours (code), posée en entrant dans `Cours`.
+#[derive(Resource, Default)]
+pub(crate) struct CoursOuvert(pub Option<String>);
 
 /// Nombre de questions du quiz d'une leçon (0 = pas de quiz).
 pub(crate) fn quiz_len(code: &str) -> usize {

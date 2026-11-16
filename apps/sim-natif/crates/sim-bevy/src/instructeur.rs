@@ -271,7 +271,7 @@ impl Instructeur {
 }
 
 #[cfg(windows)]
-fn lancer_voix() -> Option<std::process::ChildStdin> {
+pub(crate) fn lancer_voix() -> Option<std::process::ChildStdin> {
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
     const SCRIPT: &str = "[Console]::InputEncoding=[Text.Encoding]::UTF8;\
@@ -293,7 +293,7 @@ fn lancer_voix() -> Option<std::process::ChildStdin> {
 }
 
 #[cfg(not(windows))]
-fn lancer_voix() -> Option<std::process::ChildStdin> {
+pub(crate) fn lancer_voix() -> Option<std::process::ChildStdin> {
     None
 }
 

@@ -31,7 +31,7 @@ use crate::dashboard::{
     INK, INPUT, LINE, MUTED, PANEL, PILL, RED, RED_BG, SOFT, TRACK, WHITE,
 };
 use crate::net;
-use crate::pages::{self, AppState, GameOptions, OpenLesson, Selection, UiFonts};
+use crate::pages::{self, AppState, CoursOuvert, GameOptions, OpenLesson, Selection, UiFonts};
 use crate::render::Graphics;
 
 // ---------------------------------------------------------------------------
@@ -42,6 +42,8 @@ use crate::render::Graphics;
 pub(crate) enum Act {
     OuvrirLecon(usize),
     RetourCours,
+    /// Entrer dans la salle de classe 3D pour assister à la leçon `i`.
+    AssisterCours(usize),
     OuvrirQuiz(usize),
     Repondre(usize, usize),
     ValiderQuiz,
@@ -325,12 +327,19 @@ fn traiter_actes(
     mut gfx: ResMut<Graphics>,
     mut sel: ResMut<Selection>,
     mut launch: ResMut<LaunchRequest>,
+    mut cours: ResMut<CoursOuvert>,
 ) {
     for a in events.read() {
         let lessons = pages::formation_lessons(&backend);
         match *a {
             Act::OuvrirLecon(i) => ecrans.cours = VueCours::Lecon(i),
             Act::RetourCours => ecrans.cours = VueCours::Liste,
+            Act::AssisterCours(i) => {
+                if let Some(l) = lessons.get(i) {
+                    cours.0 = Some(l.code.clone());
+                    next.set(AppState::Cours);
+                }
+            }
             Act::OuvrirQuiz(i) => {
                 let n = lessons.get(i).map(|l| pages::quiz_len(&l.code)).unwrap_or(0);
                 ecrans.quiz = Some(QuizEnCours { reponses: vec![None; n], score: None });
@@ -824,6 +833,11 @@ fn page_lecon(c: &mut ChildBuilder, f: &Fonts, art: &DashArt, d: &Donnees, i: us
                 puce(r, f, "Exercice en vol associé");
             }
         });
+    });
+
+    ligne(c, |r| {
+        bouton(r, f, "▶  Assister au cours en salle", act(Act::AssisterCours(i)), true);
+        text(r, "Scène de classe : l'instructeur présente la leçon au tableau (voix + sous-titres).", f.r(13.0), MUTED);
     });
 
     section(c, f, "CONTENU DU COURS", |k| text(k, contenu, f.r(18.0), SOFT));

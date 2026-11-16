@@ -274,10 +274,39 @@ def manche():
         boite(s * 0.155, -0.03, 0.10, 0.012, 0.012, 0.012, "rouge")  # alternat radio
 
 
+# Une répétition de texture (grain, cuir, brossé) tous les 25 cm.
+UV_ECHELLE = 0.25
+
+
+def uv_par_face():
+    """UV « triplanaires » en coordonnées monde : chaque face est projetée sur
+    le plan de son axe dominant. L'échelle du grain est ainsi la même partout
+    (boîtes, cylindres, cadre), sans dépliage manuel."""
+    for ob in bpy.context.scene.objects:
+        if ob.type != "MESH":
+            continue
+        mw = ob.matrix_world
+        rot = mw.to_3x3()
+        bm = bmesh.new()
+        bm.from_mesh(ob.data)
+        uv = bm.loops.layers.uv.verify()
+        for f in bm.faces:
+            n = rot @ f.normal
+            a = max(range(3), key=lambda i: abs(n[i]))
+            i, j = [(1, 2), (0, 2), (0, 1)][a]
+            for lp in f.loops:
+                p = mw @ lp.vert.co
+                lp[uv].uv = (p[i] / UV_ECHELLE, p[j] / UV_ECHELLE)
+        bm.to_mesh(ob.data)
+        bm.free()
+
+
 def exporter(nom):
+    uv_par_face()
     bpy.ops.object.select_all(action="SELECT")
     path = os.path.normpath(os.path.join(SORTIE, nom))
-    bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True, export_yup=True, export_apply=True)
+    bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True, export_yup=True, export_apply=True,
+                              export_tangents=True)
     nf = sum(len(o.data.polygons) for o in bpy.context.scene.objects if o.type == "MESH")
     print(f"{nom} : {nf} faces -> {path} ({os.path.getsize(path) // 1024} Ko)")
 

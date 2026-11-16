@@ -129,7 +129,7 @@ pub(crate) fn mip_chain(base: &[u8], w: u32, h: u32) -> (Vec<u8>, u32) {
 // Bruit (déterministe et raccordable : la texture se répète sans couture).
 // ---------------------------------------------------------------------------
 
-fn hash(x: i32, y: i32, seed: u32) -> f32 {
+pub(crate) fn hash(x: i32, y: i32, seed: u32) -> f32 {
     let mut h = (x as u32).wrapping_mul(374_761_393)
         ^ (y as u32).wrapping_mul(668_265_263)
         ^ seed.wrapping_mul(2_246_822_519);
@@ -139,7 +139,7 @@ fn hash(x: i32, y: i32, seed: u32) -> f32 {
 }
 
 /// Bruit de valeur périodique (période `period` cellules).
-fn vnoise(x: f32, y: f32, period: i32, seed: u32) -> f32 {
+pub(crate) fn vnoise(x: f32, y: f32, period: i32, seed: u32) -> f32 {
     let (xi, yi) = (x.floor() as i32, y.floor() as i32);
     let (fx, fy) = (x - xi as f32, y - yi as f32);
     let s = |t: f32| t * t * (3.0 - 2.0 * t);
@@ -152,7 +152,7 @@ fn vnoise(x: f32, y: f32, period: i32, seed: u32) -> f32 {
 }
 
 /// Somme d'octaves de bruit, dans [0, 1]. `u`, `v` ∈ [0, 1) sur la texture.
-fn fbm(u: f32, v: f32, base: i32, octaves: u32, seed: u32) -> f32 {
+pub(crate) fn fbm(u: f32, v: f32, base: i32, octaves: u32, seed: u32) -> f32 {
     let (mut sum, mut amp, mut norm) = (0.0, 1.0, 0.0);
     for k in 0..octaves {
         let p = base << k;

@@ -98,14 +98,32 @@ pub(crate) fn setup_cockpit(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     panel: Res<PanelImage>,
+    mut images: ResMut<Assets<Image>>,
 ) {
+    // Textures PBR (grain, cuir, moquette…) : voir `materiaux.rs`.
+    let tex = crate::materiaux::creer_textures(&mut images);
     let mat = |m: &mut Assets<StandardMaterial>, c: Color, rough: f32| {
         m.add(StandardMaterial { base_color: c, perceptual_roughness: rough, ..default() })
     };
     let plastic = mat(&mut materials, Color::srgb(0.17, 0.17, 0.19), 0.85);
     let dark = mat(&mut materials, Color::srgb(0.06, 0.06, 0.07), 0.9);
     let paint = mat(&mut materials, Color::srgb(0.92, 0.92, 0.90), 0.45);
-    let headliner = mat(&mut materials, Color::srgb(0.62, 0.60, 0.56), 0.95);
+    let headliner = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.62, 0.60, 0.56),
+        perceptual_roughness: 0.95,
+        normal_map_texture: Some(tex.n_tissu.clone()),
+        uv_transform: bevy::math::Affine2::from_scale(Vec2::new(5.0, 5.4)),
+        ..default()
+    });
+    let moquette = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.07, 0.07, 0.08),
+        perceptual_roughness: 1.0,
+        normal_map_texture: Some(tex.n_moquette.clone()),
+        uv_transform: bevy::math::Affine2::from_scale(Vec2::new(4.8, 6.4)),
+        ..default()
+    });
+    // Cube avec tangentes (exigées par les cartes de normales).
+    let cube_t = meshes.add(Mesh::from(Cuboid::new(1.0, 1.0, 1.0)).with_generated_tangents().expect("tangentes du cube"));
     let metal = materials.add(StandardMaterial {
         base_color: Color::srgb(0.22, 0.22, 0.24),
         metallic: 0.6,
@@ -124,6 +142,7 @@ pub(crate) fn setup_cockpit(
     let modele_cockpit = crate::fleet::asset_root().join("aircraft/C172/cockpit.glb").is_file();
     let modele_manche = crate::fleet::asset_root().join("aircraft/C172/manche.glb").is_file();
     let boxed = |c: Vec3, s: Vec3| Transform::from_translation(c).with_scale(s);
+    commands.insert_resource(tex);
 
     commands
         .spawn((CockpitRoot, Transform::default(), Visibility::Hidden, Name::new("Cockpit")))
@@ -141,7 +160,7 @@ pub(crate) fn setup_cockpit(
                 part(p, &plastic, boxed(Vec3::new(0.05, 0.18, -1.15), Vec3::new(0.22, 0.10, 0.18)));
             }
             // Plancher.
-            part(p, &dark, boxed(Vec3::new(0.0, 0.05, -0.6), Vec3::new(1.2, 0.04, 1.6)));
+            p.spawn((Mesh3d(cube_t.clone()), MeshMaterial3d(moquette.clone()), boxed(Vec3::new(0.0, 0.05, -0.6), Vec3::new(1.2, 0.04, 1.6))));
             // Manette des gaz (tige chromée + gros bouton noir) et levier de volets.
             let base_gaz = Vec3::new(0.0, 0.32, -1.30);
             p.spawn((Transform::from_translation(base_gaz), Visibility::default(), ManetteGaz { base: base_gaz }))
@@ -181,7 +200,7 @@ pub(crate) fn setup_cockpit(
             }
             part(p, &plastic, boxed(Vec3::new(0.0, 1.35, -0.95), Vec3::new(1.2, 0.08, 0.08)));
             // Plafond (aile haute) et ailes vues par les vitres latérales.
-            part(p, &headliner, boxed(Vec3::new(0.0, 1.40, -0.30), Vec3::new(1.24, 0.04, 1.35)));
+            p.spawn((Mesh3d(cube_t.clone()), MeshMaterial3d(headliner.clone()), boxed(Vec3::new(0.0, 1.40, -0.30), Vec3::new(1.24, 0.04, 1.35))));
             for s in [-1.0_f32, 1.0] {
                 part(p, &paint, boxed(Vec3::new(s * 3.1, 1.46, -0.25), Vec3::new(4.9, 0.12, 1.5)));
                 // Hauban : du bas du fuselage à l'aile.

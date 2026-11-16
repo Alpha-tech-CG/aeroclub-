@@ -47,6 +47,7 @@ mod instruments;
 mod simvars;
 mod fleet;
 mod ciel_env;
+mod materiaux;
 mod render;
 mod screens;
 
@@ -161,6 +162,7 @@ fn main() {
                     update_head_look,
                     cockpit::zoom_satellite,
                     update_cockpit,
+                    materiaux::habiller_cockpit,
                     update_camera,
                     update_daynight,
                     update_instruments,

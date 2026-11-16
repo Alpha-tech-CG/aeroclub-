@@ -105,6 +105,15 @@ fn pv(p: [f32; 2]) -> Vec2 {
     PLAN.vers_frac(p) * Vec2::new(W as f32, H_PLAN) + Vec2::new(0.0, Y_PLAN)
 }
 
+/// Position (fraction de l'image complète, origine en haut à gauche) d'un point
+/// monde (nord, est) sur la **vue en plan** de la carte, et `true` s'il tombe
+/// bien dans le cadre de la vue en plan (sert au report de l'avion en vol).
+pub(crate) fn plan_pos_frac(n: f32, e: f32) -> (Vec2, bool) {
+    let v = pv([n, e]);
+    let dedans = v.x >= 0.0 && v.x <= W as f32 && v.y >= Y_PLAN && v.y <= Y_PROFIL;
+    (Vec2::new(v.x / W as f32, v.y / H as f32), dedans)
+}
+
 /// Profil : distance au seuil (NM, 13 → −1) en x, altitude (ft, 0 → 4 000) en y.
 fn pp(d_nm: f32, alt_ft: f32) -> Vec2 {
     let x = 60.0 + (13.0 - d_nm) / 14.0 * (W as f32 - 120.0);

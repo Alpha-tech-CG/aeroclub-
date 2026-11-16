@@ -56,6 +56,9 @@ mod carte_nav;
 mod atlas;
 mod ils;
 mod carte_vol;
+mod carte_approche;
+mod profil_vertical;
+mod rejeu;
 mod materiaux;
 mod sol_detail;
 mod render;
@@ -161,6 +164,9 @@ fn main() {
         .add_plugins(carburant::CarburantPlugin)
         .add_plugins(instructeur::InstructeurPlugin)
         .add_plugins(carte_vol::CarteVolPlugin)
+        .add_plugins(carte_approche::CarteApprochePlugin)
+        .add_plugins(profil_vertical::ProfilVerticalPlugin)
+        .add_plugins(rejeu::RejeuPlugin)
         .add_plugins(render::RenderPlugin)
         .add_audio_source::<EngineAudio>()
         .add_systems(

@@ -344,8 +344,16 @@ pub(crate) fn apply_commands(
             SimCommand::NavLights => input.feux.nav = !input.feux.nav,
             SimCommand::Strobes => input.feux.strobe = !input.feux.strobe,
             SimCommand::PitotHeat => input.feux.pitot = !input.feux.pitot,
-            // Gérées par les instruments (`instruments::update_instruments`).
-            SimCommand::DgSync | SimCommand::VacuumFailure | SimCommand::PanelZoom | SimCommand::CarteVol => {}
+            // Gérées par les instruments, les cartes et le rejeu (modules dédiés
+            // qui lisent l'événement `SimCommand`).
+            SimCommand::DgSync
+            | SimCommand::VacuumFailure
+            | SimCommand::PanelZoom
+            | SimCommand::CarteVol
+            | SimCommand::CarteApproche
+            | SimCommand::ProfilVertical
+            | SimCommand::Rejeu
+            | SimCommand::RejeuPause => {}
         }
     }
     // Dès qu'on met les gaz, on relâche le frein de parking.

@@ -58,6 +58,14 @@ pub(crate) enum SimCommand {
     PanelZoom,
     /// Carte mobile (GPS) : rayon 6 / 12 / 25 km puis fermée.
     CarteVol,
+    /// Carte d'approche : auto (près de l'aérodrome) → forcée → éteinte.
+    CarteApproche,
+    /// Profil vertical du terrain devant l'avion + alerte relief (TAWS).
+    ProfilVertical,
+    /// Rejeu de la trace du vol : ouvre / ferme la fenêtre de rejeu.
+    Rejeu,
+    /// Rejeu : lecture / pause.
+    RejeuPause,
 }
 
 /// Actions affectables à une touche ou un bouton.
@@ -139,6 +147,10 @@ const ACTIONS: &[(&str, Action, &str, &str)] = &[
     ("panne_depression", Action::Command(SimCommand::VacuumFailure), "KeyN", ""),
     ("zoom_tableau", Action::Command(SimCommand::PanelZoom), "KeyO", ""),
     ("carte_mobile", Action::Command(SimCommand::CarteVol), "KeyY", ""),
+    ("carte_approche", Action::Command(SimCommand::CarteApproche), "KeyA", ""),
+    ("profil_vertical", Action::Command(SimCommand::ProfilVertical), "KeyS", ""),
+    ("rejeu_trace", Action::Command(SimCommand::Rejeu), "KeyW", ""),
+    ("rejeu_lecture", Action::Command(SimCommand::RejeuPause), "KeyD", ""),
 ];
 
 // ---------------------------------------------------------------------------

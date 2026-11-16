@@ -566,8 +566,11 @@ pub(crate) struct Cartes {
 }
 
 impl Cartes {
-    /// Prépare les images si besoin et redessine la route si elle a changé.
-    pub(crate) fn mettre_a_jour(&mut self, images: &mut Assets<Image>, route: &[[f32; 2]]) {
+    /// Construit les images de base (nav, VAC, carte ILS) si ce n'est pas déjà
+    /// fait, sans toucher à la route déposée. Appelable par n'importe quel
+    /// afficheur qui a seulement besoin d'une image prête (carte d'approche,
+    /// rejeu…).
+    pub(crate) fn preparer(&mut self, images: &mut Assets<Image>) {
         if self.fond_nav.is_empty() {
             self.fond_nav = fond_carte(&NAV, false);
             self.nav = images.add(image(&NAV, self.fond_nav.clone()));
@@ -575,6 +578,11 @@ impl Cartes {
             let v = Vue { e0: 0.0, e1: 1.0, n0: 0.0, n1: 1.0, w: crate::ils::W, h: crate::ils::H };
             self.ils = images.add(image(&v, crate::ils::carte_ils()));
         }
+    }
+
+    /// Prépare les images si besoin et redessine la route si elle a changé.
+    pub(crate) fn mettre_a_jour(&mut self, images: &mut Assets<Image>, route: &[[f32; 2]]) {
+        self.preparer(images);
         if self.route.as_deref() != Some(route) {
             if let Some(img) = images.get_mut(&self.nav) {
                 img.data = avec_route(&self.fond_nav, &NAV, route);

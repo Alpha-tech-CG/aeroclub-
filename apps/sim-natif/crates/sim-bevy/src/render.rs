@@ -101,7 +101,7 @@ impl Plugin for RenderPlugin {
             .init_resource::<Graphics>()
             .init_resource::<SkyColors>()
             .add_systems(PostStartup, (preset_selon_gpu, setup_render).chain())
-            .add_systems(Update, (update_sky, follow_sky, crate::ciel_env::ambiance, apply_graphics, fps_toggle, fps_update, mesure_perf))
+            .add_systems(Update, (update_sky, follow_sky, crate::ciel_env::ambiance, ombres_selon_vue, apply_graphics, fps_toggle, fps_update, mesure_perf))
             .add_systems(OnEnter(AppState::Flight), spawn_fps);
     }
 }
@@ -318,13 +318,50 @@ fn preset_selon_gpu(info: Option<Res<bevy::render::renderer::RenderAdapterInfo>>
     }
 }
 
+/// Ombres selon le préréglage ET la vue :
+/// - **vue cockpit** : une cascade très fine près des yeux (montants, toit,
+///   manches projettent leur ombre sur le tableau). En Bas, c'est la SEULE
+///   cascade (6 m) : le décor n'y entre pas, le coût reste faible.
+/// - **vue extérieure** : ombres du décor en Moyen/Haut, aucune en Bas.
+fn ombres_selon_vue(
+    gfx: Res<Graphics>,
+    cockpit: Query<&Visibility, With<crate::cockpit::CockpitRoot>>,
+    mut suns: Query<(&mut DirectionalLight, &mut bevy::pbr::CascadeShadowConfig), With<Sun>>,
+    mut dernier: Local<Option<(Preset, bool)>>,
+) {
+    let interieur = cockpit.iter().any(|v| *v != Visibility::Hidden);
+    let etat = (gfx.preset, interieur);
+    if *dernier == Some(etat) {
+        return;
+    }
+    *dernier = Some(etat);
+    let (actives, config) = match (gfx.preset, interieur) {
+        (Preset::Bas, false) => (false, None),
+        (Preset::Bas, true) => (true, Some((1, 6.0, 6.0))),
+        (_, true) => (true, Some((4, 3.0, 1_500.0))),
+        (_, false) => (true, Some((3, 60.0, 1_500.0))),
+    };
+    for (mut light, mut cascades) in &mut suns {
+        light.shadows_enabled = actives;
+        if let Some((n, premier, max)) = config {
+            *cascades = CascadeShadowConfigBuilder {
+                num_cascades: n,
+                minimum_distance: 0.05,
+                first_cascade_far_bound: premier,
+                maximum_distance: max,
+                ..default()
+            }
+            .build();
+        }
+    }
+}
+
 /// Applique le préréglage graphique (quand il change).
 fn apply_graphics(
     gfx: Res<Graphics>,
     mut commands: Commands,
     cams: Query<Entity, With<ChaseCam>>,
     overlays: Query<Entity, With<InstrumentCam>>,
-    mut suns: Query<&mut DirectionalLight, With<Sun>>,
 ) {
     if !gfx.is_changed() {
         return;
@@ -336,9 +373,7 @@ fn apply_graphics(
         Preset::Moyen => (true, Msaa::Sample2, false, false),
         Preset::Haut => (true, Msaa::Off, true, true),
     };
-    for mut s in &mut suns {
-        s.shadows_enabled = shadows;
-    }
+    let _ = shadows; // ombres : voir `ombres_selon_vue`
     for cam in &overlays {
         commands.entity(cam).insert(msaa);
     }

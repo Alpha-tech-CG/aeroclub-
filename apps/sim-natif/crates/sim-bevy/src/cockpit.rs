@@ -71,17 +71,38 @@ pub(crate) fn zoom_satellite(
     }
 }
 
-/// Regard libre du pilote (clic droit maintenu + souris).
-#[derive(Resource)]
+/// Regard libre du pilote (clic droit maintenu + souris) et zoom.
+#[derive(Resource, Clone, Copy)]
 pub(crate) struct HeadLook {
     pub(crate) yaw: f32,
     pub(crate) pitch: f32,
+    /// Zoom actuel (0 = vue normale, 1 = penché sur le tableau), lissé.
+    pub(crate) zoom: f32,
+    /// Zoom visé (molette, touche O).
+    pub(crate) zoom_cible: f32,
 }
 
 impl Default for HeadLook {
     fn default() -> Self {
-        Self { yaw: 0.0, pitch: PITCH_DEFAULT }
+        Self { yaw: 0.0, pitch: PITCH_DEFAULT, zoom: 0.0, zoom_cible: 0.0 }
     }
+}
+
+/// Zoom maximal : le champ passe de 70° à 35° (instruments lisibles).
+const ZOOM_FOV_REDUCTION: f32 = 0.5;
+/// Le pilote se penche d'autant vers le tableau à plein zoom (m).
+const ZOOM_PENCHE_M: f32 = 0.12;
+
+/// Regard (lacet, tangage) vers le centre des instruments de vol.
+fn regard_tableau() -> (f32, f32) {
+    // Un peu au-dessus du centre de la texture : la rangée haute du six-pack.
+    let d = SCREEN_POS + Vec3::Y * 0.06 - EYE;
+    ((-d.x).atan2(-d.z), d.y.atan2(d.x.hypot(d.z)))
+}
+
+/// Champ vertical (°) de la vue cockpit selon le zoom.
+fn fov_cockpit(zoom: f32) -> f32 {
+    FOV_COCKPIT_DEG * (1.0 - ZOOM_FOV_REDUCTION * zoom.clamp(0.0, 1.0))
 }
 
 /// Manette des gaz (bouton noir) : avance avec les gaz.
@@ -344,13 +365,18 @@ fn maillage_bande(centre: Vec2, taille: Vec2, largeur: f32) -> Mesh {
 
 /// Regard libre en cockpit : clic droit maintenu + souris ; clic molette =
 /// regard droit devant. Remis à zéro à chaque changement de vue.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn update_head_look(
+    time: Res<Time>,
     input: Res<FlightInput>,
     buttons: Res<ButtonInput<MouseButton>>,
     motion: Res<AccumulatedMouseMotion>,
+    scroll: Res<bevy::input::mouse::AccumulatedMouseScroll>,
+    mut commandes: EventReader<crate::input::SimCommand>,
     mut look: ResMut<HeadLook>,
     mut last_view: Local<bool>,
 ) {
+    let zoom_demande = commandes.read().any(|c| *c == crate::input::SimCommand::PanelZoom);
     if input.cockpit_view != *last_view {
         *last_view = input.cockpit_view;
         *look = HeadLook::default();
@@ -358,8 +384,13 @@ pub(crate) fn update_head_look(
         if let Ok(v) = std::env::var("ACADEMIE_REGARD") {
             let x: Vec<f32> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect();
             if let [yaw, pitch] = x[..] {
-                *look = HeadLook { yaw, pitch };
+                *look = HeadLook { yaw, pitch, ..HeadLook::default() };
             }
+        }
+        // `ACADEMIE_ZOOM=0..1` : zoom de départ (captures).
+        if let Some(z) = std::env::var("ACADEMIE_ZOOM").ok().and_then(|v| v.parse::<f32>().ok()) {
+            look.zoom = z;
+            look.zoom_cible = z;
         }
     }
     if !input.cockpit_view {
@@ -368,9 +399,27 @@ pub(crate) fn update_head_look(
     if buttons.just_pressed(MouseButton::Middle) {
         *look = HeadLook::default();
     }
+    // O : se pencher vers le tableau (regard sur les instruments, zoom),
+    // ou revenir à la vue normale.
+    if zoom_demande {
+        if look.zoom_cible > 0.5 {
+            *look = HeadLook { zoom: look.zoom, ..HeadLook::default() };
+        } else {
+            let (yaw, pitch) = regard_tableau();
+            *look = HeadLook { yaw, pitch, zoom: look.zoom, zoom_cible: 1.0 };
+        }
+    }
+    // Molette : zoom progressif (vers l'avant = rapprocher).
+    if scroll.delta.y != 0.0 && !input.satellite_view {
+        look.zoom_cible = (look.zoom_cible + 0.2 * scroll.delta.y.signum()).clamp(0.0, 1.0);
+    }
+    let dt = time.delta_secs().min(0.1);
+    look.zoom += (look.zoom_cible - look.zoom) * (dt * 8.0).min(1.0);
     if buttons.pressed(MouseButton::Right) {
-        look.yaw = (look.yaw - motion.delta.x * 0.004).clamp(-2.6, 2.6);
-        look.pitch = (look.pitch - motion.delta.y * 0.004).clamp(-1.1, 1.1);
+        // Sensibilité proportionnelle au champ : regard précis quand on zoome.
+        let k = 0.004 * fov_cockpit(look.zoom) / FOV_COCKPIT_DEG;
+        look.yaw = (look.yaw - motion.delta.x * k).clamp(-2.6, 2.6);
+        look.pitch = (look.pitch - motion.delta.y * k).clamp(-1.1, 1.1);
     }
 }
 
@@ -384,7 +433,7 @@ pub(crate) fn place_camera(
     t: &mut Transform,
     proj: Option<Mut<Projection>>,
 ) {
-    let fov = if input.cockpit_view { FOV_COCKPIT_DEG } else { FOV_EXTERIOR_DEG }.to_radians();
+    let fov = if input.cockpit_view { fov_cockpit(look.zoom) } else { FOV_EXTERIOR_DEG }.to_radians();
     if let Some(mut proj) = proj {
         if let Projection::Perspective(p) = proj.as_mut() {
             if (p.fov - fov).abs() > 1e-4 {
@@ -397,8 +446,11 @@ pub(crate) fn place_camera(
         t.translation = pos + Vec3::Y * sat;
         t.look_to(Vec3::NEG_Y, Vec3::NEG_Z);
     } else if input.cockpit_view {
-        t.translation = pos + rot * EYE;
-        t.rotation = rot * Quat::from_rotation_y(look.yaw) * Quat::from_rotation_x(look.pitch);
+        // Le pilote se penche vers l'avant (dans l'axe du regard) en zoomant.
+        let regard = Quat::from_rotation_y(look.yaw) * Quat::from_rotation_x(look.pitch);
+        let penche = regard * Vec3::NEG_Z * ZOOM_PENCHE_M * look.zoom.clamp(0.0, 1.0);
+        t.translation = pos + rot * (EYE + penche);
+        t.rotation = rot * regard;
     } else {
         let fwd = rot * Vec3::NEG_Z;
         let up = rot * Vec3::Y;
@@ -413,18 +465,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn regard_tableau_vers_le_bas_et_devant() {
+        let (yaw, pitch) = regard_tableau();
+        assert!(yaw.abs() < 0.1, "{yaw}");
+        assert!(pitch < -0.25 && pitch > -0.6, "{pitch}");
+        assert!(fov_cockpit(1.0) < 40.0 && fov_cockpit(0.0) == FOV_COCKPIT_DEG);
+    }
+
+    #[test]
     fn camera_cockpit_aux_yeux_du_pilote() {
         let input = FlightInput { cockpit_view: true, ..FlightInput::default() };
         let rot = Quat::from_rotation_y(0.7);
         let pos = Vec3::new(10.0, 320.0, -40.0);
         let mut t = Transform::default();
-        place_camera(&input, &HeadLook { yaw: 0.0, pitch: 0.0 }, 700.0, pos, rot, &mut t, None);
+        place_camera(&input, &HeadLook { yaw: 0.0, pitch: 0.0, ..HeadLook::default() }, 700.0, pos, rot, &mut t, None);
         assert!(t.translation.distance(pos + rot * EYE) < 1e-4);
         // Regard droit devant = axe avant de l'avion.
         let fwd = t.rotation * Vec3::NEG_Z;
         assert!(fwd.distance(rot * Vec3::NEG_Z) < 1e-4);
         // Regard à gauche (yaw > 0) : la caméra tourne vers −X avion.
-        place_camera(&input, &HeadLook { yaw: 1.0, pitch: 0.0 }, 700.0, pos, Quat::IDENTITY, &mut t, None);
+        place_camera(&input, &HeadLook { yaw: 1.0, pitch: 0.0, ..HeadLook::default() }, 700.0, pos, Quat::IDENTITY, &mut t, None);
         assert!((t.rotation * Vec3::NEG_Z).x < -0.5);
         // Vue satellite : à la verticale, regard vers le bas, Nord en haut.
         let sat = FlightInput { satellite_view: true, ..FlightInput::default() };
@@ -438,7 +498,8 @@ mod tests {
     fn ecran_devant_le_pilote_et_sous_l_horizon() {
         // L'écran des instruments est devant les yeux, sous la ligne d'horizon,
         // et pas plus de 35° en dessous (visible avec le champ de 70°).
-        let d = SCREEN_POS - EYE;
+        // Un peu au-dessus du centre de la texture : la rangée haute du six-pack.
+    let d = SCREEN_POS + Vec3::Y * 0.06 - EYE;
         // L'écran tient dans le tableau (1,18 m de large).
         assert!(SCREEN_POS.x - SCREEN_W / 2.0 >= -0.59 && SCREEN_POS.x + SCREEN_W / 2.0 <= 0.59);
         let below = (-d.y).atan2(-d.z).to_degrees();

@@ -54,6 +54,8 @@ pub(crate) enum SimCommand {
     DgSync,
     /// Panne (ou réparation) de la pompe à vide : entraînement.
     VacuumFailure,
+    /// Se pencher vers le tableau (zoom sur les instruments) / revenir.
+    PanelZoom,
 }
 
 /// Actions affectables à une touche ou un bouton.
@@ -133,6 +135,7 @@ const ACTIONS: &[(&str, Action, &str, &str)] = &[
     ("rechauffage_pitot", Action::Command(SimCommand::PitotHeat), "F9", ""),
     ("recaler_conservateur", Action::Command(SimCommand::DgSync), "KeyJ", ""),
     ("panne_depression", Action::Command(SimCommand::VacuumFailure), "KeyN", ""),
+    ("zoom_tableau", Action::Command(SimCommand::PanelZoom), "KeyO", ""),
 ];
 
 // ---------------------------------------------------------------------------

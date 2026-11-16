@@ -244,6 +244,30 @@ const CHRONO: Vec2 = Vec2::new(-292.0, 173.0);
 const MOTEUR_X: [f32; 2] = [-414.0, -290.0];
 const MOTEUR_Y: [f32; 2] = [19.0, -104.0];
 const R_DOUBLE: f32 = 46.0;
+/// Rayon du cadran de la montre.
+const R_CHRONO: f32 = 42.0;
+
+/// Tous les cadrans ronds du tableau : centre (px, relatif au centre du
+/// tableau) et rayon de la face (px). `cockpit.rs` pose dessus des lunettes
+/// et des vitres en 3D.
+pub(crate) fn cadrans() -> Vec<(Vec2, f32)> {
+    let mut v = Vec::new();
+    for x in X6 {
+        v.push((Vec2::new(x, Y_HAUT), DIAL_R));
+        v.push((Vec2::new(x, Y_BAS), DIAL_R));
+    }
+    v.push((Vec2::new(X6[2], Y_TACH), DIAL_R));
+    v.push((Vec2::new(NAV_X, NAV_Y[0]), DIAL_R));
+    v.push((Vec2::new(NAV_X, NAV_Y[1]), DIAL_R));
+    v.push((Vec2::new(NAV_X, ADF_Y), DIAL_R));
+    for x in MOTEUR_X {
+        for y in MOTEUR_Y {
+            v.push((Vec2::new(x, y), R_DOUBLE));
+        }
+    }
+    v.push((CHRONO, R_CHRONO));
+    v
+}
 
 /// Afficheur d'une radio : zone dans la bande du haut de la texture (px) et
 /// fenêtre sur la face de l'appareil dans le cockpit (repère avion, m).
@@ -415,8 +439,10 @@ pub(crate) fn setup_instruments(
         p.spawn((Text2d::new(txt), font(size), TextColor(Color::srgb(0.92, 0.92, 0.95)), Transform::from_translation((dir(phi) * r).extend(4.0)), layer.clone()));
     };
     let arc = |meshes: &mut Assets<Mesh>, r0: f32, r1: f32, phi0: f32, phi1: f32| meshes.add(arc_mesh(r0, r1, phi0, phi1));
+    // Titre sous le cadran, assez bas pour ne pas être caché par la lunette 3D
+    // (qui dépasse du tableau et masque le bas du cadran vu d'en haut).
     let title = |p: &mut ChildBuilder, txt: &str| {
-        p.spawn((Text2d::new(txt), font(11.0), TextColor(Color::srgb(0.08, 0.08, 0.09)), Transform::from_xyz(0.0, -DIAL_R - 10.0, 8.0), layer.clone()));
+        p.spawn((Text2d::new(txt), font(11.0), TextColor(Color::srgb(0.08, 0.08, 0.09)), Transform::from_xyz(0.0, -DIAL_R - 25.0, 8.0), layer.clone()));
     };
 
     // ---- Anémomètre (0–180 kt) : arcs blanc (volets), vert, jaune, trait rouge VNE. ----
@@ -517,7 +543,7 @@ pub(crate) fn setup_instruments(
             .with_children(|n| {
                 n.spawn((Mesh2d(m_needle.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, (DIAL_R - 8.0) / 2.0, 0.0), layer.clone()));
             });
-        title(p, "TOURS/MIN");
+        // Pas de titre : comme le vrai, « RPM x100 » est écrit sur la face.
     });
 
     // ---- Bille-aiguille (indicateur de virage) : maquette qui s'incline avec
@@ -753,8 +779,8 @@ pub(crate) fn setup_instruments(
     commands
         .spawn((Transform::from_xyz(CHRONO.x, STRIP_Y + CHRONO.y, 1.0), Visibility::default(), layer.clone()))
         .with_children(|p| {
-            p.spawn((Mesh2d(meshes.add(Circle::new(42.0))), MeshMaterial2d(face.clone()), Transform::default(), layer.clone()));
-            p.spawn((Mesh2d(meshes.add(Annulus::new(42.0, 47.0))), MeshMaterial2d(bezel.clone()), Transform::from_xyz(0.0, 0.0, 5.0), layer.clone()));
+            p.spawn((Mesh2d(meshes.add(Circle::new(R_CHRONO))), MeshMaterial2d(face.clone()), Transform::default(), layer.clone()));
+            p.spawn((Mesh2d(meshes.add(Annulus::new(R_CHRONO, R_CHRONO + 5.0))), MeshMaterial2d(bezel.clone()), Transform::from_xyz(0.0, 0.0, 5.0), layer.clone()));
             p.spawn((Mesh2d(meshes.add(Rectangle::new(58.0, 26.0))), MeshMaterial2d(mats.add(Color::srgb(0.10, 0.17, 0.10))), Transform::from_xyz(0.0, 2.0, 2.0), layer.clone()));
             p.spawn((Text2d::new("00:00"), font(18.0), TextColor(Color::srgb(0.55, 0.95, 0.45)), Transform::from_xyz(0.0, 2.0, 3.0), Affiche::Chrono, layer.clone()));
             p.spawn((Text2d::new("CHRONOMETER"), font(7.0), TextColor(label_col), Transform::from_xyz(0.0, 24.0, 3.0), layer.clone()));
@@ -1363,6 +1389,14 @@ mod tests {
             assert!(x.abs() + r <= w && y.abs() + r <= h, "{x} {y}");
         }
         assert!(MOTEUR_X[0].abs() + R_DOUBLE + 4.0 <= w);
+        // Les lunettes 3D (face + 6 px) ne se chevauchent pas.
+        let c = cadrans();
+        assert_eq!(c.len(), 15);
+        for (i, (a, ra)) in c.iter().enumerate() {
+            for (b, rb) in &c[i + 1..] {
+                assert!(a.distance(*b) >= ra + rb + 12.0, "{a} / {b}");
+            }
+        }
     }
 
     /// Cap du compas pour un avion incliné de `bank`° à droite, au cap `cap`°,

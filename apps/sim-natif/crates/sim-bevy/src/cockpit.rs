@@ -15,7 +15,7 @@ use bevy::prelude::*;
 
 use crate::aircraft_view::AircraftRoot;
 use crate::flight::FlightInput;
-use crate::instruments::{PanelImage, AFFICHEURS, BANDE_H, COMPAS_CENTRE, COMPAS_TAILLE, PANEL_H, PANEL_W, TEXTURE_H};
+use crate::instruments::{cadrans, PanelImage, AFFICHEURS, BANDE_H, COMPAS_CENTRE, COMPAS_TAILLE, PANEL_H, PANEL_W, TEXTURE_H};
 
 /// Position des yeux du pilote (place gauche), repère avion.
 pub(crate) const EYE: Vec3 = Vec3::new(-0.28, 0.85, -0.55);
@@ -23,6 +23,8 @@ pub(crate) const EYE: Vec3 = Vec3::new(-0.28, 0.85, -0.55);
 /// choisie pour des cadrans de taille réelle (3 1/8", ~8 cm de lunette).
 const SCREEN_POS: Vec3 = Vec3::new(-0.299, 0.57, -1.222);
 const SCREEN_W: f32 = 0.58;
+/// Saillie des lunettes des grands cadrans devant la face (m).
+const LUNETTE_PROF: f32 = 0.014;
 /// Fenêtre du compas magnétique sur l'auvent (`cockpit_c172.py`) : centre, taille (m).
 const COMPAS_POS: Vec3 = Vec3::new(0.0, 0.86, -1.2055);
 const COMPAS_W: f32 = 0.05;
@@ -252,6 +254,54 @@ pub(crate) fn setup_cockpit(
                 PanelScreen,
                 NotShadowCaster,
             ));
+            // Cadrans en relief : lunette noire qui dépasse du tableau, ombre
+            // au bord de la face et vitre qui reflète le ciel et la cabine.
+            let px = SCREEN_W / PANEL_W;
+            let lunette = materials.add(StandardMaterial {
+                base_color: Color::srgb(0.035, 0.035, 0.04),
+                perceptual_roughness: 0.45,
+                reflectance: 0.35,
+                ..default()
+            });
+            let ombre = materials.add(StandardMaterial {
+                base_color: Color::srgba(0.0, 0.0, 0.0, 0.45),
+                alpha_mode: AlphaMode::Blend,
+                unlit: true,
+                ..default()
+            });
+            let vitre = materials.add(StandardMaterial {
+                base_color: Color::srgba(0.85, 0.9, 1.0, 0.035),
+                alpha_mode: AlphaMode::Blend,
+                perceptual_roughness: 0.04,
+                reflectance: 0.7,
+                ..default()
+            });
+            for (c, r) in cadrans() {
+                let centre = SCREEN_POS + Vec3::new(c.x * px, c.y * px, 0.0);
+                let (r_int, r_ext) = (r * px, (r + 6.0) * px);
+                let prof = LUNETTE_PROF * r / 68.0;
+                p.spawn((
+                    Mesh3d(meshes.add(Extrusion::new(Annulus::new(r_int, r_ext), prof).mesh().resolution(48))),
+                    MeshMaterial3d(lunette.clone()),
+                    Transform::from_translation(centre + Vec3::Z * prof / 2.0),
+                    PickingBehavior::IGNORE,
+                ));
+                // Ombre portée par la lunette sur le bord de la face.
+                p.spawn((
+                    Mesh3d(meshes.add(Annulus::new(r_int - 5.0 * px, r_int).mesh().resolution(48))),
+                    MeshMaterial3d(ombre.clone()),
+                    Transform::from_translation(centre + Vec3::Z * 0.0008),
+                    NotShadowCaster,
+                    PickingBehavior::IGNORE,
+                ));
+                p.spawn((
+                    Mesh3d(meshes.add(Circle::new(r_int).mesh().resolution(48))),
+                    MeshMaterial3d(vitre.clone()),
+                    Transform::from_translation(centre + Vec3::Z * prof * 0.7),
+                    NotShadowCaster,
+                    PickingBehavior::IGNORE,
+                ));
+            }
             // Compas magnétique : la bande dessinée avec les instruments, vue
             // dans la fenêtre du boîtier posé sur l'auvent.
             p.spawn((

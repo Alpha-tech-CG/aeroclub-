@@ -9,25 +9,43 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Point de report VFR (code, nom, latitude, longitude). Placés sur des lieux
-/// réels de la région ; les codes sont propres au jeu.
-pub(crate) const POINTS: [(&str, &str, f64, f64); 7] = [
-    ("DJ", "Pont du Djoué", -4.30907, 15.22828),
-    ("MF", "Mfilou", -4.21863, 15.21452),
-    ("DR", "Djiri", -4.16197, 15.27949),
-    ("KN", "Kintélé (stade)", -4.1547, 15.32413),
-    ("MB", "Île Mbamou", -4.205, 15.405),
-    ("MP", "Mpila (tours jumelles)", -4.2477, 15.304),
-    ("CB", "Corniche – pont du 15-Août", -4.2854, 15.2692),
+/// Points de report VFR de la CTR de Brazzaville (code, repère, latitude,
+/// longitude), d'après la VAC de Maya-Maya (AIP ASECNA, 2018) : positions
+/// relevées sur la carte, à ±1 km près.
+pub(crate) const POINTS: [(&str, &str, f64, f64); 11] = [
+    ("NE", "P. K. Rouge (Km 45)", -4.0000, 15.3583),
+    ("N1", "Ngidi", -4.0655, 15.1038),
+    ("N2", "Nord Loumou", -4.1883, 15.2163),
+    ("NW", "Kibossi", -4.1893, 15.0450),
+    ("E2", "Kingoma", -4.1728, 15.2633),
+    ("E1", "Cimetière", -4.2167, 15.2833),
+    ("V", "Verticale terrain", -4.2333, 15.2467),
+    ("C", "Ngoma Tsé-Tsé", -4.2517, 15.2017),
+    ("W2", "Djoué (fleuve)", -4.3033, 15.2367),
+    ("W1", "Nganga-Lingolo", -4.3317, 15.1650),
+    ("B", "Fleuve (est)", -4.3050, 15.3917),
+];
+
+/// Zones réglementées autour de Brazzaville (d'après la VAC) : nom, centre
+/// (latitude, longitude), rayon (m), interdite (P) ou dangereuse (D).
+pub(crate) const ZONES: [(&str, f64, f64, f32, bool); 8] = [
+    ("FCP 1", -4.2400, 15.2550, 900.0, true),
+    ("FCP 3", -4.2583, 15.2950, 700.0, true),
+    ("FCD 7", -4.1200, 15.3133, 4600.0, false),
+    ("FCD 8", -4.1917, 15.1467, 4700.0, false),
+    ("FZP 2", -4.3233, 15.2500, 1100.0, true),
+    ("FZP 4", -4.3067, 15.3050, 3300.0, true),
+    ("FZP 5", -4.3633, 15.2617, 1100.0, true),
+    ("FZR 2", -4.3467, 15.3083, 2600.0, true),
 ];
 
 /// Itinéraires préparés : nom et points de report (au départ et à l'arrivée
 /// de Maya-Maya). Le dernier est la route tracée par le pilote sur la carte.
 pub(crate) const ITINERAIRES: [(&str, &[&str]); 5] = [
     ("Tour de piste à Maya-Maya", &[]),
-    ("Local : fleuve et rapides du Djoué", &["DJ", "CB"]),
-    ("Navigation nord : Mfilou – Djiri – Kintélé", &["MF", "DR", "KN"]),
-    ("Navigation longue : tour du Pool Malebo", &["DJ", "MF", "DR", "KN", "MB", "MP"]),
+    ("Local ouest : W2 – W1 – C", &["W2", "W1", "C"]),
+    ("Navigation nord-ouest : N2 – N1 – NW – C", &["N2", "N1", "NW", "C"]),
+    ("Navigation nord-est : N2 – NE (Km 45) – E1", &["N2", "NE", "E1"]),
     ("Route tracée sur la carte", &[]),
 ];
 /// Index de l'itinéraire « route tracée sur la carte ».
@@ -39,8 +57,8 @@ const TOUR_DE_PISTE_NM: f32 = 5.0;
 pub(crate) const CROISIERE_KT: f32 = 110.0;
 /// Vent de la météo par défaut (direction d'où il vient, force en kt).
 pub(crate) const VENT: (f32, f32) = (230.0, 8.0);
-/// Déclinaison magnétique à Brazzaville : inférieure à 1°, négligée.
-pub(crate) const DECLINAISON_DEG: f32 = 0.0;
+/// Déclinaison magnétique à Brazzaville : 2° Ouest (VAC, 2015). Négative à l'ouest.
+pub(crate) const DECLINAISON_DEG: f32 = -2.0;
 /// Temps forfaitaire départ + arrivée (roulage, montée, intégration, poser), h.
 const TEMPS_TERRAIN_H: f32 = 0.2;
 /// Consommation de croisière (fraction de la conso plein gaz de l'avion).
@@ -59,11 +77,15 @@ const PROVISION_EQUIPAGE: f32 = 246.0;
 pub(crate) const COUCHER_H: f32 = 18.0;
 /// Base de la couche givrante de la météo par défaut (ft) : 1 500 m au-dessus du terrain.
 pub(crate) const BASE_GIVRAGE_FT: f32 = 1500.0 * 3.280_84 + 1047.0;
-/// Zone interdite de Kinshasa (RDC, de l'autre côté du fleuve) : centre
-/// (aéroport de Ndolo) et rayon (m). Un vol national n'y entre pas.
-pub(crate) const KINSHASA: (f64, f64, f32) = (-4.32673, 15.32767, 6000.0);
-/// CTR de Brazzaville : rayon autour de Maya-Maya (m), sol à 2 500 ft au-dessus du terrain.
-pub(crate) const CTR_RAYON_M: f32 = 5.0 * 1852.0;
+/// CTR de Brazzaville (classe D) : rayon autour du VOR (m), plafond 900 m sol.
+pub(crate) const CTR_RAYON_M: f32 = 25_000.0;
+
+/// (nord, est) → (latitude, longitude).
+pub(crate) fn vers_geo(p: [f32; 2]) -> (f64, f64) {
+    let lat = crate::region::LAT0 + p[0] as f64 / 110_574.0;
+    let lon = crate::region::LON0 + p[1] as f64 / (111_320.0 * crate::region::LAT0.to_radians().cos());
+    (lat, lon)
+}
 
 const M_PAR_NM: f32 = 1852.0;
 
@@ -299,14 +321,6 @@ pub(crate) fn hhmm(h: f32) -> String {
     format!("{:02}:{:02}", m / 60, m % 60)
 }
 
-/// Distance minimale (m) du segment [a, b] au point c.
-fn dist_segment(a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> f32 {
-    let (ab, ac) = ([b[0] - a[0], b[1] - a[1]], [c[0] - a[0], c[1] - a[1]]);
-    let l2 = ab[0] * ab[0] + ab[1] * ab[1];
-    let t = if l2 > 0.0 { ((ab[0] * ac[0] + ab[1] * ac[1]) / l2).clamp(0.0, 1.0) } else { 0.0 };
-    dist([a[0] + t * ab[0], a[1] + t * ab[1]], c)
-}
-
 /// Vérifications du §5.5 : carburant, autonomie, masse, places, espace aérien, météo, nuit.
 pub(crate) fn verifier(p: &PlanVol, a: &AvionPlan, heure: u32, instructeur: bool) -> Vec<Verification> {
     let c = calculer(p, a, heure, instructeur);
@@ -317,14 +331,35 @@ pub(crate) fn verifier(p: &PlanVol, a: &AvionPlan, heure: u32, instructeur: bool
     if p.itineraire == ROUTE_LIBRE && p.route.is_empty() {
         ajouter(Niveau::Bloquant, "Route vide : clique sur la carte pour placer tes points tournants".into());
     }
-    let (kn, ke) = crate::region::geo_to_local(KINSHASA.0, KINSHASA.1);
     let t = p.trace();
-    if t.windows(2).any(|w| dist_segment(w[0], w[1], [kn, ke]) < KINSHASA.2) {
-        ajouter(Niveau::Bloquant, "Route dans la zone interdite de Kinshasa (RDC) : vol international non autorisé".into());
+    // Échantillons tous les 300 m le long de la route.
+    let mut echantillons = Vec::new();
+    for w in t.windows(2) {
+        let n = (dist(w[0], w[1]) / 300.0).ceil().max(1.0) as usize;
+        for k in 0..=n {
+            let u = k as f32 / n as f32;
+            echantillons.push([w[0][0] + (w[1][0] - w[0][0]) * u, w[0][1] + (w[1][1] - w[0][1]) * u]);
+        }
     }
-    let (en, ee) = (crate::region::REGION_N, crate::region::REGION_E);
-    if p.route.iter().any(|q| q[0] < en[0] || q[0] > en[1] || q[1] < ee[0] || q[1] > ee[1]) {
-        ajouter(Niveau::Bloquant, "Point hors de la carte de la région".into());
+    if echantillons.iter().any(|q| {
+        let (lat, lon) = vers_geo(*q);
+        crate::atlas::pays_de(lat, lon) == Some("CD")
+    }) {
+        ajouter(Niveau::Bloquant, "Route en territoire de la R. D. Congo (au-delà du fleuve) : vol international non autorisé".into());
+    }
+    for (nom, lat, lon, r, interdite) in ZONES {
+        let (zn, ze) = crate::region::geo_to_local(lat, lon);
+        // Le départ et l'arrivée (moins de 3 km de Maya-Maya) suivent les cheminements de la TWR.
+        let touche = echantillons.iter().any(|q| dist(*q, [0.0, 0.0]) > 3000.0 && dist(*q, [zn, ze]) < r);
+        if touche && interdite {
+            ajouter(Niveau::Bloquant, format!("Route dans la zone interdite {nom}"));
+        } else if touche {
+            ajouter(Niveau::Attention, format!("Route dans la zone dangereuse {nom} : activité annoncée par la TWR"));
+        }
+    }
+    let nav = crate::carte_nav::NAV;
+    if p.route.iter().any(|q| q[0] < nav.n0 || q[0] > nav.n1 || q[1] < nav.e0 || q[1] > nav.e1) {
+        ajouter(Niveau::Bloquant, "Point hors de la carte de navigation".into());
     }
 
     // Carburant : vol + 30 min de réserve + roulage.
@@ -478,28 +513,29 @@ mod tests {
     fn journal_de_la_navigation_nord() {
         let p = plan(2);
         let j = journal(&p, &c172());
-        assert_eq!(j.len(), 4);
-        assert!(j[0].de.starts_with("FCBB") && j[0].vers.starts_with("MF") && j[3].vers.starts_with("FCBB"));
-        // Mfilou est au nord-ouest de Maya-Maya.
+        assert_eq!(j.len(), 5);
+        assert!(j[0].de.starts_with("FCBB") && j[0].vers.starts_with("N2") && j[4].vers.starts_with("FCBB"));
+        // N2 est au nord-ouest de Maya-Maya ; déclinaison 2° W : Cm = Rv + X + 2.
         assert!(j[0].rv > 270.0 && j[0].rv < 360.0, "{}", j[0].rv);
+        assert!(((j[0].cm - j[0].rv - j[0].derive).rem_euclid(360.0) - 2.0).abs() < 1e-3);
         let total: f32 = j.iter().map(|b| b.dist_nm).sum();
-        assert!(total > 15.0 && total < 30.0, "{total}");
+        assert!(total > 20.0 && total < 45.0, "{total}");
         assert!(valide(&verifier(&p, &c172(), 9, false)));
     }
 
     #[test]
     fn route_tracee_accrochee_aux_points_et_zone_interdite() {
         let mut p = PlanVol::default();
-        let mf = point("MF").unwrap();
-        p.ajouter_point([mf[0] + 400.0, mf[1] - 300.0]);
+        let n2 = point("N2").unwrap();
+        p.ajouter_point([n2[0] + 400.0, n2[1] - 300.0]);
         assert_eq!(p.itineraire, ROUTE_LIBRE);
-        assert_eq!(p.route[0], mf, "accroché au point de report");
-        assert!(nom_point(p.route[0]).starts_with("MF"));
-        // Un point près de Ndolo (Kinshasa) : route refusée.
-        let (n, e) = crate::region::geo_to_local(-4.33, 15.33);
+        assert_eq!(p.route[0], n2, "accroché au point de report");
+        assert!(nom_point(p.route[0]).starts_with("N2"));
+        // Un point à Kinshasa, au-delà du fleuve : route refusée.
+        let (n, e) = crate::region::geo_to_local(-4.33, 15.31);
         p.ajouter_point([n, e]);
         let v = verifier(&p, &c172(), 9, false);
-        assert!(v.iter().any(|x| x.niveau == Niveau::Bloquant && x.texte.contains("Kinshasa")));
+        assert!(v.iter().any(|x| x.niveau == Niveau::Bloquant && x.texte.contains("R. D. Congo")), "{v:?}");
         p.retirer_point();
         assert!(valide(&verifier(&p, &c172(), 9, false)));
         // Route tracée vide : rien à déposer.
@@ -540,17 +576,17 @@ mod tests {
     fn route_suivie_en_vol() {
         let p = plan(2);
         let mut r = RouteActive::depuis(&p);
-        assert_eq!(r.points.len(), 4);
-        assert!(r.points[0].0.starts_with("MF") && r.points[3].0.starts_with("FCBB"));
+        assert_eq!(r.points.len(), 5);
+        assert!(r.points[0].0.starts_with("N2") && r.points[4].0.starts_with("FCBB"));
         let (_, rv, d) = r.guidage([0.0, 0.0]).unwrap();
         assert!(rv > 270.0 && d > 2.0);
-        // Passage à la verticale de MF : on vise DR.
+        // Passage à la verticale de N2 : on vise N1.
         r.avancer(r.points[0].1);
-        assert!(r.guidage([0.0, 0.0]).unwrap().0.starts_with("DR"));
+        assert!(r.guidage([0.0, 0.0]).unwrap().0.starts_with("N1"));
         // Le dernier point (Maya-Maya) reste affiché jusqu'au bout.
-        r.prochain = 3;
+        r.prochain = 4;
         r.avancer([0.0, 0.0]);
-        assert_eq!(r.prochain, 3);
+        assert_eq!(r.prochain, 4);
         assert!(RouteActive::depuis(&PlanVol::default()).points.is_empty());
     }
 

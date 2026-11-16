@@ -17,7 +17,7 @@ use bevy::render::render_asset::RenderAssetUsages;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
 use crate::aerodrome::{RWY_CENTER_E, RWY_CENTER_N, RWY_HDG_DEG, RWY_LEN, RWY_WIDTH};
-use crate::plan_vol::{self, CTR_RAYON_M, KINSHASA, POINTS};
+use crate::plan_vol::{CTR_RAYON_M, POINTS, ZONES};
 use crate::region::{geo_to_local, shore_distance, REGION_E, REGION_N};
 
 /// Emprise d'une carte (m, repère nord/est) et taille de l'image (px).
@@ -31,8 +31,9 @@ pub(crate) struct Vue {
     pub(crate) h: u32,
 }
 
-/// Carte de navigation : toute la région (40 m par pixel).
-pub(crate) const NAV: Vue = Vue { e0: REGION_E[0], e1: REGION_E[1], n0: REGION_N[0], n1: REGION_N[1], w: 1200, h: 900 };
+/// Carte de navigation : la CTR de Brazzaville et ses abords, 70 × 58 km
+/// (50 m par pixel). Au-delà du monde 3D, l'eau vient de Natural Earth.
+pub(crate) const NAV: Vue = Vue { e0: -30_000.0, e1: 40_000.0, n0: -26_000.0, n1: 32_000.0, w: 1400, h: 1160 };
 /// Carte VAC : 12 × 12 km autour de la piste (15 m par pixel).
 pub(crate) const VAC: Vue = Vue {
     e0: RWY_CENTER_E - 6000.0,
@@ -63,17 +64,17 @@ impl Vue {
 // ---------------------------------------------------------------------------
 // Toile de dessin (RGBA flottant, puis sRGB 8 bits).
 // ---------------------------------------------------------------------------
-struct Toile {
+pub(crate) struct Toile {
     w: usize,
     h: usize,
     px: Vec<[f32; 3]>,
 }
 
 impl Toile {
-    fn new(w: u32, h: u32) -> Self {
+    pub(crate) fn new(w: u32, h: u32) -> Self {
         Self { w: w as usize, h: h as usize, px: vec![[1.0; 3]; (w * h) as usize] }
     }
-    fn melanger(&mut self, x: i32, y: i32, c: [f32; 3], a: f32) {
+    pub(crate) fn melanger(&mut self, x: i32, y: i32, c: [f32; 3], a: f32) {
         if x < 0 || y < 0 || x >= self.w as i32 || y >= self.h as i32 || a <= 0.0 {
             return;
         }
@@ -83,9 +84,9 @@ impl Toile {
         }
     }
     /// Disque plein antialiasé.
-    fn disque(&mut self, c: Vec2, r: f32, col: [f32; 3], a: f32) {
-        let (x0, x1) = ((c.x - r - 1.0).floor() as i32, (c.x + r + 1.0).ceil() as i32);
-        let (y0, y1) = ((c.y - r - 1.0).floor() as i32, (c.y + r + 1.0).ceil() as i32);
+    pub(crate) fn disque(&mut self, c: Vec2, r: f32, col: [f32; 3], a: f32) {
+        let (x0, x1) = (((c.x - r - 1.0).floor() as i32).max(0), ((c.x + r + 1.0).ceil() as i32).min(self.w as i32 - 1));
+        let (y0, y1) = (((c.y - r - 1.0).floor() as i32).max(0), ((c.y + r + 1.0).ceil() as i32).min(self.h as i32 - 1));
         for y in y0..=y1 {
             for x in x0..=x1 {
                 let d = Vec2::new(x as f32 + 0.5, y as f32 + 0.5).distance(c);
@@ -94,11 +95,15 @@ impl Toile {
         }
     }
     /// Trait épais antialiasé (option pointillé : longueurs trait / blanc en px).
-    fn trait_(&mut self, a: Vec2, b: Vec2, ep: f32, col: [f32; 3], alpha: f32, pointille: Option<(f32, f32)>) {
+    pub(crate) fn trait_(&mut self, a: Vec2, b: Vec2, ep: f32, col: [f32; 3], alpha: f32, pointille: Option<(f32, f32)>) {
         let d = b - a;
         let l = d.length().max(1e-3);
-        let (x0, x1) = ((a.x.min(b.x) - ep - 1.0).floor() as i32, (a.x.max(b.x) + ep + 1.0).ceil() as i32);
-        let (y0, y1) = ((a.y.min(b.y) - ep - 1.0).floor() as i32, (a.y.max(b.y) + ep + 1.0).ceil() as i32);
+        // Boîte englobante limitée à l'image (les segments peuvent sortir très loin).
+        let (x0, x1) = (((a.x.min(b.x) - ep - 1.0).floor() as i32).max(0), ((a.x.max(b.x) + ep + 1.0).ceil() as i32).min(self.w as i32 - 1));
+        let (y0, y1) = (((a.y.min(b.y) - ep - 1.0).floor() as i32).max(0), ((a.y.max(b.y) + ep + 1.0).ceil() as i32).min(self.h as i32 - 1));
+        if x0 > x1 || y0 > y1 {
+            return;
+        }
         for y in y0..=y1 {
             for x in x0..=x1 {
                 let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
@@ -113,7 +118,7 @@ impl Toile {
             }
         }
     }
-    fn cercle(&mut self, c: Vec2, r: f32, ep: f32, col: [f32; 3], alpha: f32, pointille: bool) {
+    pub(crate) fn cercle(&mut self, c: Vec2, r: f32, ep: f32, col: [f32; 3], alpha: f32, pointille: bool) {
         let n = (r * 0.8).max(24.0) as usize;
         for i in 0..n {
             if pointille && i % 2 == 1 {
@@ -124,7 +129,7 @@ impl Toile {
             self.trait_(c + Vec2::new(a0.sin(), -a0.cos()) * r, c + Vec2::new(a1.sin(), -a1.cos()) * r, ep, col, alpha, None);
         }
     }
-    fn triangle(&mut self, c: Vec2, r: f32, col: [f32; 3], plein: bool) {
+    pub(crate) fn triangle(&mut self, c: Vec2, r: f32, col: [f32; 3], plein: bool) {
         let p: Vec<Vec2> = (0..3)
             .map(|k| {
                 let a = k as f32 * std::f32::consts::TAU / 3.0;
@@ -151,7 +156,49 @@ impl Toile {
             self.trait_(p[k], p[(k + 1) % 3], 1.6, col, 1.0, None);
         }
     }
-    fn octets(&self) -> Vec<u8> {
+    /// Remplit toute la toile d'une couleur.
+    pub(crate) fn tout(&mut self, c: [f32; 3]) {
+        self.px.iter_mut().for_each(|p| *p = c);
+    }
+    /// Remplit un polygone (plusieurs anneaux, règle pair-impair), balayage par ligne.
+    pub(crate) fn remplir(&mut self, anneaux: &[Vec<Vec2>], c: [f32; 3], a: f32) {
+        let (mut y0, mut y1) = (f32::MAX, f32::MIN);
+        for r in anneaux {
+            for p in r {
+                y0 = y0.min(p.y);
+                y1 = y1.max(p.y);
+            }
+        }
+        let (y0, y1) = (y0.max(0.0) as usize, (y1.min(self.h as f32 - 1.0)).max(0.0) as usize);
+        if y0 > y1 {
+            return;
+        }
+        let mut xs: Vec<f32> = Vec::new();
+        for y in y0..=y1 {
+            let yc = y as f32 + 0.5;
+            xs.clear();
+            for r in anneaux {
+                let n = r.len();
+                for i in 0..n {
+                    let (p, q) = (r[i], r[(i + 1) % n]);
+                    if (p.y > yc) != (q.y > yc) {
+                        xs.push(p.x + (yc - p.y) / (q.y - p.y) * (q.x - p.x));
+                    }
+                }
+            }
+            xs.sort_by(|a, b| a.total_cmp(b));
+            for k in xs.chunks(2) {
+                if k.len() < 2 {
+                    break;
+                }
+                let (x0, x1) = (k[0].max(0.0).round() as i32, k[1].min(self.w as f32).round() as i32);
+                for x in x0..x1 {
+                    self.melanger(x, y as i32, c, a);
+                }
+            }
+        }
+    }
+    pub(crate) fn octets(&self) -> Vec<u8> {
         let mut v = Vec::with_capacity(self.w * self.h * 4);
         for p in &self.px {
             for k in 0..3 {
@@ -212,6 +259,32 @@ fn fond(v: &Vue, detail: bool) -> Toile {
             // Rive soulignée.
             if s.abs() < m * 0.9 {
                 t.melanger(x as i32, y as i32, RIVE, 0.8);
+            }
+        }
+    }
+    // Hors de la grille d'eau du monde 3D : lacs et fleuves de Natural Earth.
+    let garde = t.px.clone();
+    let geo_px = |lat: f64, lon: f64| {
+        let (n, e) = geo_to_local(lat, lon);
+        v.vers_px([n, e])
+    };
+    let g = crate::atlas::geo();
+    for l in &g.lacs {
+        let anneaux: Vec<Vec<Vec2>> = l.anneaux.iter().map(|r| r.iter().map(|q| geo_px(q[1], q[0])).collect()).collect();
+        t.remplir(&anneaux, EAU, 1.0);
+    }
+    for f in &g.fleuves {
+        let ep = (900.0 / m).max(2.0) * if f.rang <= 3 { 1.0 } else { 0.4 };
+        for w in f.ligne.windows(2) {
+            t.trait_(geo_px(w[0][1], w[0][0]), geo_px(w[1][1], w[1][0]), ep, EAU, 1.0, None);
+        }
+    }
+    for y in 0..v.h as usize {
+        for x in 0..v.w as usize {
+            let p = v.depuis_frac(Vec2::new((x as f32 + 0.5) / v.w as f32, (y as f32 + 0.5) / v.h as f32));
+            let dans = p[0] > REGION_N[0] && p[0] < REGION_N[1] && p[1] > REGION_E[0] && p[1] < REGION_E[1];
+            if dans {
+                t.px[y * v.w as usize + x] = garde[y * v.w as usize + x];
             }
         }
     }
@@ -285,22 +358,38 @@ fn fond(v: &Vue, detail: bool) -> Toile {
 fn aeronautique(t: &mut Toile, v: &Vue, detail: bool) {
     let m = v.m_par_px();
     let c = v.vers_px([0.0, 0.0]);
-    // CTR de Brazzaville (bleu, tireté) et zone interdite de Kinshasa (rouge, hachurée).
-    t.cercle(c, CTR_RAYON_M / m, 2.5, BLEU_OACI, 0.9, true);
-    let (kn, ke) = geo_to_local(KINSHASA.0, KINSHASA.1);
-    let k = v.vers_px([kn, ke]);
-    let rk = KINSHASA.2 / m;
-    let (x0, x1) = ((k.x - rk) as i32, (k.x + rk) as i32);
-    let (y0, y1) = ((k.y - rk) as i32, (k.y + rk) as i32);
-    for y in y0..=y1 {
-        for x in x0..=x1 {
-            let p = Vec2::new(x as f32, y as f32);
-            if p.distance(k) < rk && (x + y).rem_euclid(14) < 2 {
-                t.melanger(x, y, ROUGE, 0.55);
+    let vor = v.vers_px(crate::instruments::VOR_NE);
+    // CTR de Brazzaville (classe D, bleu tireté), centrée sur le VOR.
+    t.cercle(vor, CTR_RAYON_M / m, 3.0, BLEU_OACI, 0.8, true);
+    // Zones interdites (P, rouge hachuré) et dangereuses (D, brun hachuré léger).
+    for (_, lat, lon, r, interdite) in ZONES {
+        let (zn, ze) = geo_to_local(lat, lon);
+        let k = v.vers_px([zn, ze]);
+        let rk = r / m;
+        let col = if interdite { ROUGE } else { [0.62, 0.25, 0.08] };
+        let (x0, x1) = ((k.x - rk) as i32, (k.x + rk) as i32);
+        let (y0, y1) = ((k.y - rk) as i32, (k.y + rk) as i32);
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                if Vec2::new(x as f32, y as f32).distance(k) < rk && (x + y).rem_euclid(14) < 2 {
+                    t.melanger(x, y, col, if interdite { 0.55 } else { 0.35 });
+                }
+            }
+        }
+        t.cercle(k, rk, 2.5, col, 0.95, false);
+    }
+    // Frontière Congo – R. D. Congo (tireté violet), d'après Natural Earth.
+    for p in &crate::atlas::geo().pays {
+        if p.iso.as_deref() != Some("CD") {
+            continue;
+        }
+        for r in &p.anneaux {
+            for w in r.windows(2) {
+                let (a, b) = (geo_to_local(w[0][1], w[0][0]), geo_to_local(w[1][1], w[1][0]));
+                t.trait_(v.vers_px([a.0, a.1]), v.vers_px([b.0, b.1]), 2.4, [0.42, 0.10, 0.55], 0.9, Some((10.0, 6.0)));
             }
         }
     }
-    t.cercle(k, rk, 3.0, ROUGE, 0.95, false);
 
     // Piste de Maya-Maya à l'échelle (et symbole d'aérodrome sur la carte de navigation).
     let cap = RWY_HDG_DEG.to_radians();
@@ -316,7 +405,8 @@ fn aeronautique(t: &mut Toile, v: &Vue, detail: bool) {
     t.cercle(v.vers_px([nn, ne]), 10.0, 2.0, [0.35, 0.35, 0.38], 1.0, false);
 
     if !detail {
-        // VOR « BZV » sur l'aérodrome : rose graduée.
+        // VOR-DME « BZ » : rose graduée.
+        let c = vor;
         let r = 2600.0 / m;
         t.cercle(c, r, 1.4, BLEU_OACI, 0.9, false);
         for deg in (0..360).step_by(10) {
@@ -441,6 +531,13 @@ pub(crate) struct Cartes {
     pub(crate) vac: Handle<Image>,
     fond_nav: Vec<u8>,
     route: Option<Vec<[f32; 2]>>,
+    /// Atlas : carte des aérodromes du pays affiché (et son emprise).
+    pub(crate) atlas: Handle<Image>,
+    pub(crate) atlas_emprise: Option<crate::atlas::Emprise>,
+    atlas_cle: Option<Option<String>>,
+    /// VAC générée de l'aérodrome choisi dans l'atlas.
+    pub(crate) vac_ad: Handle<Image>,
+    vac_ad_cle: Option<String>,
 }
 
 impl Cartes {
@@ -457,6 +554,43 @@ impl Cartes {
             }
             self.route = Some(route.to_vec());
         }
+    }
+
+    /// Carte des aérodromes d'un pays (`None` : toute l'Afrique centrale).
+    pub(crate) fn atlas(&mut self, images: &mut Assets<Image>, iso: Option<&str>) {
+        let cle = iso.map(str::to_string);
+        if self.atlas_cle.as_ref() == Some(&cle) {
+            return;
+        }
+        let (e, octets) = crate::atlas::carte_aerodromes(iso);
+        let img = Image::new(
+            Extent3d { width: e.w, height: e.h, depth_or_array_layers: 1 },
+            TextureDimension::D2,
+            octets,
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD,
+        );
+        self.atlas = images.add(img);
+        self.atlas_emprise = Some(e);
+        self.atlas_cle = Some(cle);
+    }
+
+    /// VAC générée d'un aérodrome de l'atlas.
+    pub(crate) fn vac_aerodrome(&mut self, images: &mut Assets<Image>, ident: &str) {
+        if self.vac_ad_cle.as_deref() == Some(ident) {
+            return;
+        }
+        let Some(a) = crate::atlas::aerodrome(ident) else { return };
+        let n = crate::atlas::VAC_PX;
+        let img = Image::new(
+            Extent3d { width: n, height: n, depth_or_array_layers: 1 },
+            TextureDimension::D2,
+            crate::atlas::vac_generee(a),
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD,
+        );
+        self.vac_ad = images.add(img);
+        self.vac_ad_cle = Some(ident.to_string());
     }
 }
 
@@ -485,13 +619,16 @@ pub(crate) fn etiquettes_nav() -> Vec<Etiquette> {
     let mut ajouter = |p: [f32; 2], d: Vec2, texte: &str, style: Style| {
         e.push(Etiquette { pos: v.vers_frac(p) + d, texte: texte.to_string(), style });
     };
-    ajouter([0.0, 0.0], Vec2::new(-0.165, 0.02), "BRAZZAVILLE Maya-Maya\nFCBB  1047 ft  TWR 118.70\nRWY 05/23  3 300 m", Style::Aerodrome);
-    ajouter([0.0, 0.0], Vec2::new(-0.03, -0.075), "VOR BZV 113.10", Style::Balise);
+    ajouter([0.0, 0.0], Vec2::new(-0.165, 0.02), "BRAZZAVILLE Maya-Maya FCBB\n321 m (1053 ft) · RWY 05/23 3300 m\nTWR 118.7 – 121.1 · APP 127.1", Style::Aerodrome);
+    ajouter(crate::instruments::VOR_NE, Vec2::new(0.012, -0.05), "VOR-DME BZ 113.1\nCH 78X", Style::Balise);
     let ndb = crate::aerodrome::final_approach_state(5500.0, 0.0, 0.0).position;
     ajouter([ndb.x, ndb.y], Vec2::new(-0.075, 0.012), "NDB 345", Style::Balise);
-    ajouter([plan_vol::CTR_RAYON_M * 0.72, -plan_vol::CTR_RAYON_M * 0.72], Vec2::ZERO, "CTR BRAZZAVILLE  D\nSFC / 3500 ft", Style::Espace);
-    let (kn, ke) = geo_to_local(KINSHASA.0, KINSHASA.1);
-    ajouter([kn, ke], Vec2::new(-0.05, -0.012), "ZONE INTERDITE\nKINSHASA (RDC)", Style::Interdit);
+    let vor = crate::instruments::VOR_NE;
+    ajouter([vor[0] + CTR_RAYON_M * 0.62, vor[1] - CTR_RAYON_M * 0.62], Vec2::ZERO, "CTR BRAZZAVILLE  D\nSFC / 900 m sol", Style::Espace);
+    for (nom, lat, lon, r, interdite) in ZONES {
+        let (zn, ze) = geo_to_local(lat, lon);
+        ajouter([zn + r * 0.3, ze - r * 0.4], Vec2::ZERO, nom, if interdite { Style::Interdit } else { Style::Espace });
+    }
     for (code, nom, lat, lon) in POINTS {
         let (n, ee) = geo_to_local(lat, lon);
         ajouter([n, ee], Vec2::new(0.012, -0.012), &format!("{code}\n{nom}"), Style::Point);
@@ -500,7 +637,9 @@ pub(crate) fn etiquettes_nav() -> Vec<Etiquette> {
         ("BRAZZAVILLE", -4.268, 15.283),
         ("Talangaï", -4.222, 15.294),
         ("Bacongo", -4.293, 15.258),
-        ("KINSHASA", -4.316, 15.30),
+        ("KINSHASA", -4.335, 15.32),
+        ("R. D. CONGO", -4.40, 15.42),
+        ("CONGO", -4.10, 15.40),
         ("Pool Malebo", -4.17, 15.44),
         ("Fleuve Congo", -4.30, 15.20),
     ] {

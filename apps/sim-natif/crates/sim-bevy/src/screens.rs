@@ -62,7 +62,11 @@ pub(crate) enum Act {
     /// basculer carte de navigation / carte VAC.
     RetirerPoint,
     EffacerRoute,
-    OngletCarte(bool),
+    /// 0 : carte de navigation, 1 : VAC de Maya-Maya, 2 : atlas de l'Afrique centrale.
+    OngletCarte(u8),
+    /// Atlas : pays précédent / suivant, aérodrome choisi (index dans les données).
+    AtlasPays(i8),
+    AtlasAerodrome(usize),
     Planifier,
     ChoisirAvion(usize),
     ChoisirScenario(usize),
@@ -152,7 +156,10 @@ struct Ecrans {
     quiz: Option<QuizEnCours>,
     plan: Plan,
     /// Carte affichée dans le plan de vol : VAC de Maya-Maya (sinon navigation).
-    carte_vac: bool,
+    onglet: u8,
+    /// Atlas : 0 = toute la région, 1.. = pays de la CEEAC ; aérodrome choisi.
+    atlas_pays: usize,
+    atlas_ad: Option<String>,
     /// Incrémenté à chaque changement : déclenche la reconstruction de la page.
     rev: u32,
 }
@@ -160,6 +167,15 @@ struct Ecrans {
 /// Image de la carte de navigation cliquable (ajout de points tournants).
 #[derive(Component)]
 struct CarteClic;
+
+/// Carte des aérodromes de l'atlas, cliquable (choix d'un aérodrome).
+#[derive(Component)]
+struct CarteAtlasClic;
+
+/// Pays affiché par l'atlas (`None` : toute la région).
+fn pays_atlas(i: usize) -> Option<&'static str> {
+    i.checked_sub(1).and_then(|k| crate::atlas::PAYS.get(k)).map(|p| p.0)
+}
 
 /// Conteneur du contenu de la page (reconstruit).
 #[derive(Component)]
@@ -203,7 +219,7 @@ impl Plugin for ScreensPlugin {
         }
         app.add_systems(
             Update,
-            (dev_actes, echap, traiter_actes, clic_carte, preparer_cartes, reconstruire.in_set(ReconstructionPages)).chain().run_if(|s: Res<State<AppState>>| ETATS.contains(s.get())),
+            (dev_actes, echap, traiter_actes, clic_carte, clic_atlas, preparer_cartes, reconstruire.in_set(ReconstructionPages)).chain().run_if(|s: Res<State<AppState>>| ETATS.contains(s.get())),
         );
     }
 }
@@ -385,7 +401,12 @@ fn traiter_actes(
                 v.route.clear();
                 v.itineraire = crate::plan_vol::ROUTE_LIBRE;
             }
-            Act::OngletCarte(vac) => ecrans.carte_vac = vac,
+            Act::OngletCarte(o) => ecrans.onglet = o,
+            Act::AtlasPays(d) => {
+                ecrans.atlas_pays = wrap(ecrans.atlas_pays, d, crate::atlas::PAYS.len() + 1);
+                ecrans.atlas_ad = None;
+            }
+            Act::AtlasAerodrome(i) => ecrans.atlas_ad = crate::atlas::donnees().aerodromes.get(i).map(|a| a.ident.clone()),
             Act::PlanPassagers(d) => {
                 let v = &mut ecrans.plan.vol;
                 v.passagers = (v.passagers as i32 + d as i32).clamp(0, 3) as u32;
@@ -1307,22 +1328,24 @@ fn page_planifier(c: &mut ChildBuilder, f: &Fonts, art: &DashArt, d: &Donnees, p
 
     let vol = vol_du_plan(&plan, mission.is_some());
     section(c, f, "CARTES", |k| {
+        let o = d.ecrans_etat.onglet;
         ligne(k, |r| {
-            bouton(r, f, "Carte de navigation", act(Act::OngletCarte(false)), !d.ecrans_etat.carte_vac);
-            bouton(r, f, "Carte VAC Maya-Maya", act(Act::OngletCarte(true)), d.ecrans_etat.carte_vac);
-            if !d.ecrans_etat.carte_vac && mission.is_none() {
+            bouton(r, f, "Carte de navigation", act(Act::OngletCarte(0)), o == 0);
+            bouton(r, f, "VAC Maya-Maya", act(Act::OngletCarte(1)), o == 1);
+            bouton(r, f, "Atlas Afrique centrale", act(Act::OngletCarte(2)), o == 2);
+            if o == 0 && mission.is_none() {
                 espace(r);
                 bouton(r, f, "Retirer le dernier point", act(Act::RetirerPoint), false);
                 bouton(r, f, "Effacer la route", act(Act::EffacerRoute), false);
             }
         });
-        if d.ecrans_etat.carte_vac {
-            carte_vac(k, f, &d.cartes);
-        } else {
-            carte_navigation(k, f, &d.cartes, mission.is_none());
+        match o {
+            1 => carte_vac(k, f, &d.cartes),
+            2 => atlas_ui(k, f, &d.cartes, d.ecrans_etat.atlas_pays, d.ecrans_etat.atlas_ad.as_deref()),
+            _ => carte_navigation(k, f, &d.cartes, mission.is_none()),
         }
     });
-    if !d.ecrans_etat.carte_vac {
+    if o_nav(&d) {
         journal_navigation(c, f, &avion_du_plan(&d.backend, &plan).0, &vol);
     }
 
@@ -1638,7 +1661,16 @@ fn dev_actes(mut frame: Local<u32>, mut acts: EventWriter<Act>) {
             "jour" => Act::PlanJour(n(1) as i8),
             "heure" => Act::PlanHeure(n(1) as i8),
             "itineraire" => Act::PlanItineraire(n(1) as i8),
-            "vac" => Act::OngletCarte(true),
+            "vac" => Act::OngletCarte(1),
+            "atlas" => Act::OngletCarte(2),
+            "pays" => Act::AtlasPays(n(1) as i8),
+            "aerodrome" => {
+                let id = p.get(1).copied().unwrap_or("");
+                match crate::atlas::donnees().aerodromes.iter().position(|a| a.ident == id) {
+                    Some(i) => Act::AtlasAerodrome(i),
+                    None => continue,
+                }
+            }
             "altitude" => Act::PlanAltitude(n(1) as i8),
             "carburant" => Act::PlanCarburant(n(1) as i8),
             "passagers" => Act::PlanPassagers(n(1) as i8),
@@ -1673,6 +1705,34 @@ fn preparer_cartes(
     let mission = avion_du_plan(&backend, &ecrans.plan).1;
     let trace = vol_du_plan(&ecrans.plan, mission).trace();
     cartes.mettre_a_jour(&mut images, &trace);
+    if ecrans.onglet == 2 {
+        cartes.atlas(&mut images, pays_atlas(ecrans.atlas_pays));
+        if let Some(id) = ecrans.atlas_ad.as_deref() {
+            cartes.vac_aerodrome(&mut images, id);
+        }
+    }
+}
+
+/// Clic sur la carte de l'atlas : choisit l'aérodrome le plus proche.
+fn clic_atlas(
+    q: Query<(&Interaction, &bevy::ui::RelativeCursorPosition), (Changed<Interaction>, With<CarteAtlasClic>)>,
+    cartes: Res<crate::carte_nav::Cartes>,
+    mut ecrans: ResMut<Ecrans>,
+) {
+    for (i, pos) in &q {
+        let (Some(n), Some(e)) = (pos.normalized, cartes.atlas_emprise) else { continue };
+        if *i != Interaction::Pressed || !pos.mouse_over() {
+            continue;
+        }
+        if let Some(a) = crate::atlas::aerodrome_clique(pays_atlas(ecrans.atlas_pays), &e, n) {
+            ecrans.atlas_ad = Some(a.ident.clone());
+            ecrans.rev += 1;
+        }
+    }
+}
+
+fn o_nav(d: &Donnees) -> bool {
+    d.ecrans_etat.onglet == 0
 }
 
 /// Clic sur la carte de navigation : nouveau point tournant (accroché au
@@ -1695,15 +1755,26 @@ fn clic_carte(
 
 /// Image d'une carte et ses textes posés par-dessus.
 fn carte_avec_textes(k: &mut ChildBuilder, f: &Fonts, img: Handle<Image>, v: &crate::carte_nav::Vue, textes: Vec<crate::carte_nav::Etiquette>, cliquable: bool, largeur: f32) {
+    carte_image(k, f, img, (v.w, v.h), textes, if cliquable { 1 } else { 0 }, largeur);
+}
+
+/// Image de carte (taille `px`) avec ses textes ; `clic` : 0 rien, 1 route, 2 atlas.
+fn carte_image(k: &mut ChildBuilder, f: &Fonts, img: Handle<Image>, px: (u32, u32), textes: Vec<crate::carte_nav::Etiquette>, clic: u8, largeur: f32) {
     use crate::carte_nav::Style;
-    let h = largeur * v.h as f32 / v.w as f32;
+    let h = largeur * px.1 as f32 / px.0 as f32;
     let mut n = k.spawn((
         Node { width: Val::Px(largeur), height: Val::Px(h), border: UiRect::all(Val::Px(2.0)), ..default() },
         BorderColor(Color::srgb(0.1, 0.1, 0.12)),
         ImageNode::new(img),
     ));
-    if cliquable {
-        n.insert((Interaction::default(), bevy::ui::RelativeCursorPosition::default(), CarteClic));
+    match clic {
+        1 => {
+            n.insert((Interaction::default(), bevy::ui::RelativeCursorPosition::default(), CarteClic));
+        }
+        2 => {
+            n.insert((Interaction::default(), bevy::ui::RelativeCursorPosition::default(), CarteAtlasClic));
+        }
+        _ => {}
     }
     n.with_children(|c| {
         for e in textes {
@@ -1848,4 +1919,110 @@ fn carte_vac(k: &mut ChildBuilder, f: &Fonts, cartes: &crate::carte_nav::Cartes)
         "Détresse : transpondeur 7700, MAYDAY sur 118.70 ou 121.50.",
     ]);
     text(k, "Procédures et codes de points fictifs, conçus pour l'entraînement dans le jeu : ne pas utiliser pour un vol réel.", f.b(13.0), RED);
+}
+
+// ---------------------------------------------------------------------------
+// Atlas de l'Afrique centrale : carte des aérodromes, liste, VAC et fiche.
+// ---------------------------------------------------------------------------
+fn atlas_ui(k: &mut ChildBuilder, f: &Fonts, cartes: &crate::carte_nav::Cartes, pays: usize, choisi: Option<&str>) {
+    use crate::atlas;
+    let iso = pays_atlas(pays);
+    let titre = iso.map(atlas::nom_pays).unwrap_or("Afrique centrale (CEEAC)");
+    let ads = atlas::aerodromes_de(iso);
+    ligne(k, |r| {
+        bouton(r, f, "‹", act(Act::AtlasPays(-1)), false);
+        r.spawn(Node { min_width: Val::Px(320.0), justify_content: JustifyContent::Center, ..default() })
+            .with_children(|t| text(t, &format!("{} · {} aérodromes", titre.to_uppercase(), ads.len()), f.b(17.0), WHITE));
+        bouton(r, f, "›", act(Act::AtlasPays(1)), false);
+    });
+    text(
+        k,
+        "Carte des aérodromes — clique sur un aérodrome pour ouvrir sa VAC. Cercle plein et croix : international ; cercle et croix : principal ; petit cercle : secondaire.",
+        f.r(14.0),
+        MUTED,
+    );
+    if let Some(e) = cartes.atlas_emprise {
+        let largeur = if e.h > e.w { 760.0 * e.w as f32 / e.h as f32 * 1.3 } else { 1000.0 };
+        carte_image(k, f, cartes.atlas.clone(), (e.w, e.h), atlas::etiquettes_aerodromes(iso, &e), 2, largeur.min(1000.0));
+    }
+    // Liste : principaux aérodromes en boutons (tous si le pays en a peu).
+    let tous = ads.len() <= 70;
+    let principaux: Vec<_> = ads.iter().filter(|a| tous || a.categorie >= 2 || a.regulier).collect();
+    text(k, &format!("AÉRODROMES ({} affichés sur {})", principaux.len(), ads.len()), f.b(13.0), FAINT);
+    k.spawn(Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(8.0), row_gap: Val::Px(8.0), ..default() })
+        .with_children(|r| {
+            for a in principaux {
+                let i = atlas::donnees().aerodromes.iter().position(|x| x.ident == a.ident).unwrap_or(0);
+                let nom = a.ville.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| a.nom.clone());
+                bouton(r, f, &format!("{} {}", a.ident, nom), act(Act::AtlasAerodrome(i)), Some(a.ident.as_str()) == choisi);
+            }
+        });
+    let Some(a) = choisi.and_then(atlas::aerodrome) else { return };
+    // Maya-Maya : la VAC détaillée (points de report, zones, procédures).
+    if a.ident == "FCBB" {
+        text(k, "BRAZZAVILLE Maya-Maya (FCBB) — VAC détaillée :", f.b(16.0), GOLD);
+        carte_vac(k, f, cartes);
+        return;
+    }
+    let nom = a.ville.clone().filter(|s| !s.is_empty()).map(|v| format!("{} / {}", v.to_uppercase(), a.nom)).unwrap_or_else(|| a.nom.clone());
+    let iata = a.iata.clone().filter(|s| !s.is_empty()).map(|s| format!(" / {s}")).unwrap_or_default();
+    text(k, &format!("VAC — {nom} ({}{iata}) · {}", a.ident, atlas::nom_pays(&a.pays)), f.b(17.0), GOLD);
+    let alt = a.altitude_ft.map(|ft| format!("{ft:.0} ft ({:.0} m)", ft * 0.3048)).unwrap_or_else(|| "?".into());
+    text(
+        k,
+        &format!("Altitude terrain {alt} · {:.4}° {}, {:.4}° E · tour de piste standard main gauche à 1 000 ft sol", a.lat.abs(), if a.lat < 0.0 { "S" } else { "N" }, a.lon),
+        f.r(14.0),
+        MUTED,
+    );
+    k.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(18.0), ..default() }).with_children(|r| {
+        r.spawn(Node { flex_direction: FlexDirection::Column, ..default() })
+            .with_children(|c| carte_image(c, f, cartes.vac_ad.clone(), (atlas::VAC_PX, atlas::VAC_PX), atlas::etiquettes_vac(a), 0, 620.0));
+        r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(6.0), max_width: Val::Px(420.0), ..default() }).with_children(|c| {
+            text(c, "PISTES", f.b(14.0), GOLD);
+            if a.pistes.is_empty() {
+                text(c, "Aucune piste renseignée.", f.r(14.0), SOFT);
+            }
+            for p in &a.pistes {
+                let (_, _, cap) = atlas::extremites(a, p);
+                text(
+                    c,
+                    &format!(
+                        "{} · {} × {} m · {} · cap {:03.0}°{}",
+                        p.id,
+                        p.longueur_m,
+                        p.largeur_m,
+                        if p.revetement.is_empty() { "?" } else { p.revetement.as_str() },
+                        cap,
+                        if p.eclairee { " · balisée" } else { "" }
+                    ),
+                    f.r(14.0),
+                    SOFT,
+                );
+            }
+            text(c, "FRÉQUENCES", f.b(14.0), GOLD);
+            if a.frequences.is_empty() {
+                text(c, "Non renseignées.", f.r(14.0), SOFT);
+            }
+            for q in &a.frequences {
+                let mhz = q.mhz.map(|m| format!("{m:.3}")).unwrap_or_default();
+                let nom = q.nom.clone().unwrap_or_default();
+                text(c, &format!("{} {mhz} {nom}", q.genre), f.r(14.0), SOFT);
+            }
+            text(c, "BALISES À MOINS DE 30 NM", f.b(14.0), GOLD);
+            let b = atlas::balises_proches(a, 30.0 * 1852.0);
+            if b.is_empty() {
+                text(c, "Aucune.", f.r(14.0), SOFT);
+            }
+            for (b, d) in b.iter().take(6) {
+                let fr = b.frequence_khz.map(|k| if k > 2000.0 { format!("{:.2} MHz", k / 1000.0) } else { format!("{k:.0} kHz") }).unwrap_or_default();
+                text(c, &format!("{} {} {fr} — {} ({d:.0} NM)", b.genre, b.ident, b.nom), f.r(14.0), SOFT);
+            }
+            text(
+                c,
+                "Carte générée par le jeu à partir de données publiques (OurAirports, Natural Earth) : pistes et fréquences réelles, tour de piste standard. Ne pas utiliser pour un vol réel.",
+                f.b(13.0),
+                RED,
+            );
+        });
+    });
 }

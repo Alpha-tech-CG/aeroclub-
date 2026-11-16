@@ -315,7 +315,8 @@ pub(crate) const AFFICHEURS: [Afficheur; 5] = [
 ];
 /// VOR de l'aérodrome (fictif : au point de référence, origine du monde) ;
 /// balise NDB (fictive) dans l'axe de la 05, à 5,5 km du seuil, comme un locator.
-const VOR_NE: [f32; 2] = [0.0, 0.0];
+/// VOR-DME BZ 113,1 (CH 78X) : 1,4 km au nord-est du centre de Maya-Maya (OurAirports).
+pub(crate) const VOR_NE: [f32; 2] = [670.0, 1192.0];
 /// Portée des radios de navigation (m).
 const PORTEE_VOR_M: f32 = 100_000.0;
 

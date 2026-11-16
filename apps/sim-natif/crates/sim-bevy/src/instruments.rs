@@ -885,8 +885,13 @@ pub(crate) fn update_instruments(
     let alt = (sim.0.indicated_altitude() * 3.280_84).max(0.0);
     let vs = s.vertical_speed() * 196.850_4;
     let hdg = s.heading_deg();
-    let power = if t.out_of_fuel { 0.0 } else { sim.0.engine_power() };
-    let rpm = engine_rpm(power, input.throttle, kt, t.on_ground);
+    let power = crate::flight::puissance_moteur(&sim.0);
+    // Démarreur : ~250 tr/min ; sinon régime selon puissance, gaz et vitesse.
+    let rpm = if t.cranking && !t.engine_running { 250.0 } else { engine_rpm(power, input.throttle, kt, t.on_ground) };
+    // Radios alimentées : bus électrique ET master avionique.
+    let avio = t.electrical_on && sim.0.avionics_on;
+    // Prise Pitot bouchée par le givre sans réchauffage : le badin tombe à zéro.
+    let kt = if sim.0.ice() > 0.3 && !input.feux.pitot { 0.0 } else { kt };
     let tourne = power > 0.05 && rpm > 400.0;
     let turn = turn_rate_deg(s);
     let fuel = sim.0.tank_fractions();
@@ -934,7 +939,7 @@ pub(crate) fn update_instruments(
     let dev_loc = (app.lat.atan2(app.to_loc.max(1.0)).to_degrees() / 2.5).clamp(-1.0, 1.0);
     // Signal utilisable : devant l'antenne (secteur ±35° autour de l'axe), en portée.
     let devant = app.to_loc > 0.0 && app.lat.atan2(app.to_loc).to_degrees().abs() < 35.0;
-    let loc_ok = elec && devant && app.to_loc < 33_000.0;
+    let loc_ok = avio && devant && app.to_loc < 33_000.0;
     let gs_ok = loc_ok && app.to_td > 40.0 && app.to_td < 18_500.0 && !t.on_ground;
     // Le HUD garde son guidage « approche établie » (cap vers la piste).
     let inbound = heading_delta(hdg, RWY_HDG_DEG).abs() < 60.0;
@@ -947,7 +952,7 @@ pub(crate) fn update_instruments(
     let (dn, de) = (pos[0] - VOR_NE[0], pos[1] - VOR_NE[1]);
     let dist_vor = dn.hypot(de);
     let radial = de.atan2(dn).to_degrees().rem_euclid(360.0);
-    let vor_ok = elec && dist_vor < PORTEE_VOR_M && dist_vor > 150.0;
+    let vor_ok = avio && dist_vor < PORTEE_VOR_M && dist_vor > 150.0;
     let (cdi_vor, vers) = indication_vor(radial, av.obs[1]);
 
     let scale = DIAL_R - 22.0;
@@ -1000,7 +1005,7 @@ pub(crate) fn update_instruments(
             // Gisement de la balise (relatif à l'axe de l'avion), lu sur la rose ;
             // sans courant, l'aiguille reste en position « parking » (90°).
             Needle::Adf => {
-                let g = if elec { ecart(rlm_ndb - hdg) } else { 90.0 };
+                let g = if avio { ecart(rlm_ndb - hdg) } else { 90.0 };
                 tr.rotation = Quat::from_rotation_z(-g.to_radians());
             }
             Needle::Egt => {
@@ -1081,7 +1086,7 @@ pub(crate) fn update_instruments(
                     3 => format!("ALT  FL{:03}    7000", (alt_pression_ft / 100.0).round() as i32),
                     _ => "AP   OFF".to_string(),
                 };
-                (txt, elec)
+                (txt, avio)
             }
             Affiche::CompasChiffre(k) => {
                 let h = ((av.compas / 30.0).round() + *k as f32) * 30.0;

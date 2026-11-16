@@ -125,7 +125,7 @@ pub(crate) fn update_engine_audio(
 
     // Régime moteur AUDIBLE = régime disponible (0 en panne / panne sèche) × gaz.
     // Même au ralenti (gaz 0) un moteur qui tourne fait du bruit (0.25).
-    let power = if t.out_of_fuel { 0.0 } else { sim.0.engine_power() };
+    let power = crate::flight::puissance_moteur(&sim.0);
     let engine_rpm = power * (0.25 + 0.75 * input.throttle);
     // Hélice en moulinet : léger souffle encore audible moteur coupé, en vol.
     let windmill = 0.10 * airflow * (1.0 - power);

@@ -45,6 +45,11 @@ pub(crate) fn dev_start_input() -> FlightInput {
         i.throttle = 0.65;
         i.parking = false;
     }
+    if std::env::var("ACADEMIE_FROID").is_ok() {
+        i.feux = Feux::eteints();
+        i.phares = false;
+        i.parking = true;
+    }
     // `ACADEMIE_VUE=cockpit|satellite` : démarre en vue intérieure ou satellite.
     match std::env::var("ACADEMIE_VUE").as_deref() {
         Ok("cockpit") => i.cockpit_view = true,
@@ -102,6 +107,49 @@ pub(crate) struct FlightInput {
     pub(crate) bug_cmd: f32,
     /// Rose de l'ADF en cours de rotation (+1 / -1).
     pub(crate) adf_cmd: f32,
+    /// Interrupteurs de feux et réchauffage Pitot (le phare d'atterrissage est `phares`).
+    pub(crate) feux: Feux,
+    /// Touche de démarreur maintenue (clé tenue sur START) — clavier ou souris.
+    pub(crate) demarreur: bool,
+    pub(crate) demarreur_souris: bool,
+    /// Mixture en cours de réglage (+1 enrichir / -1 appauvrir).
+    pub(crate) mixture_cmd: f32,
+}
+
+/// Interrupteurs du tableau inférieur qui ne concernent pas le modèle de vol.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Feux {
+    pub(crate) balise: bool,
+    pub(crate) roulage: bool,
+    pub(crate) nav: bool,
+    pub(crate) strobe: bool,
+    pub(crate) pitot: bool,
+}
+
+impl Default for Feux {
+    fn default() -> Self {
+        Self { balise: true, roulage: false, nav: true, strobe: true, pitot: false }
+    }
+}
+
+impl Feux {
+    /// Tout éteint (avion « froid et sombre »).
+    pub(crate) fn eteints() -> Self {
+        Self { balise: false, roulage: false, nav: false, strobe: false, pitot: false }
+    }
+}
+
+/// Puissance effective du moteur (0 arrêté … 1 plein régime disponible) :
+/// combustion entretenue × panne éventuelle × mixture. Lancement au démarreur : 0,08.
+pub(crate) fn puissance_moteur(sim: &Simulation) -> f32 {
+    let t = &sim.telemetry;
+    if t.engine_running {
+        sim.engine_power() * fdm::mixture_power(sim.mixture)
+    } else if t.cranking {
+        0.08
+    } else {
+        0.0
+    }
 }
 
 impl Default for FlightInput {
@@ -122,6 +170,10 @@ impl Default for FlightInput {
             obs_cmd: 0.0,
             bug_cmd: 0.0,
             adf_cmd: 0.0,
+            feux: Feux::default(),
+            demarreur: false,
+            demarreur_souris: false,
+            mixture_cmd: 0.0,
         }
     }
 }
@@ -192,6 +244,14 @@ pub(crate) fn step_flight(time: Res<Time>, input: Res<FlightInput>, mut sim: Res
     if input.qnh_cmd != 0.0 {
         sim.0.adjust_qnh(8.0 * dt * input.qnh_cmd);
     }
+    if input.mixture_cmd != 0.0 {
+        let m = sim.0.mixture + 0.4 * dt * input.mixture_cmd;
+        sim.0.set_mixture(m);
+    }
+    // Clé lâchée sur START : ressort, retour sur BOTH.
+    if sim.0.magnetos == fdm::Magnetos::Start && !(input.demarreur || input.demarreur_souris) {
+        sim.0.magnetos = fdm::Magnetos::Both;
+    }
     let controls = Controls {
         elevator: input.elevator,
         aileron: input.aileron,
@@ -255,10 +315,35 @@ pub(crate) fn apply_commands(
                 sim.0.set_icing(if on { 0.0 } else { 1.0 });
             }
             SimCommand::Deice => sim.0.deice(),
+            // M : les deux côtés du master ensemble (BAT + ALT).
             SimCommand::MasterToggle => {
-                let on = sim.0.master_on();
-                sim.0.set_master(!on);
+                let on = !sim.0.master_on();
+                sim.0.set_master(on);
+                sim.0.master_alt = on;
             }
+            SimCommand::MasterBat => {
+                let on = !sim.0.master_on;
+                sim.0.master_on = on;
+                if !on {
+                    sim.0.master_alt = false;
+                }
+            }
+            SimCommand::MasterAlt => {
+                sim.0.master_alt = !sim.0.master_alt;
+                if sim.0.master_alt {
+                    sim.0.master_on = true;
+                }
+            }
+            SimCommand::Avionics => sim.0.avionics_on = !sim.0.avionics_on,
+            SimCommand::FuelPump => sim.0.fuel_pump = !sim.0.fuel_pump,
+            SimCommand::FuelShutoff => sim.0.fuel_shutoff = !sim.0.fuel_shutoff,
+            SimCommand::MagnetosNext => sim.0.magnetos = sim.0.magnetos.next(),
+            SimCommand::MagnetosPrev => sim.0.magnetos = sim.0.magnetos.prev(),
+            SimCommand::Beacon => input.feux.balise = !input.feux.balise,
+            SimCommand::TaxiLight => input.feux.roulage = !input.feux.roulage,
+            SimCommand::NavLights => input.feux.nav = !input.feux.nav,
+            SimCommand::Strobes => input.feux.strobe = !input.feux.strobe,
+            SimCommand::PitotHeat => input.feux.pitot = !input.feux.pitot,
         }
     }
     // Dès qu'on met les gaz, on relâche le frein de parking.

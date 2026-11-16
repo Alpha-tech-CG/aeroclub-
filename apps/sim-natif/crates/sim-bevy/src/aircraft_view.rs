@@ -205,7 +205,13 @@ pub(crate) fn update_nav_lights(
     // En plein jour, les feux n'éclairent pas le sol (les globes restent visibles).
     let jour = crate::world::nuit(clock.hours);
     for (lampe, enfants) in &lampes {
-        let on = alim && lampe.allumee(t) && (*lampe != Lampe::Phare || input.phares);
+        let inter = match lampe {
+            Lampe::Navigation => input.feux.nav,
+            Lampe::Anticollision => input.feux.balise,
+            Lampe::Strobe => input.feux.strobe,
+            Lampe::Phare => input.phares || input.feux.roulage,
+        };
+        let on = alim && inter && lampe.allumee(t);
         for e in enfants.iter() {
             if let Ok((g, mut tr, mut vis, gt)) = globes.get_mut(*e) {
                 vis.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
@@ -438,8 +444,9 @@ pub(crate) fn animate_aircraft(
         return;
     }
     let t = &sim.0.telemetry;
-    let power = if t.out_of_fuel { 0.0 } else { sim.0.engine_power() };
-    let rpm = power * (0.25 + 0.75 * input.throttle); // 0 = arrêté, 1 = plein régime
+    let power = crate::flight::puissance_moteur(&sim.0);
+    let rpm = power * (0.25 + 0.75 * input.throttle);
+    let _ = t; // 0 = arrêté, 1 = plein régime
     courant.angle_helice = (courant.angle_helice + rpm * 140.0 * time.delta_secs()) % std::f32::consts::TAU;
     let spin = courant.angle_helice;
     let deg = f32::to_radians;

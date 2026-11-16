@@ -38,6 +38,18 @@ pub(crate) enum SimCommand {
     IcingToggle,
     Deice,
     MasterToggle,
+    MasterBat,
+    MasterAlt,
+    Avionics,
+    FuelPump,
+    FuelShutoff,
+    MagnetosNext,
+    MagnetosPrev,
+    Beacon,
+    TaxiLight,
+    NavLights,
+    Strobes,
+    PitotHeat,
 }
 
 /// Actions affectables à une touche ou un bouton.
@@ -61,6 +73,8 @@ enum Action {
     CapMoins,
     AdfPlus,
     AdfMoins,
+    MixtureRiche,
+    MixturePauvre,
     Command(SimCommand),
 }
 
@@ -99,6 +113,20 @@ const ACTIONS: &[(&str, Action, &str, &str)] = &[
     ("givrage", Action::Command(SimCommand::IcingToggle), "KeyI", ""),
     ("degivrage", Action::Command(SimCommand::Deice), "KeyH", ""),
     ("master", Action::Command(SimCommand::MasterToggle), "KeyM", "North"),
+    ("magnetos_moins", Action::Command(SimCommand::MagnetosPrev), "Digit1", ""),
+    ("magnetos_plus_demarreur", Action::Command(SimCommand::MagnetosNext), "Digit2", ""),
+    ("mixture_pauvre", Action::MixturePauvre, "Digit3", ""),
+    ("mixture_riche", Action::MixtureRiche, "Digit4", ""),
+    ("master_bat", Action::Command(SimCommand::MasterBat), "Digit5", ""),
+    ("master_alt", Action::Command(SimCommand::MasterAlt), "Digit6", ""),
+    ("master_avionique", Action::Command(SimCommand::Avionics), "Digit7", ""),
+    ("pompe_carburant", Action::Command(SimCommand::FuelPump), "Digit8", ""),
+    ("coupe_carburant", Action::Command(SimCommand::FuelShutoff), "KeyU", ""),
+    ("feu_anticollision", Action::Command(SimCommand::Beacon), "F5", ""),
+    ("feux_navigation", Action::Command(SimCommand::NavLights), "F6", ""),
+    ("feux_strobe", Action::Command(SimCommand::Strobes), "F7", ""),
+    ("phare_roulage", Action::Command(SimCommand::TaxiLight), "F8", ""),
+    ("rechauffage_pitot", Action::Command(SimCommand::PitotHeat), "F9", ""),
 ];
 
 // ---------------------------------------------------------------------------
@@ -438,6 +466,8 @@ pub(crate) fn read_input(
     input.obs_cmd = (held(Action::ObsPlus) as i32 - held(Action::ObsMoins) as i32) as f32;
     input.bug_cmd = (held(Action::CapPlus) as i32 - held(Action::CapMoins) as i32) as f32;
     input.adf_cmd = (held(Action::AdfPlus) as i32 - held(Action::AdfMoins) as i32) as f32;
+    input.mixture_cmd = (held(Action::MixtureRiche) as i32 - held(Action::MixturePauvre) as i32) as f32;
+    input.demarreur = held(Action::Command(SimCommand::MagnetosNext));
 
     for c in pressed {
         commands.send(c);

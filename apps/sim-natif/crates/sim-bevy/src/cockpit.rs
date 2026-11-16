@@ -251,7 +251,7 @@ pub(crate) fn setup_cockpit(
             // Deux manches : colonne + volant (pivotent avec les ailerons,
             // avancent/reculent avec la profondeur).
             for x in [EYE.x, -EYE.x] {
-                let base = Vec3::new(x, 0.40, -1.09);
+                let base = Vec3::new(x, 0.459, -1.09); // colonne sortant de son passage dans le tableau
                 let mut y = p.spawn((Transform::from_translation(base), Visibility::default(), Yoke { base }));
                 if modele_manche {
                     y.with_children(|y| {

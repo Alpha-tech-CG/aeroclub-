@@ -407,6 +407,76 @@ pub fn ground_effect_factor(height_m: f32, span_m: f32) -> f32 {
     x2 / (1.0 + x2)
 }
 
+/// Contact de magnétos (clé), comme sur un Cessna 172 : OFF, R, L, BOTH,
+/// START (démarreur, position à ressort tenue par le pilote).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Magnetos {
+    Off,
+    Right,
+    Left,
+    #[default]
+    Both,
+    Start,
+}
+
+impl Magnetos {
+    /// Cran suivant dans le sens horaire (OFF → R → L → BOTH → START).
+    pub fn next(self) -> Self {
+        match self {
+            Magnetos::Off => Magnetos::Right,
+            Magnetos::Right => Magnetos::Left,
+            Magnetos::Left => Magnetos::Both,
+            Magnetos::Both | Magnetos::Start => Magnetos::Start,
+        }
+    }
+    /// Cran précédent (START → BOTH → L → R → OFF).
+    pub fn prev(self) -> Self {
+        match self {
+            Magnetos::Start => Magnetos::Both,
+            Magnetos::Both => Magnetos::Left,
+            Magnetos::Left => Magnetos::Right,
+            Magnetos::Right | Magnetos::Off => Magnetos::Off,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Magnetos::Off => "OFF",
+            Magnetos::Right => "R",
+            Magnetos::Left => "L",
+            Magnetos::Both => "BOTH",
+            Magnetos::Start => "START",
+        }
+    }
+    /// Puissance relative : une seule magnéto = allumage moins efficace (chute
+    /// d'environ 3 %, les ~75 tr/min du point fixe).
+    fn power(self) -> f32 {
+        match self {
+            Magnetos::Off => 0.0,
+            Magnetos::Right | Magnetos::Left => 0.97,
+            Magnetos::Both | Magnetos::Start => 1.0,
+        }
+    }
+}
+
+/// Mixture sous laquelle le moteur s'étouffe (étouffoir / « idle cut-off »).
+pub const MIXTURE_CUTOFF: f32 = 0.08;
+/// Temps de lancement au démarreur avant que le moteur ne prenne (s).
+pub const START_CRANK_S: f32 = 1.5;
+/// Vitesse (m/s) au-delà de laquelle l'hélice en moulinet relance le moteur.
+pub const WINDMILL_START_MS: f32 = 38.0;
+/// Le démarreur tire beaucoup plus que le bus seul.
+const STARTER_DRAIN_FACTOR: f32 = 20.0;
+
+/// Puissance relative selon la mixture (1 = plein riche, maximum vers 0,85,
+/// chute franche en appauvrissant trop).
+pub fn mixture_power(mixture: f32) -> f32 {
+    if mixture <= MIXTURE_CUTOFF {
+        return 0.0;
+    }
+    let ecart = mixture - 0.85;
+    (1.02 - 1.2 * ecart * ecart).clamp(0.0, 1.0)
+}
+
 /// Sélecteur carburant, comme sur un Cessna 172 : BOTH (les deux réservoirs
 /// d'aile), LEFT, RIGHT ou OFF (alimentation coupée).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -505,6 +575,10 @@ pub struct Telemetry {
     pub electrical_on: bool,
     /// Alternateur en marche (moteur tournant).
     pub alternator_on: bool,
+    /// Le moteur tourne (combustion entretenue).
+    pub engine_running: bool,
+    /// Le démarreur entraîne le moteur.
+    pub cranking: bool,
     /// Facteur d'effet de sol (1 = aucun, < 1 = proche du sol).
     pub ground_effect: f32,
     /// Altitude indiquée par l'altimètre (m), selon le calage QNH.
@@ -603,6 +677,22 @@ pub struct Simulation {
     pub qnh_actual: f32,
     /// Calage altimétrique réglé par le pilote (hPa).
     pub qnh_set: f32,
+    /// Clé de magnétos.
+    pub magnetos: Magnetos,
+    /// Mixture : 0 = étouffoir, 1 = plein riche.
+    pub mixture: f32,
+    /// Côté alternateur du master (le côté batterie est `master_on`).
+    pub master_alt: bool,
+    /// Master avionique (radios, GPS, transpondeur).
+    pub avionics_on: bool,
+    /// Robinet coupe-carburant tiré (fermé).
+    pub fuel_shutoff: bool,
+    /// Pompe carburant auxiliaire.
+    pub fuel_pump: bool,
+    /// Le moteur tourne.
+    pub engine_running: bool,
+    /// Durée de lancement au démarreur en cours (s).
+    crank_s: f32,
 }
 
 impl Simulation {
@@ -628,6 +718,14 @@ impl Simulation {
             weather: None,
             qnh_actual: QNH_STANDARD,
             qnh_set: QNH_STANDARD,
+            magnetos: Magnetos::Both,
+            mixture: 1.0,
+            master_alt: true,
+            avionics_on: true,
+            fuel_shutoff: false,
+            fuel_pump: false,
+            engine_running: true,
+            crank_s: 0.0,
         }
     }
 
@@ -697,10 +795,28 @@ impl Simulation {
         self.battery = charge.clamp(0.0, 1.0);
     }
 
-    /// Bus électrique alimenté ? (master ON et alternateur ou batterie dispo.)
+    /// Bus électrique alimenté ? (master BAT ON et alternateur ou batterie dispo.)
     pub fn electrical_on(&self) -> bool {
-        let running = self.engine_fed() && self.engine_power > 0.0;
-        self.master_on && (running || self.battery > 0.0)
+        let alternateur = self.master_alt && self.engine_running && self.engine_fed() && self.engine_power > 0.0;
+        self.master_on && (alternateur || self.battery > 0.0)
+    }
+
+    /// Avion « froid et sombre » : moteur arrêté, clé sur OFF, masters et
+    /// avionique coupés, mixture sur étouffoir (avant la check-list).
+    pub fn cold_and_dark(&mut self) {
+        self.magnetos = Magnetos::Off;
+        self.mixture = 0.0;
+        self.master_on = false;
+        self.master_alt = false;
+        self.avionics_on = false;
+        self.fuel_pump = false;
+        self.engine_running = false;
+        self.crank_s = 0.0;
+    }
+
+    /// Règle la mixture (0 = étouffoir, 1 = plein riche).
+    pub fn set_mixture(&mut self, m: f32) {
+        self.mixture = m.clamp(0.0, 1.0);
     }
 
     /// Règle l'intensité des conditions givrantes de l'air (0..1). Au-dessus de 0,
@@ -896,7 +1012,7 @@ impl Simulation {
         let selector = self.fuel_selector;
         // Canalisations : pleines tant que le robinet laisse passer du
         // carburant, sinon elles se vident en `FUEL_LINE_RESERVE_S` secondes.
-        let feed = selector.feeds(tanks);
+        let feed = selector.feeds(tanks) && !self.fuel_shutoff;
         let line_s = if feed { FUEL_LINE_RESERVE_S } else { (self.line_s - h).max(0.0) };
         let fuel = tanks[0] + tanks[1];
         let engine_power = self.engine_power;
@@ -904,6 +1020,11 @@ impl Simulation {
         let icing_rate = self.icing_rate;
         let mut battery = self.battery;
         let master_on = self.master_on;
+        let master_alt = self.master_alt;
+        let magnetos = self.magnetos;
+        let mixture = self.mixture;
+        let mut engine_running = self.engine_running;
+        let mut crank_s = self.crank_s;
         let trim = self.trim;
 
         let ac = &self.aircraft;
@@ -984,10 +1105,23 @@ impl Simulation {
         // 5) Poussée hélice : coupée par une panne moteur (engine_power = 0) ou
         //    une panne sèche (réservoir vide) ; sinon elle chute avec la vitesse,
         //    et avec l'altitude (moteur atmosphérique : puissance ∝ densité de l'air).
-        let running = line_s > 0.0 && engine_power > 0.0;
+        //    Allumage (magnétos), mixture et carburant entretiennent la combustion ;
+        //    le démarreur (clé sur START, batterie) ou le moulinet en vol la lancent.
+        let allumage = magnetos != Magnetos::Off;
+        let entretien = allumage && mixture > MIXTURE_CUTOFF && line_s > 0.0 && engine_power > 0.0;
+        let demarreur = magnetos == Magnetos::Start && master_on && battery > 0.05;
+        crank_s = if demarreur { crank_s + h } else { 0.0 };
+        if !engine_running && entretien && (crank_s > START_CRANK_S || v > WINDMILL_START_MS) {
+            engine_running = true;
+        }
+        if !entretien {
+            engine_running = false;
+        }
+        let running = engine_running;
+        let puissance = engine_power * magnetos.power() * mixture_power(mixture);
         let sigma = rho / air_density(0.0);
         let thrust = if running {
-            engine_power * c.throttle * ac.thrust_max * sigma * (1.0 - (v / ac.thrust_v0)).clamp(0.0, 1.0)
+            puissance * c.throttle * ac.thrust_max * sigma * (1.0 - (v / ac.thrust_v0)).clamp(0.0, 1.0)
         } else {
             0.0
         };
@@ -998,19 +1132,22 @@ impl Simulation {
         let windmill = qbar * ac.prop_disk_area * ac.windmill_cd * moulinet;
         if running {
             // Consommation (L/h) : un peu au ralenti, maximale plein gaz.
-            let lph = ac.fuel_burn_lph * (0.15 + 0.85 * c.throttle);
+            let lph = ac.fuel_burn_lph * (0.15 + 0.85 * c.throttle) * (0.55 + 0.45 * mixture);
             selector.draw(&mut tanks, lph * h / 3600.0);
         }
 
         // Système électrique : l'alternateur est entraîné par le moteur et
         // recharge la batterie ; sinon la batterie alimente seule le bus et se
         // décharge. Master coupé = bus isolé (batterie figée, pas d'électricité).
-        let alternator_on = running;
+        let alternator_on = running && master_alt && master_on;
         if master_on {
             if alternator_on {
                 battery = (battery + BATTERY_CHARGE_PER_S * h).min(1.0);
             } else {
                 battery = (battery - BATTERY_DRAIN_PER_S * h).max(0.0);
+            }
+            if demarreur {
+                battery = (battery - BATTERY_DRAIN_PER_S * STARTER_DRAIN_FACTOR * h).max(0.0);
             }
         }
         let electrical_on = master_on && (alternator_on || battery > 0.0);
@@ -1097,6 +1234,8 @@ impl Simulation {
         self.line_s = line_s;
         self.ice = ice;
         self.battery = battery;
+        self.engine_running = engine_running;
+        self.crank_s = crank_s;
         self.telemetry = Telemetry {
             airspeed: v,
             alpha,
@@ -1119,9 +1258,79 @@ impl Simulation {
             battery,
             electrical_on,
             alternator_on,
+            engine_running,
+            cranking: demarreur,
             ground_effect: ge,
             indicated_altitude: new.altitude() + (self.qnh_set - self.qnh_actual) * METERS_PER_HPA,
         };
+    }
+}
+
+#[cfg(test)]
+mod tests_moteur {
+    use super::*;
+
+    fn au_sol() -> Simulation {
+        let mut sim = Simulation::new(Aircraft::cessna_172(), State::on_ground());
+        sim.cold_and_dark();
+        sim
+    }
+
+    fn pas(sim: &mut Simulation, s: f32, throttle: f32) {
+        let c = Controls { throttle, brake: 1.0, ..Default::default() };
+        for _ in 0..(s * 60.0) as usize {
+            sim.step(1.0 / 60.0, c);
+        }
+    }
+
+    #[test]
+    fn mise_en_route_a_la_cle() {
+        let mut sim = au_sol();
+        sim.master_on = true;
+        sim.set_mixture(1.0);
+        sim.magnetos = Magnetos::Start;
+        pas(&mut sim, 0.5, 0.1);
+        assert!(sim.telemetry.cranking && !sim.engine_running, "lancement en cours");
+        pas(&mut sim, 1.5, 0.1);
+        assert!(sim.engine_running, "le moteur doit prendre");
+        sim.magnetos = Magnetos::Both;
+        sim.master_alt = true;
+        pas(&mut sim, 1.0, 0.1);
+        assert!(sim.engine_running && sim.telemetry.alternator_on);
+    }
+
+    #[test]
+    fn pas_de_demarrage_sans_batterie_ni_mixture() {
+        let mut sim = au_sol();
+        sim.set_mixture(1.0);
+        sim.magnetos = Magnetos::Start; // master BAT coupé : pas de démarreur
+        pas(&mut sim, 3.0, 0.1);
+        assert!(!sim.engine_running);
+        sim.master_on = true;
+        sim.set_mixture(0.0); // étouffoir : le démarreur tourne, rien ne prend
+        pas(&mut sim, 3.0, 0.1);
+        assert!(!sim.engine_running);
+    }
+
+    #[test]
+    fn etouffoir_et_cle_off_arretent_le_moteur() {
+        let mut sim = Simulation::new(Aircraft::cessna_172(), State::on_ground());
+        pas(&mut sim, 0.5, 0.2);
+        assert!(sim.engine_running);
+        sim.set_mixture(0.0);
+        pas(&mut sim, 0.1, 0.2);
+        assert!(!sim.engine_running && sim.telemetry.thrust == 0.0);
+        let mut sim = Simulation::new(Aircraft::cessna_172(), State::on_ground());
+        sim.magnetos = Magnetos::Off;
+        pas(&mut sim, 0.1, 0.2);
+        assert!(!sim.engine_running);
+    }
+
+    #[test]
+    fn une_seule_magneto_perd_un_peu_de_puissance() {
+        assert!(Magnetos::Left.power() < Magnetos::Both.power());
+        assert!(mixture_power(0.85) > mixture_power(1.0) && mixture_power(1.0) > 0.95);
+        assert_eq!(mixture_power(0.0), 0.0);
     }
 }
 

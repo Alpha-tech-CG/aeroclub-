@@ -168,11 +168,25 @@ def boutons(x0, z, n, pas, r, nom, y=None):
         cyl(x0 + k * pas, (YF - 0.008) if y is None else y, z, r, 0.012, nom, n=10)
 
 
-def interrupteur(x, z, nom="chrome"):
-    """Interrupteur à levier (« bat-handle ») : embase noire + levier incliné."""
+def nommer(ob, nom):
+    """Nom d'objet lu par le jeu (`commandes.rs`) pour rendre la pièce cliquable.
+    L'origine est ramenée au centre de la pièce : le jeu la fait pivoter ou
+    coulisser autour d'elle (sinon elle tournerait autour du centre de l'avion)."""
+    ob.name = nom
+    bpy.ops.object.select_all(action="DESELECT")
+    ob.select_set(True)
+    bpy.context.view_layer.objects.active = ob
+    bpy.ops.object.origin_set(type="ORIGIN_GEOMETRY", center="BOUNDS")
+    return ob
+
+
+def interrupteur(x, z, cmd, nom="chrome"):
+    """Interrupteur à levier (« bat-handle ») : embase noire + levier incliné
+    vers le bas (OFF) ; le jeu le relève quand il est sur ON."""
     cyl(x, YF - 0.006, z, 0.007, 0.008, "noir", n=12)
-    ob = cyl(x, YF - 0.018, z + 0.004, 0.0028, 0.022, nom, n=8)
+    ob = cyl(x, YF - 0.018, z - 0.004, 0.0028, 0.022, nom, n=8)
     ob.rotation_euler = (math.pi / 2 + 0.35, 0, 0)
+    nommer(ob, cmd)
 
 
 def disjoncteur(x, z):
@@ -247,20 +261,20 @@ def cockpit():
     # ---- Tableau inférieur (bande noire, z 0,27 à 0,38). ----
     boite(0.0, YF - 0.004, Z0 + 0.055, LARG - 0.02, 0.012, 0.11, "bande")
     # Clé de magnétos (OFF R L BOTH START) et master séparé ALT / BAT (rouge).
-    cyl(-0.54, YF - 0.012, 0.335, 0.024, 0.008, "chrome", n=24)
+    nommer(cyl(-0.54, YF - 0.012, 0.335, 0.024, 0.008, "chrome", n=24), "cmd_magnetos_socle")
     cyl(-0.54, YF - 0.02, 0.335, 0.012, 0.012, "noir", n=16)
-    boite(-0.54, YF - 0.034, 0.335, 0.006, 0.022, 0.03, "chrome")
-    for dx in (-0.492, -0.474):
-        boite(dx, YF - 0.016, 0.322, 0.016, 0.022, 0.05, "rouge", biseau=0.003)
+    nommer(boite(-0.54, YF - 0.034, 0.335, 0.006, 0.022, 0.03, "chrome"), "cmd_magnetos")
+    for dx, cmd in ((-0.492, "cmd_alt"), (-0.474, "cmd_bat")):
+        nommer(boite(dx, YF - 0.016, 0.322, 0.016, 0.022, 0.05, "rouge", biseau=0.003), cmd)
     # Disjoncteurs (volets, instruments, bus avionique, bille-aiguille, éclairage).
     for k in range(6):
         disjoncteur(-0.445 + k * 0.0285, 0.356)
     # Interrupteurs : pompe, anticollision, phare, roulage, navigation, strobe, réchauffage Pitot.
-    for k in range(7):
-        interrupteur(-0.445 + k * 0.0285, 0.305)
+    for k, cmd in enumerate(("pompe", "balise", "phare", "roulage", "nav", "strobe", "pitot")):
+        interrupteur(-0.445 + k * 0.0285, 0.305, "cmd_" + cmd)
     # Master avionique (double bascule).
     for dx in (-0.25, -0.236):
-        boite(dx, YF - 0.012, 0.33, 0.012, 0.016, 0.034, "blanc", biseau=0.002)
+        nommer(boite(dx, YF - 0.012, 0.33, 0.012, 0.016, 0.034, "blanc", biseau=0.002), "cmd_avionique")
     # Alarme alternateur, avertisseur.
     disjoncteur(-0.20, 0.356)
     disjoncteur(-0.17, 0.356)
@@ -268,8 +282,8 @@ def cockpit():
     for z in (0.355, 0.31):
         cyl(-0.069, YF - 0.016, z, 0.011, 0.016, "gris_clair", n=18, biseau=0.002)
     # (Manette des gaz : animée par le jeu, x = 0,014.)  Mixture : rouge cannelée.
-    cyl(0.108, YF - 0.035, 0.335, 0.004, 0.06, "chrome", n=8)
-    cyl(0.108, YF - 0.065, 0.335, 0.028, 0.026, "rouge", n=20, biseau=0.004)
+    nommer(cyl(0.108, YF - 0.035, 0.335, 0.004, 0.06, "chrome", n=8), "cmd_mixture_tige")
+    nommer(cyl(0.108, YF - 0.065, 0.335, 0.028, 0.026, "rouge", n=20, biseau=0.004), "cmd_mixture")
     # Air de statique de secours (petit bouton noir).
     cyl(0.062, YF - 0.012, 0.284, 0.007, 0.014, "noir", n=12)
     # Volets : fente + index 0 / 10 / 20 / 30° (le levier est animé par le jeu).
@@ -285,10 +299,10 @@ def cockpit():
     boite(-0.005, YF - 0.06, 0.165, 0.20, 0.12, 0.21, "bande", biseau=0.008)
     cyl(-0.066, YF - 0.115, 0.185, 0.055, 0.016, "noir", axe="X", n=32)
     boite(-0.085, YF - 0.122, 0.185, 0.006, 0.004, 0.09, "blanc")  # index de trim
-    cyl(0.07, YF - 0.13, 0.13, 0.013, 0.02, "rouge", n=16, biseau=0.002)  # coupe-carburant
+    nommer(cyl(0.07, YF - 0.13, 0.13, 0.013, 0.02, "rouge", n=16, biseau=0.002), "cmd_coupe")  # coupe-carburant
     boite(0.06, YF - 0.13, 0.215, 0.022, 0.016, 0.055, "noir", biseau=0.004)  # micro
     boite(-0.01, YF - 0.29, 0.074, 0.18, 0.14, 0.006, "bande")
-    boite(-0.01, YF - 0.29, 0.088, 0.11, 0.02, 0.014, "blanc", biseau=0.004)  # sélecteur (BOTH)
+    nommer(boite(-0.01, YF - 0.29, 0.088, 0.11, 0.02, 0.014, "blanc", biseau=0.004), "cmd_selecteur")  # sélecteur (BOTH)
     cyl(-0.01, YF - 0.29, 0.081, 0.012, 0.012, "chrome", axe="Z", n=12)
     # Compas magnétique sur l'auvent.
     boite(0.0, YF + 0.0, Z1 + 0.10, 0.07, 0.06, 0.07, "noir", biseau=0.01)

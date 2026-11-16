@@ -471,6 +471,9 @@ pub(crate) const CONTROLS_HELP: &str = "COMMANDES DE VOL\n\
 ↑ / ↓ tangage   ·   ← / → roulis   ·   Q / E palonnier   ·   Z / X gaz\n\
 F volets   ·   G train   ·   Espace frein de parking   ·   C / V vue cockpit / extérieure\n\
 [ / ] trim   ·   , / . calage QNH   ·   R plein   ·   T robinet carburant   ·   P infos du lieu   ·   B vue satellite   ·   L phares   ·   K panne moteur\n\
-I conditions givrantes   ·   H dégivrer   ·   M interrupteur général   ·   Échap pause\n\
+I conditions givrantes   ·   H dégivrer   ·   M master (BAT + ALT)   ·   Échap pause\n\
+TABLEAU (ou clic gauche en vue cockpit)   ·   1 / 2 clé de magnétos (2 maintenu = démarreur)   ·   3 / 4 mixture\n\
+5 BAT   ·   6 ALT   ·   7 avionique   ·   8 pompe   ·   U coupe-carburant   ·   F5 anticollision   ·   F6 navigation   ·   F7 strobes   ·   F8 roulage   ·   F9 Pitot\n\
+; / ' OBS NAV 2   ·   - / = repère de cap   ·   9 / 0 rose ADF\n\
 Manette : sticks, gâchettes (gaz) et Start (pause).   ·   F3 : images par seconde\n\
 Touches et manette modifiables dans %APPDATA%\\academie-pilotage\\controls.toml (valeurs par défaut ci-dessus).";

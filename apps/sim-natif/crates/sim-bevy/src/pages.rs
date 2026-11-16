@@ -421,6 +421,9 @@ pub(crate) fn quiz_for(code: &str) -> Vec<LocalQuestion> {
             q("Un message de détresse commence par :", &["PAN PAN", "SÉCURITÉ", "MAYDAY", "ATTENTION"], 2),
             q("En cas de panne radio, on affiche au transpondeur :", &["7500", "7600", "7700", "7000"], 1),
             q("Collationner (readback), c'est :", &["Couper la radio", "Répéter la clairance reçue pour confirmation", "Changer de fréquence", "Appeler la détresse"], 1),
+            q("En aéronautique, l'heure est donnée en :", &["Heure locale", "UTC (Zulu)", "Heure du départ", "Fuseau de l'aérodrome"], 1),
+            q("L'ATIS donne, entre autres :", &["Le plan de vol des autres", "Piste, vent, QNH, température", "La position radar", "Les NOTAM du pays"], 1),
+            q("Le QNH réglé à l'altimètre fait afficher :", &["Zéro au sol", "L'altitude réelle (et l'altitude du terrain au sol)", "La hauteur au-dessus du sol", "Le niveau de vol"], 1),
         ],
         _ => vec![],
     }

@@ -172,6 +172,11 @@ fn slides_radio() -> Vec<Slide> {
             "Les nombres se disent le plus souvent chiffre par chiffre, par exemple pour une fréquence, un cap ou un code transpondeur. La virgule d'une fréquence se dit décimale.",
         ),
         diapo(
+            "L'heure : UTC (Zulu)",
+            &["Toujours en temps universel : UTC, dit « Zulu »", "4 chiffres : heures puis minutes — 0730 = zéro sept trois zéro", "Même référence pour tous, partout", "Les minutes seules si pas d'ambiguïté"],
+            "En aéronautique, l'heure est toujours donnée en temps universel coordonné, l'UTC, qu'on appelle Zulu. On la dit en quatre chiffres : les heures puis les minutes. Ainsi tout le monde partage la même référence, quel que soit le fuseau horaire.",
+        ),
+        diapo(
             "Mots standard : comprendre",
             &["Reçu : message compris (ROGER)", "Je me conforme (WILCO)", "Affirme / Négatif : oui / non", "Répétez : je n'ai pas compris", "Attendez : patientez, je rappelle"],
             "Quelques mots standard. Reçu veut dire message bien compris. Je me conforme, si tu vas exécuter. Affirme et Négatif, pour oui et non. Répétez, si tu n'as pas compris. Attendez, pour patienter.",
@@ -195,6 +200,16 @@ fn slides_radio() -> Vec<Slide> {
             "Appeler et collationner",
             &["D'abord qui tu appelles, puis qui tu es", "Attends la réponse avant le message long", "Collationne : clairance, piste, cap, niveau, fréquence, calage"],
             "Pour appeler, on nomme d'abord la station, puis soi-même. On attend la réponse avant un long message. On collationne toujours les éléments importants : autorisation, piste, cap, niveau, fréquence et calage.",
+        ),
+        diapo(
+            "ATIS : l'info de l'aérodrome",
+            &["Message enregistré, diffusé en boucle sur une fréquence dédiée", "Donne : piste en service, vent, visibilité, nuages, température, QNH", "Chaque mise à jour a une lettre (Information Alfa, Bravo…)", "Écoute-le avant d'appeler, et annonce la lettre reçue"],
+            "L'ATIS est un message enregistré, diffusé en boucle sur une fréquence dédiée. Il donne la piste en service, le vent, la visibilité, les nuages, la température et le calage QNH. Chaque version porte une lettre. Tu l'écoutes avant d'appeler, et tu annonces la lettre reçue, par exemple : Information Bravo.",
+        ),
+        diapo(
+            "Codes Q et calage (QNH)",
+            &["Codes Q : abréviations standard", "QNH : pression pour afficher l'altitude (au sol = altitude du terrain)", "QFE : pression pour afficher zéro au sol", "QDM : cap magnétique vers la station", "On collationne toujours le QNH"],
+            "Les codes Q sont des abréviations standard. Le plus utilisé est le QNH : la pression à régler sur l'altimètre pour qu'il affiche l'altitude réelle, et donc l'altitude du terrain une fois au sol. Le QFE affiche zéro au sol. Le QDM, c'est le cap magnétique vers la station. On collationne toujours le QNH.",
         ),
         diapo(
             "Échelle de lisibilité",

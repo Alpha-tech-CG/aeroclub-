@@ -1903,13 +1903,13 @@ fn carte_vac(k: &mut ChildBuilder, f: &Fonts, cartes: &crate::carte_nav::Cartes)
     };
     bloc(k, "DÉPART", &[
         "Piste 05 : montée dans l'axe jusqu'à 1 600 ft QNH (500 ft sol), puis virage à gauche.",
-        "Sorties : nord par MF (Mfilou) ou DR (Djiri), sud par DJ (pont du Djoué), à 2 500 ft QNH.",
-        "Transpondeur 7000, phares allumés, contact TWR 118.70 avant la sortie de la CTR.",
+        "Sorties de la CTR par les points de report : nord N2 puis N1 ou NE, ouest C puis NW, sud W2 puis W1, est E1 puis B.",
+        "Transpondeur 7000, phares allumés ; TWR 118.7 – 121.1, puis APP BRAZZAVILLE 127.1 – 128.9.",
     ]);
     bloc(k, "ARRIVÉE", &[
-        "Contact TWR 118.70 à 10 NM. Entrée par MF ou DJ à 2 500 ft QNH, puis intégration vent arrière à 2 050 ft.",
+        "Contact APP 127.1 avant la CTR, puis TWR 118.7. Entrée par N2, E1, C ou W2, puis intégration vent arrière 05 à 2 050 ft QNH.",
         "Vent arrière 05 au nord-ouest de la piste, étape de base, finale à 65 kt pleins volets.",
-        "Ne pas survoler le centre-ville sous 2 050 ft ni la rive de la RDC.",
+        "Zone FCP 1 interdite en permanence ; FCD 6, 7 et 8 : activité annoncée par la TWR. Ne pas franchir le fleuve (R. D. Congo).",
     ]);
     bloc(k, "URGENCES", &[
         "Panne moteur au décollage sous 700 ft sol : pas de demi-tour — atterrir droit devant, à ±30° de l'axe.",
@@ -1918,7 +1918,7 @@ fn carte_vac(k: &mut ChildBuilder, f: &Fonts, cartes: &crate::carte_nav::Cartes)
         "Feu moteur : mixture étouffoir, robinet carburant fermé, master coupé, descente rapide et atterrissage.",
         "Détresse : transpondeur 7700, MAYDAY sur 118.70 ou 121.50.",
     ]);
-    text(k, "Procédures et codes de points fictifs, conçus pour l'entraînement dans le jeu : ne pas utiliser pour un vol réel.", f.b(13.0), RED);
+    text(k, "Points de report et zones relevés sur la VAC officielle (à environ 1 km près), procédures simplifiées pour l'entraînement dans le jeu : ne pas utiliser pour un vol réel.", f.b(13.0), RED);
 }
 
 // ---------------------------------------------------------------------------
@@ -2019,7 +2019,7 @@ fn atlas_ui(k: &mut ChildBuilder, f: &Fonts, cartes: &crate::carte_nav::Cartes, 
             }
             text(
                 c,
-                "Carte générée par le jeu à partir de données publiques (OurAirports, Natural Earth) : pistes et fréquences réelles, tour de piste standard. Ne pas utiliser pour un vol réel.",
+                "Carte générée par le jeu à partir de données publiques (OurAirports, Natural Earth) : pistes et fréquences réelles, tour de piste standard, côte et fleuves indicatifs (précision ≈ 1 km). Ne pas utiliser pour un vol réel.",
                 f.b(13.0),
                 RED,
             );

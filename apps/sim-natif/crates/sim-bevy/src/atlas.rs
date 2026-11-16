@@ -224,9 +224,11 @@ const BLEU: [f32; 3] = [0.04, 0.16, 0.55];
 const MAGENTA: [f32; 3] = [0.55, 0.03, 0.38];
 
 /// Fond géographique commun (mer, pays, lacs, fleuves, côtes, frontières).
-fn fond_geo(t: &mut Toile, px: &dyn Fn(f64, f64) -> Vec2, focus: Option<&str>, epais: f32) {
+fn fond_geo(t: &mut Toile, px: &dyn Fn(f64, f64) -> Vec2, focus: Option<&str>, epais: f32, aplats: bool) {
     let g = geo();
-    for p in &g.pays {
+    // Sans aplats (VAC) : la côte de Natural Earth (≈ 1 km de précision) n'est
+    // qu'un trait indicatif, sinon une piste côtière tomberait « dans la mer ».
+    for p in g.pays.iter().filter(|_| aplats) {
         let dans_ceeac = p.iso.as_deref().is_some_and(|i| PAYS.iter().any(|q| q.0 == i));
         let col = match focus {
             Some(f) if p.iso.as_deref() == Some(f) => FOCUS,
@@ -302,7 +304,7 @@ pub(crate) fn carte_aerodromes(iso: Option<&str>) -> (Emprise, Vec<u8>) {
     let mut t = Toile::new(e.w, e.h);
     t.tout(MER);
     let px = |lat: f64, lon: f64| e.vers_px(lat, lon);
-    fond_geo(&mut t, &px, iso, if iso.is_some() { 1.0 } else { 0.7 });
+    fond_geo(&mut t, &px, iso, if iso.is_some() { 1.0 } else { 0.7 }, true);
     // Quadrillage tous les 2° (1° pour un petit pays).
     let pas = if e.lon1 - e.lon0 < 5.0 { 1.0 } else { 2.0 };
     let mut lon = (e.lon0 / pas).ceil() * pas;
@@ -412,13 +414,13 @@ pub(crate) fn tour_de_piste(a: &Aerodrome) -> Option<[[f32; 2]; 4]> {
 
 pub(crate) fn vac_generee(a: &Aerodrome) -> Vec<u8> {
     let mut t = Toile::new(VAC_PX, VAC_PX);
-    t.tout(MER);
+    t.tout(FOCUS);
     let k = a.lat.to_radians().cos();
     let px = |lat: f64, lon: f64| {
         let p = [((lat - a.lat) * 110_574.0) as f32, ((lon - a.lon) * 111_320.0 * k) as f32];
         vac_frac(p) * VAC_PX as f32
     };
-    fond_geo(&mut t, &px, Some(&a.pays), 2.5);
+    fond_geo(&mut t, &px, Some(&a.pays), 2.5, false);
     let pp = |p: [f32; 2]| vac_frac(p) * VAC_PX as f32;
     let m_par_px = 2.0 * VAC_DEMI_M / VAC_PX as f32;
     // Tour de piste (tiretés magenta) puis pistes (noir) par-dessus.

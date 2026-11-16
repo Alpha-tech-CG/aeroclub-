@@ -28,6 +28,7 @@ pub(crate) struct PrevolPlugin;
 impl Plugin for PrevolPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(Prevol::depuis_env())
+            .add_systems(Startup, carburant_initial)
             .add_systems(OnEnter(AppState::Flight), spawn_ui)
             .add_systems(
                 Update,
@@ -316,8 +317,17 @@ impl Prevol {
                 }
             }
             ETAPE_BRIEFING => {
-                let r = self.restantes();
-                if r.is_empty() {
+                let a_bord = sim.fuel_l();
+                if a_bord < crate::carburant::MINIMUM_VOL_L {
+                    v.push((
+                        format!("⚠ Carburant insuffisant : {a_bord:.0} L à bord (minimum {:.0} L) — pas de départ", crate::carburant::MINIMUM_VOL_L),
+                        Some(Action::FairePlein),
+                    ));
+                } else {
+                    v.push((format!("✓ Carburant : {a_bord:.0} L à bord"), None));
+                }
+                let r: Vec<_> = self.restantes().into_iter().filter(|a| *a != nom_anomalie("carburant")).collect();
+                if r.is_empty() && a_bord >= crate::carburant::MINIMUM_VOL_L {
                     v.push(("✓ Avion prêt pour le vol".into(), None));
                 } else {
                     for a in r {
@@ -339,10 +349,8 @@ impl Prevol {
             Action::RetirerCache => self.cache_pitot = false,
             Action::Purger(c) => self.eau[c] = self.eau[c].saturating_sub(1),
             Action::CompleterHuile => self.huile_basse = false,
-            Action::FairePlein => {
-                sim.refuel();
-                self.carburant_bas = false;
-            }
+            // Le plein lui-même (payant) est fait par `carburant::faire_le_plein`.
+            Action::FairePlein => self.carburant_bas = sim.fuel_l() < crate::carburant::MINIMUM_VOL_L,
         }
     }
 
@@ -353,6 +361,13 @@ impl Prevol {
         if self.etape().gouverne != Gouverne::Aucune {
             self.anim = 3.0;
         }
+    }
+}
+
+/// Visite lancée au démarrage (dev) : carburant bas appliqué aux réservoirs.
+fn carburant_initial(p: Res<Prevol>, mut sim: ResMut<Sim>) {
+    if p.actif && p.carburant_bas {
+        sim.0.set_tanks(CARBURANT_BAS_L, CARBURANT_BAS_L);
     }
 }
 
@@ -619,8 +634,11 @@ fn maj_ui(
                     bouton(r, &fonts, t, Bouton::Agir(a), true);
                 }
                 if p.etape == ETAPE_BRIEFING {
-                    bouton(r, &fonts, "Monter à bord (mise en route)", Bouton::BordFroid, true);
-                    bouton(r, &fonts, "Monter à bord, moteur en marche", Bouton::BordMoteur, false);
+                    // Pas de départ sans le carburant minimum (cahier des charges §7.2).
+                    if sim.0.fuel_l() >= crate::carburant::MINIMUM_VOL_L {
+                        bouton(r, &fonts, "Monter à bord (mise en route)", Bouton::BordFroid, true);
+                        bouton(r, &fonts, "Monter à bord, moteur en marche", Bouton::BordMoteur, false);
+                    }
                 } else {
                     bouton(r, &fonts, "Suivante ▶", Bouton::Suivante, inspectee);
                     bouton(r, &fonts, "Passer la visite", Bouton::Passer, false);
@@ -651,7 +669,10 @@ fn boutons(
     mut sim: ResMut<Sim>,
     mut input: ResMut<FlightInput>,
     mut av: ResMut<Avionique>,
+    mut career: ResMut<crate::career::Career>,
+    mut annonce: ResMut<crate::carburant::Annonce>,
 ) {
+    let assez = |sim: &fdm::Simulation| sim.fuel_l() >= crate::carburant::MINIMUM_VOL_L;
     for (i, b) in &q {
         if *i != Interaction::Pressed {
             continue;
@@ -659,10 +680,17 @@ fn boutons(
         debug!("prévol : bouton {:?}", std::mem::discriminant(b));
         match *b {
             Bouton::Inspecter => p.inspecter(),
+            Bouton::Agir(Action::FairePlein) => {
+                let achat = crate::carburant::faire_le_plein(&mut sim.0, &mut career);
+                annonce.dire(crate::carburant::message(&achat, career.credits));
+                p.agir(Action::FairePlein, &mut sim.0);
+            }
             Bouton::Agir(a) => p.agir(a, &mut sim.0),
             Bouton::Precedente => p.etape = p.etape.saturating_sub(1),
             Bouton::Suivante => p.etape = (p.etape + 1).min(ETAPES.len() - 1),
-            // Sans visite : on monte à bord, moteur en marche (anomalies non vues).
+            // Sans visite : on monte à bord, moteur en marche (anomalies non vues) ;
+            // sans le carburant minimum, on va au briefing pour faire le plein.
+            Bouton::Passer if !assez(&sim.0) => p.etape = ETAPE_BRIEFING,
             Bouton::Passer => monter_a_bord(&mut p, &mut sim.0, &mut input, &mut av, true),
             Bouton::BordFroid => monter_a_bord(&mut p, &mut sim.0, &mut input, &mut av, false),
             Bouton::BordMoteur => monter_a_bord(&mut p, &mut sim.0, &mut input, &mut av, true),
@@ -751,8 +779,9 @@ mod tests {
         assert_eq!(p.restantes().len(), 4);
         p.agir(Action::RetirerCache, &mut sim);
         p.agir(Action::CompleterHuile, &mut sim);
+        // Plein fait (par `carburant`) : l'anomalie disparaît.
+        sim.refuel();
         p.agir(Action::FairePlein, &mut sim);
-        assert!(sim.fuel_l() > 150.0);
         // L'eau demande plusieurs purges.
         p.agir(Action::Purger(0), &mut sim);
         assert_eq!(p.restantes(), vec!["eau dans le réservoir gauche"]);
@@ -773,6 +802,13 @@ mod tests {
         assert!(p.constat(&sim).iter().all(|(_, a)| a.is_none()));
         p.etape = ETAPE_BRIEFING;
         assert!(p.constat(&sim).iter().any(|(t, _)| t.contains("Pitot")));
+        // Carburant sous le minimum : départ refusé, pas d'« avion prêt ».
+        let mut bas = c172();
+        bas.set_tanks(10.0, 10.0);
+        p.imposer("");
+        let c = p.constat(&bas);
+        assert!(c.iter().any(|(t, a)| t.contains("insuffisant") && *a == Some(Action::FairePlein)));
+        assert!(!c.iter().any(|(t, _)| t.contains("prêt")));
     }
 
     #[test]

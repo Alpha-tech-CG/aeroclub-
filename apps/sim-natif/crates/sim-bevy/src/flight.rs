@@ -293,8 +293,8 @@ pub(crate) fn apply_commands(
                 input.satellite_view = !input.satellite_view;
                 input.cockpit_view = false;
             }
-            // Plein (pratique après une panne sèche).
-            SimCommand::Refuel => sim.0.refuel(),
+            // Plein payant, au sol : géré par `carburant.rs`.
+            SimCommand::Refuel => {}
             // Infos du lieu survolé : gérées par `carte::maj_poi`.
             SimCommand::PoiInfo => {}
             // Robinet carburant : BOTH → LEFT → RIGHT → OFF.

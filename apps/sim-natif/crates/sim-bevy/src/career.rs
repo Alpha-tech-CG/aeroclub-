@@ -263,6 +263,11 @@ impl Career {
             .unwrap_or_default()
     }
 
+    /// Enregistre la carrière sur le disque (après un achat, des frais…).
+    pub(crate) fn enregistrer(&self) {
+        self.save();
+    }
+
     fn save(&self) {
         let dir = data_dir();
         let _ = fs::create_dir_all(&dir);

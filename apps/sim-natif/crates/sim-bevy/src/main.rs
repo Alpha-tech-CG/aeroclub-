@@ -49,6 +49,7 @@ mod fleet;
 mod ciel_env;
 mod commandes;
 mod prevol;
+mod carburant;
 mod materiaux;
 mod sol_detail;
 mod render;
@@ -150,6 +151,7 @@ fn main() {
         .add_plugins(sol_detail::SolDetailPlugin)
         .add_plugins(commandes::CommandesPlugin)
         .add_plugins(prevol::PrevolPlugin)
+        .add_plugins(carburant::CarburantPlugin)
         .add_plugins(render::RenderPlugin)
         .add_audio_source::<EngineAudio>()
         .add_systems(

@@ -213,16 +213,9 @@ def cockpit():
         cyl(xr + 0.095, YF - 0.045, z - 0.002, 0.007, 0.01, "noir", n=12)
 
     # ---- Partie droite ----
-    # Cadrans moteur rectangulaires (température / pression d'huile, EGT, ampèremètre).
-    for k in range(4):
-        x, zz = 0.445 + (k % 2) * 0.07, 0.66 - (k // 2) * 0.055
-        boite(x, YF - 0.006, zz, 0.06, 0.01, 0.045, "noir", biseau=0.003)
-        boite(x, YF - 0.012, zz, 0.05, 0.003, 0.035, "cadran")
-        boite(x - 0.005, YF - 0.015, zz, 0.003, 0.002, 0.022, "blanc")
-    # Montre, compteur horaire, aérateur rond, ELT.
-    cyl(0.55, YF - 0.008, 0.52, 0.028, 0.014, "noir", n=24)
-    cyl(0.55, YF - 0.016, 0.52, 0.023, 0.004, "cadran", n=24)
-    boite(0.44, YF - 0.008, 0.52, 0.06, 0.012, 0.022, "noir")
+    # (Montre, cadrans moteur, dépression et ampèremètre : dessinés et animés
+    # par le jeu sur le tableau d'instruments, à gauche et à droite du six-pack.)
+    # Aérateur rond, ELT.
     cyl(0.48, YF - 0.012, 0.43, 0.032, 0.024, "noir", n=24, biseau=0.004)
     cyl(0.48, YF - 0.026, 0.43, 0.02, 0.008, "vis", n=20)
     boite(0.56, YF - 0.008, 0.43, 0.03, 0.012, 0.045, "noir")

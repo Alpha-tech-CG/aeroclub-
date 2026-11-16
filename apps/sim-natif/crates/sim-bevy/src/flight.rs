@@ -97,6 +97,9 @@ pub(crate) struct FlightInput {
     pub(crate) trim_cmd: f32,
     /// Calage altimétrique en cours d'ajustement : +1 monte, -1 baisse.
     pub(crate) qnh_cmd: f32,
+    /// Sélecteur OBS du NAV 2 et repère de cap en cours de rotation (+1 / -1).
+    pub(crate) obs_cmd: f32,
+    pub(crate) bug_cmd: f32,
 }
 
 impl Default for FlightInput {
@@ -114,6 +117,8 @@ impl Default for FlightInput {
             phares: true,
             trim_cmd: 0.0,
             qnh_cmd: 0.0,
+            obs_cmd: 0.0,
+            bug_cmd: 0.0,
         }
     }
 }

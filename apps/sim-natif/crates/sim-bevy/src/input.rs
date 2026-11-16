@@ -55,6 +55,10 @@ enum Action {
     TrimPiqueur,
     QnhPlus,
     QnhMoins,
+    ObsPlus,
+    ObsMoins,
+    CapPlus,
+    CapMoins,
     Command(SimCommand),
 }
 
@@ -72,6 +76,10 @@ const ACTIONS: &[(&str, Action, &str, &str)] = &[
     ("trim_piqueur", Action::TrimPiqueur, "BracketLeft", "DPadUp"),
     ("qnh_plus", Action::QnhPlus, "Period", ""),
     ("qnh_moins", Action::QnhMoins, "Comma", ""),
+    ("obs_plus", Action::ObsPlus, "Quote", ""),
+    ("obs_moins", Action::ObsMoins, "Semicolon", ""),
+    ("repere_cap_plus", Action::CapPlus, "Equal", ""),
+    ("repere_cap_moins", Action::CapMoins, "Minus", ""),
     ("volets", Action::Command(SimCommand::FlapsCycle), "KeyF", "East"),
     ("train", Action::Command(SimCommand::GearToggle), "KeyG", "West"),
     ("frein_parking", Action::Command(SimCommand::ParkingToggle), "Space", "Select"),
@@ -423,6 +431,8 @@ pub(crate) fn read_input(
     // Commandes continues appliquées au pas fixe (trim, calage altimétrique).
     input.trim_cmd = (held(Action::TrimCabreur) as i32 - held(Action::TrimPiqueur) as i32) as f32;
     input.qnh_cmd = (held(Action::QnhPlus) as i32 - held(Action::QnhMoins) as i32) as f32;
+    input.obs_cmd = (held(Action::ObsPlus) as i32 - held(Action::ObsMoins) as i32) as f32;
+    input.bug_cmd = (held(Action::CapPlus) as i32 - held(Action::CapMoins) as i32) as f32;
 
     for c in pressed {
         commands.send(c);

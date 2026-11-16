@@ -116,6 +116,7 @@ fn main() {
         .insert_resource(GameClock::default())
         .insert_resource(Landing::default())
         .insert_resource(Ils::default())
+        .init_resource::<instruments::Avionique>()
         // Pas de simulation fixe (physique indépendante de la fréquence d'image).
         .insert_resource(Time::<Fixed>::from_hz(SIM_HZ))
         .init_resource::<FlightPose>()
@@ -169,7 +170,6 @@ fn main() {
                     update_daynight,
                     update_instruments,
                     update_attitude,
-                    instruments::update_selector_label,
                     update_nav_lights,
                     update_papi,
                     update_hud,

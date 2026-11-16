@@ -14,14 +14,18 @@ use bevy::pbr::NotShadowCaster;
 use bevy::prelude::*;
 
 use crate::aircraft_view::AircraftRoot;
-use crate::flight::{FlightInput, Sim};
-use crate::instruments::{PanelImage, PANEL_H, PANEL_W};
+use crate::flight::FlightInput;
+use crate::instruments::{PanelImage, BANDE_H, COMPAS_CENTRE, COMPAS_TAILLE, PANEL_H, PANEL_W, TEXTURE_H};
 
 /// Position des yeux du pilote (place gauche), repère avion.
 pub(crate) const EYE: Vec3 = Vec3::new(-0.28, 0.85, -0.55);
-/// Écran des instruments sur le tableau : centre et largeur (m).
-const SCREEN_POS: Vec3 = Vec3::new(-0.20, 0.535, -1.222);
-const SCREEN_W: f32 = 0.66;
+/// Écran des instruments sur le tableau : centre et largeur (m). Largeur
+/// choisie pour des cadrans de taille réelle (3 1/8", ~8 cm de lunette).
+const SCREEN_POS: Vec3 = Vec3::new(-0.165, 0.535, -1.222);
+const SCREEN_W: f32 = 0.58;
+/// Fenêtre du compas magnétique sur l'auvent (`cockpit_c172.py`) : centre, taille (m).
+const COMPAS_POS: Vec3 = Vec3::new(0.0, 0.86, -1.2055);
+const COMPAS_W: f32 = 0.05;
 /// Champ de vision vertical en cockpit (degrés) — plus large qu'en extérieur.
 const FOV_COCKPIT_DEG: f32 = 70.0;
 /// Champ de vision vertical en vue extérieure (défaut de Bevy).
@@ -139,6 +143,7 @@ pub(crate) fn setup_cockpit(
         alpha_mode: AlphaMode::Premultiplied,
         ..default()
     });
+    let screen_compas = screen.clone();
 
     let cube = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
     let modele_cockpit = crate::fleet::asset_root().join("aircraft/C172/cockpit.glb").is_file();
@@ -220,10 +225,18 @@ pub(crate) fn setup_cockpit(
             // Écran des instruments, devant le pilote (proportions du bandeau).
             let w = SCREEN_W;
             p.spawn((
-                Mesh3d(meshes.add(Rectangle::new(w, w * PANEL_H / PANEL_W))),
+                Mesh3d(meshes.add(maillage_tableau(w))),
                 MeshMaterial3d(screen),
                 Transform::from_translation(SCREEN_POS),
                 PanelScreen,
+                NotShadowCaster,
+            ));
+            // Compas magnétique : la bande dessinée avec les instruments, vue
+            // dans la fenêtre du boîtier posé sur l'auvent.
+            p.spawn((
+                Mesh3d(meshes.add(maillage_compas())),
+                MeshMaterial3d(screen_compas),
+                Transform::from_translation(COMPAS_POS),
                 NotShadowCaster,
             ));
             // Deux manches : colonne + volant (pivotent avec les ailerons,
@@ -246,17 +259,14 @@ pub(crate) fn setup_cockpit(
 }
 
 /// Suit la pose de l'avion, bascule habitacle / modèle extérieur, anime les
-/// manches et assombrit l'écran quand le bus électrique est coupé.
+/// manches et les leviers.
 pub(crate) fn update_cockpit(
     input: Res<FlightInput>,
-    sim: Res<Sim>,
     aircraft: Query<&Transform, (With<AircraftRoot>, Without<CockpitRoot>)>,
     mut vis: ParamSet<(Query<&mut Visibility, With<AircraftRoot>>, Query<&mut Visibility, With<CockpitRoot>>)>,
     mut root: Query<&mut Transform, (With<CockpitRoot>, Without<AircraftRoot>, Without<Yoke>)>,
     mut yokes: Query<(&Yoke, &mut Transform), (Without<CockpitRoot>, Without<AircraftRoot>)>,
     mut leviers: Query<(Option<&ManetteGaz>, Option<&LevierVolets>, &mut Transform), (Without<Yoke>, Without<CockpitRoot>, Without<AircraftRoot>, Or<(With<ManetteGaz>, With<LevierVolets>)>)>,
-    screens: Query<&MeshMaterial3d<StandardMaterial>, With<PanelScreen>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let cockpit = input.cockpit_view;
     if let Ok(src) = aircraft.get_single() {
@@ -289,15 +299,38 @@ pub(crate) fn update_cockpit(
             t.translation = v.base - Vec3::Y * (0.09 * input.flaps);
         }
     }
-    let lit = sim.0.telemetry.electrical_on;
-    for m in &screens {
-        if let Some(mat) = materials.get_mut(&m.0) {
-            let c = if lit { Color::WHITE } else { Color::srgb(0.05, 0.05, 0.06) };
-            if mat.base_color != c {
-                mat.base_color = c;
-            }
+}
+
+/// Écran du tableau : la texture des instruments SANS sa bande du haut (compas).
+fn maillage_tableau(w: f32) -> Mesh {
+    use bevy::render::mesh::VertexAttributeValues;
+    let mut m = Mesh::from(Rectangle::new(w, w * PANEL_H / PANEL_W));
+    let v0 = BANDE_H / TEXTURE_H;
+    if let Some(VertexAttributeValues::Float32x2(uv)) = m.attribute_mut(Mesh::ATTRIBUTE_UV_0) {
+        for t in uv.iter_mut() {
+            t[1] = v0 + t[1] * (1.0 - v0);
         }
     }
+    m
+}
+
+/// Rectangle de la fenêtre du compas, avec les UV de la bande du compas dans
+/// la texture des instruments.
+fn maillage_compas() -> Mesh {
+    use bevy::render::mesh::VertexAttributeValues;
+    let h = COMPAS_W * COMPAS_TAILLE.y / COMPAS_TAILLE.x;
+    let mut m = Mesh::from(Rectangle::new(COMPAS_W, h));
+    let u0 = (COMPAS_CENTRE.x - COMPAS_TAILLE.x / 2.0) / PANEL_W + 0.5;
+    let u1 = (COMPAS_CENTRE.x + COMPAS_TAILLE.x / 2.0) / PANEL_W + 0.5;
+    // y relatif au centre du tableau ; le haut de la texture est à PANEL_H/2 + BANDE_H.
+    let v = |y: f32| (PANEL_H / 2.0 + BANDE_H - y) / TEXTURE_H;
+    let (v0, v1) = (v(COMPAS_CENTRE.y + COMPAS_TAILLE.y / 2.0), v(COMPAS_CENTRE.y - COMPAS_TAILLE.y / 2.0));
+    if let Some(VertexAttributeValues::Float32x2(uv)) = m.attribute_mut(Mesh::ATTRIBUTE_UV_0) {
+        for t in uv.iter_mut() {
+            *t = [u0 + t[0] * (u1 - u0), v0 + t[1] * (v1 - v0)];
+        }
+    }
+    m
 }
 
 /// Regard libre en cockpit : clic droit maintenu + souris ; clic molette =

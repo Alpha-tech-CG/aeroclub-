@@ -1,4 +1,15 @@
-//! Instruments de cockpit (« six-pack ») et guidage ILS.
+//! Instruments de cockpit d'un Cessna 172 « classique » et radionavigation.
+//!
+//! Disposition et tailles réelles (cadrans de 3 1/8", ~8 cm) : six-pack au
+//! centre, deux indicateurs VOR/ILS à droite (NAV 1 calé sur l'ILS 05, NAV 2
+//! sur le VOR de l'aérodrome), compte-tours et bloc moteur (carburant G/D,
+//! température et pression d'huile), montre, dépression et ampèremètre à
+//! gauche, bande du compas magnétique (affichée sur le compas de l'auvent).
+//!
+//! Comme dans l'avion : les instruments anémo-barométriques (badin, altimètre,
+//! vario), le compas, le compte-tours et les instruments à dépression marchent
+//! SANS électricité ; bille-aiguille, jauges carburant et radios s'éteignent
+//! quand le bus est coupé.
 //!
 //! Les cadrans sont dessinés en 2D par une caméra dédiée qui rend dans une
 //! TEXTURE (`PanelImage`) : la même image sert au tableau de bord 3D de la vue
@@ -17,10 +28,15 @@ use crate::flight::*;
 use crate::pages;
 
 /// Taille du bandeau d'instruments (px logiques) = zone rendue dans la texture.
-pub(crate) const PANEL_W: f32 = 740.0;
+pub(crate) const PANEL_W: f32 = 1040.0;
 /// Gris de la tôle du tableau (le même que le tableau 3D du cockpit).
 const TOLE: Color = Color::srgb(0.36, 0.38, 0.39);
 pub(crate) const PANEL_H: f32 = 350.0;
+/// Bande supplémentaire en haut de la texture (compas magnétique) : hors du
+/// tableau 3D, qui n'affiche que les `PANEL_H` du bas.
+pub(crate) const BANDE_H: f32 = 70.0;
+/// Hauteur totale de la texture (px logiques).
+pub(crate) const TEXTURE_H: f32 = PANEL_H + BANDE_H;
 /// Taille du bandeau en vue extérieure, relative à la texture.
 const OVERLAY_SCALE: f32 = 0.72;
 /// Suréchantillonnage de la texture (netteté sur le tableau 3D).
@@ -34,7 +50,7 @@ impl FromWorld for PanelImage {
     fn from_world(world: &mut World) -> Self {
         let size = Extent3d {
             width: (PANEL_W * PANEL_SCALE) as u32,
-            height: (PANEL_H * PANEL_SCALE) as u32,
+            height: (TEXTURE_H * PANEL_SCALE) as u32,
             depth_or_array_layers: 1,
         };
         let mut img = Image::new_fill(
@@ -62,7 +78,7 @@ pub(crate) fn spawn_panel_overlay(mut commands: Commands, panel: Res<PanelImage>
         Node {
             position_type: PositionType::Absolute,
             width: Val::Px(PANEL_W * OVERLAY_SCALE),
-            height: Val::Px(PANEL_H * OVERLAY_SCALE),
+            height: Val::Px(TEXTURE_H * OVERLAY_SCALE),
             bottom: Val::Px(16.0),
             right: Val::Px(16.0),
             ..default()
@@ -73,17 +89,16 @@ pub(crate) fn spawn_panel_overlay(mut commands: Commands, panel: Res<PanelImage>
     ));
 }
 
-/// Caméra des instruments active SEULEMENT en vol et bus électrique alimenté ;
-/// le bandeau n'est montré qu'en vue extérieure (en cockpit, les instruments
-/// sont sur le tableau 3D).
+/// Caméra des instruments active en vol (les instruments mécaniques marchent
+/// sans électricité) ; le bandeau n'est montré qu'en vue extérieure (en
+/// cockpit, les instruments sont sur le tableau 3D).
 pub(crate) fn update_panel_power(
-    sim: Res<Sim>,
     in_flight: Res<pages::InFlight>,
     input: Res<FlightInput>,
     mut q: Query<&mut Camera, With<InstrumentCam>>,
     mut overlay: Query<&mut Visibility, With<PanelOverlay>>,
 ) {
-    let on = in_flight.0 && sim.0.telemetry.electrical_on;
+    let on = in_flight.0;
     for mut cam in &mut q {
         if cam.is_active != on {
             cam.is_active = on;
@@ -113,11 +128,8 @@ pub(crate) enum Needle {
     AltHundreds,
     AltThousands,
     Vsi,
+    /// Rose du conservateur de cap.
     Heading,
-    /// Barre verticale de localizer (déviation latérale).
-    Localizer,
-    /// Barre horizontale de glide (déviation verticale).
-    Glideslope,
     /// Maquette du bille-aiguille (taux de virage).
     Turn,
     /// Bille de dérapage.
@@ -126,11 +138,71 @@ pub(crate) enum Needle {
     Tach,
     /// Jauge carburant, réservoir gauche (0) ou droit (1).
     Fuel(usize),
+    /// Indicateur VOR/ILS n° 0 (NAV 1) ou 1 (NAV 2) : rose OBS, aiguille de
+    /// cap (CDI), aiguille de glide (NAV 1 seulement).
+    ObsCard(usize),
+    Cdi(usize),
+    Glide,
+    /// Montre : petite et grande aiguille.
+    ClockH,
+    ClockM,
+    Suction,
+    Ammeter,
+    OilTemp,
+    OilPress,
+    /// Graduation (k) de la bande du compas magnétique.
+    CompasTick(i32),
 }
 
-/// Libellé du robinet carburant affiché sous la jauge.
-#[derive(Component)]
-pub(crate) struct SelectorLabel;
+/// Textes animés : fenêtre de calage (hPa), drapeaux TO/FR et NAV, chiffres
+/// de la bande du compas.
+#[derive(Component, Clone, Copy)]
+pub(crate) enum Affiche {
+    Kollsman,
+    VersDe(usize),
+    DrapeauNav(usize),
+    CompasChiffre(i32),
+}
+
+/// Réglages et états des instruments qui ne sont pas dans le modèle de vol :
+/// sélecteurs OBS, repère de cap, compas amorti, température et pression
+/// d'huile (inertie thermique).
+#[derive(Resource)]
+pub(crate) struct Avionique {
+    /// Route sélectionnée (°) sur NAV 1 et NAV 2.
+    pub(crate) obs: [f32; 2],
+    /// Repère de cap (°) du conservateur.
+    pub(crate) cap_bug: f32,
+    /// Cap lu sur le compas (°), amorti.
+    pub(crate) compas: f32,
+    /// Huile : température (°F) et pression (psi), unités du C172.
+    pub(crate) huile_t: f32,
+    pub(crate) huile_p: f32,
+    /// Premier calcul fait (huile déjà chaude si l'on démarre en vol).
+    pub(crate) init: bool,
+}
+
+impl Default for Avionique {
+    fn default() -> Self {
+        Self { obs: [RWY_HDG_DEG, RWY_HDG_DEG], cap_bug: RWY_HDG_DEG, compas: RWY_HDG_DEG, huile_t: 86.0, huile_p: 0.0, init: false }
+    }
+}
+
+/// Bande du compas magnétique dans la texture : centre (px, relatif au centre
+/// du bandeau) et taille. `cockpit.rs` l'affiche sur la fenêtre du compas.
+pub(crate) const COMPAS_CENTRE: Vec2 = Vec2::new(C0X, PANEL_H / 2.0 + BANDE_H / 2.0);
+pub(crate) const COMPAS_TAILLE: Vec2 = Vec2::new(112.0, 56.0);
+/// Colonnes (px) : 0 = montre/dépression/ampèremètre, 1–3 = six-pack,
+/// 4 = VOR/ILS, 5 = compte-tours et bloc moteur. Rangées haute et basse.
+const C0X: f32 = -435.0;
+const COLS: [f32; 4] = [-265.0, -95.0, 75.0, 245.0];
+const C5X: f32 = 415.0;
+const TOP: f32 = 86.0;
+const BOT: f32 = -88.0;
+/// VOR de l'aérodrome (fictif : au point de référence, origine du monde).
+const VOR_NE: [f32; 2] = [0.0, 0.0];
+/// Portée des radios de navigation (m).
+const PORTEE_VOR_M: f32 = 100_000.0;
 
 /// Déviations ILS calculées par `update_instruments`, lues par le HUD.
 #[derive(Resource, Default)]
@@ -220,10 +292,10 @@ pub(crate) fn setup_instruments(
             ..default()
         },
         OrthographicProjection {
-            scaling_mode: ScalingMode::Fixed { width: PANEL_W, height: PANEL_H },
+            scaling_mode: ScalingMode::Fixed { width: PANEL_W, height: TEXTURE_H },
             ..OrthographicProjection::default_2d()
         },
-        Transform::from_xyz(0.0, STRIP_Y, 0.0),
+        Transform::from_xyz(0.0, STRIP_Y + BANDE_H / 2.0, 0.0),
         RenderLayers::layer(1),
         InstrumentCam,
     ));
@@ -259,8 +331,9 @@ pub(crate) fn setup_instruments(
     // Disposition d'un Cessna 172 : six-pack sur deux rangées (anémomètre,
     // horizon, altimètre / bille-aiguille, conservateur de cap, variomètre),
     // puis compte-tours et jauge carburant à droite.
-    let col = [-255.0_f32, -85.0, 85.0, 255.0];
-    let (top, bot) = (STRIP_Y + 86.0, STRIP_Y - 88.0);
+    // (col[3] = colonne du compte-tours et du bloc moteur.)
+    let col = [COLS[0], COLS[1], COLS[2], C5X];
+    let (top, bot) = (STRIP_Y + TOP, STRIP_Y + BOT);
     let font = |size: f32| TextFont { font_size: size, ..default() };
     // Graduation (petite ou grande) et chiffre le long d'un cadran.
     let mark = |p: &mut ChildBuilder, mesh: &Handle<Mesh>, mat: &Handle<ColorMaterial>, phi: f32, r: f32| {
@@ -314,9 +387,6 @@ pub(crate) fn setup_instruments(
     let m_wing = meshes.add(Rectangle::new(46.0, 4.0));
     let m_dot = meshes.add(Rectangle::new(7.0, 7.0));
     let m_rollptr = meshes.add(Rectangle::new(4.0, 10.0));
-    let magenta = mats.add(Color::srgb(0.85, 0.20, 0.85));
-    let m_loc = meshes.add(Rectangle::new(3.0, 2.0 * (DIAL_R - 24.0)));
-    let m_gs = meshes.add(Rectangle::new(2.0 * (DIAL_R - 24.0), 3.0));
     commands
         .spawn((Transform::from_xyz(col[1], top, 1.0), Visibility::default(), layer.clone()))
         .with_children(|p| {
@@ -332,9 +402,7 @@ pub(crate) fn setup_instruments(
             p.spawn((Mesh2d(m_wing.clone()), MeshMaterial2d(orange.clone()), Transform::from_xyz(0.0, 0.0, 6.0), layer.clone()));
             p.spawn((Mesh2d(m_dot.clone()), MeshMaterial2d(orange.clone()), Transform::from_xyz(0.0, 0.0, 6.1), layer.clone()));
             p.spawn((Mesh2d(m_rollptr.clone()), MeshMaterial2d(yellow.clone()), Transform::from_xyz(0.0, DIAL_R - 6.0, 6.0), layer.clone()));
-            p.spawn((Mesh2d(m_loc.clone()), MeshMaterial2d(magenta.clone()), Transform::from_xyz(0.0, 0.0, 7.0), Visibility::Hidden, Needle::Localizer, layer.clone()));
-            p.spawn((Mesh2d(m_gs.clone()), MeshMaterial2d(magenta.clone()), Transform::from_xyz(0.0, 0.0, 7.0), Visibility::Hidden, Needle::Glideslope, layer.clone()));
-            title(p, "ASSIETTE / ILS");
+            title(p, "HORIZON");
         });
 
     // ---- Altimètre : chiffres 0–9 (centaines), grande + petite aiguille. ----
@@ -349,6 +417,9 @@ pub(crate) fn setup_instruments(
             }
         }
         p.spawn((Text2d::new("ALT"), font(9.0), TextColor(label_col), Transform::from_xyz(0.0, 22.0, 4.0), layer.clone()));
+        // Fenêtre de calage (hPa), à 3 h comme sur l'altimètre réel.
+        p.spawn((Mesh2d(meshes.add(Rectangle::new(34.0, 15.0))), MeshMaterial2d(bezel.clone()), Transform::from_xyz(30.0, 0.0, 4.0), layer.clone()));
+        p.spawn((Text2d::new("1013"), font(11.0), TextColor(Color::srgb(0.92, 0.92, 0.95)), Transform::from_xyz(30.0, 0.0, 4.5), Affiche::Kollsman, layer.clone()));
         p.spawn((Transform::from_xyz(0.0, 0.0, 6.0), Visibility::default(), Needle::AltThousands, layer.clone()))
             .with_children(|n| {
                 n.spawn((Mesh2d(m_needle_s.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, (DIAL_R - 30.0) / 2.0, 0.0), layer.clone()));
@@ -416,6 +487,7 @@ pub(crate) fn setup_instruments(
     // index fixe, maquette d'avion au centre. ----
     let d = spawn_dial(&mut commands, &layer, Vec2::new(col[1], bot), &face, &bezel, &tick, &m_face, &m_bezel, &m_tick, 0);
     let m_index = meshes.add(Rectangle::new(4.0, 12.0));
+    let m_bug = meshes.add(Rectangle::new(12.0, 7.0));
     let m_dg_body = meshes.add(Rectangle::new(4.0, 30.0));
     let m_dg_wing = meshes.add(Rectangle::new(28.0, 4.0));
     commands.entity(d).with_children(|p| {
@@ -444,8 +516,13 @@ pub(crate) fn setup_instruments(
                         ));
                     }
                 }
+                // Repère de cap (orange), réglé par l'équipage ; il tourne avec la rose.
+                c.spawn((Transform::default(), Visibility::default(), CapBug, layer.clone()))
+                    .with_children(|b| {
+                        b.spawn((Mesh2d(m_bug.clone()), MeshMaterial2d(orange.clone()), Transform::from_xyz(0.0, DIAL_R - 3.5, 2.0), layer.clone()));
+                    });
             });
-        p.spawn((Mesh2d(m_index.clone()), MeshMaterial2d(orange.clone()), Transform::from_xyz(0.0, DIAL_R - 4.0, 8.0), layer.clone()));
+        p.spawn((Mesh2d(m_index.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, DIAL_R - 4.0, 8.0), layer.clone()));
         p.spawn((Mesh2d(m_dg_body.clone()), MeshMaterial2d(orange.clone()), Transform::from_xyz(0.0, 0.0, 8.0), layer.clone()));
         p.spawn((Mesh2d(m_dg_wing.clone()), MeshMaterial2d(orange.clone()), Transform::from_xyz(0.0, 4.0, 8.0), layer.clone()));
         title(p, "CAP");
@@ -471,32 +548,165 @@ pub(crate) fn setup_instruments(
         title(p, "VARIO x100 ft/min");
     });
 
-    // ---- Jauge carburant double (comme le C172 : réservoir gauche à gauche,
-    // droit à droite), zones rouges sous 10 %, robinet affiché au centre. ----
-    let m_fuel_needle = meshes.add(Rectangle::new(3.5, DIAL_R - 16.0));
-    let d = spawn_dial(&mut commands, &layer, Vec2::new(col[3], bot), &face, &bezel, &tick, &m_face, &m_bezel, &m_tick, 0);
-    let mut lows = Vec::new();
-    for side in 0..2 {
-        lows.push(arc(&mut meshes, DIAL_R - 6.0, DIAL_R - 1.0, fuel_angle(side, 0.0), fuel_angle(side, 0.1)));
-    }
-    commands.entity(d).with_children(|p| {
-        for (side, a_low) in lows.into_iter().enumerate() {
-            p.spawn((Mesh2d(a_low), MeshMaterial2d(red.clone()), Transform::from_xyz(0.0, 0.0, 2.0), layer.clone()));
-            for k in 0..=4 {
-                mark(p, &m_tick, &tick, fuel_angle(side, k as f32 / 4.0), DIAL_R - 8.0);
-            }
-            number(p, "E", fuel_angle(side, 0.0), DIAL_R - 22.0, 12.0);
-            number(p, "F", fuel_angle(side, 1.0), DIAL_R - 22.0, 12.0);
-            p.spawn((Transform::from_xyz(0.0, 0.0, 7.0), Visibility::default(), Needle::Fuel(side), layer.clone()))
-                .with_children(|n| {
-                    n.spawn((Mesh2d(m_fuel_needle.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, (DIAL_R - 16.0) / 2.0, 0.0), layer.clone()));
+    // ---- Indicateurs VOR/ILS (NAV 1 en haut, NAV 2 en bas). ----
+    let m_cdi = meshes.add(Rectangle::new(3.5, 2.0 * (DIAL_R - 22.0)));
+    let m_gsn = meshes.add(Rectangle::new(2.0 * (DIAL_R - 22.0), 3.5));
+    let m_point = meshes.add(Circle::new(2.6));
+    let m_tri = meshes.add(Triangle2d::new(Vec2::new(0.0, -7.0), Vec2::new(-6.0, 4.0), Vec2::new(6.0, 4.0)));
+    let echelle = DIAL_R - 22.0;
+    for nav in 0..2 {
+        let y = if nav == 0 { top } else { bot };
+        let d = spawn_dial(&mut commands, &layer, Vec2::new(COLS[3], y), &face, &bezel, &tick, &m_face, &m_bezel, &m_tick, 0);
+        commands.entity(d).with_children(|p| {
+            // Rose OBS tournante (graduée tous les 5°, chiffrée tous les 30°).
+            p.spawn((Transform::from_xyz(0.0, 0.0, 2.0), Visibility::default(), Needle::ObsCard(nav), layer.clone()))
+                .with_children(|c| {
+                    for i in 0..72 {
+                        let phi = -(i as f32 * 5.0).to_radians();
+                        let big = i % 2 == 0;
+                        mark(c, if big { &m_tick } else { &m_tick_s }, &tick, phi, DIAL_R - if big { 7.0 } else { 5.0 });
+                        if i % 6 == 0 {
+                            c.spawn((
+                                Text2d::new(((i / 6) * 3).to_string()),
+                                font(11.0),
+                                TextColor(Color::srgb(0.92, 0.92, 0.95)),
+                                Transform::from_translation((dir(phi) * (DIAL_R - 20.0)).extend(1.0)).with_rotation(Quat::from_rotation_z(phi)),
+                                layer.clone(),
+                            ));
+                        }
+                    }
                 });
-        }
-        p.spawn((Text2d::new("L"), font(13.0), TextColor(label_col), Transform::from_xyz(-20.0, 0.0, 4.0), layer.clone()));
-        p.spawn((Text2d::new("R"), font(13.0), TextColor(label_col), Transform::from_xyz(20.0, 0.0, 4.0), layer.clone()));
-        p.spawn((Text2d::new("BOTH"), font(11.0), TextColor(Color::srgb(0.98, 0.80, 0.15)), Transform::from_xyz(0.0, -30.0, 8.0), SelectorLabel, layer.clone()));
-        title(p, "CARBURANT");
-    });
+            // Index de route (haut) et index réciproque (bas).
+            p.spawn((Mesh2d(m_tri.clone()), MeshMaterial2d(yellow.clone()), Transform::from_xyz(0.0, DIAL_R - 2.0, 6.0), layer.clone()));
+            p.spawn((Mesh2d(m_index.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, -DIAL_R + 5.0, 6.0), layer.clone()));
+            // Points d'écart (2° par point en VOR), 5 de chaque côté ; glide à droite.
+            for k in -5..=5_i32 {
+                if k != 0 {
+                    p.spawn((Mesh2d(m_point.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(k as f32 * echelle / 5.0, 0.0, 6.0), layer.clone()));
+                    // Échelle de glide (NAV 1) : 2 points de chaque côté, sur la droite.
+                    if nav == 0 && k.abs() <= 2 {
+                        p.spawn((Mesh2d(m_point.clone()), MeshMaterial2d(yellow.clone()), Transform::from_xyz(echelle + 6.0, k as f32 * echelle * 0.3, 6.0), layer.clone()));
+                    }
+                }
+            }
+            p.spawn((Mesh2d(m_point.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, 0.0, 6.0).with_scale(Vec3::splat(2.2)), layer.clone()));
+            p.spawn((Mesh2d(m_cdi.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, 0.0, 7.0), Needle::Cdi(nav), layer.clone()));
+            if nav == 0 {
+                p.spawn((Mesh2d(m_gsn.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, 0.0, 7.1), Needle::Glide, layer.clone()));
+            }
+            // Drapeaux : TO / FR, et NAV (rouge) quand le signal manque.
+            p.spawn((Text2d::new(""), font(11.0), TextColor(Color::WHITE), Transform::from_xyz(-24.0, 22.0, 8.0), Affiche::VersDe(nav), layer.clone()));
+            p.spawn((Text2d::new("NAV"), font(11.0), TextColor(Color::srgb(0.95, 0.25, 0.2)), Transform::from_xyz(24.0, 22.0, 8.0), Affiche::DrapeauNav(nav), layer.clone()));
+            p.spawn((Text2d::new("OBS"), font(8.0), TextColor(label_col), Transform::from_xyz(-46.0, -52.0, 8.0), layer.clone()));
+            title(p, if nav == 0 { "NAV 1 · ILS 05" } else { "NAV 2 · VOR" });
+        });
+    }
+
+    // ---- Petits cadrans : dépression, ampèremètre, bloc moteur. ----
+    let r_mini = 32.0;
+    let m_mface = meshes.add(Circle::new(r_mini));
+    let m_mbezel = meshes.add(Annulus::new(r_mini, r_mini + 3.0));
+    let m_mneedle = meshes.add(Rectangle::new(2.5, r_mini - 6.0));
+    // Cadran à secteur de 120° : zones colorées (f0, f1), graduations, libellés.
+    let minis: [(Vec2, &str, &str, &str, Vec<(f32, f32, Handle<ColorMaterial>)>, Needle); 6] = {
+        let (cx, cy) = (C5X, bot);
+        let ft = |f: f32| (f - OIL_T_MIN) / (OIL_T_MAX - OIL_T_MIN);
+        let fp = |p: f32| p / OIL_P_MAX;
+        [
+            // Bloc moteur du C172 : carburant G / D (E–F), huile (°F, psi).
+            (Vec2::new(cx - 38.0, cy + 40.0), "FUEL L", "E", "F", vec![(0.0, 0.1, red.clone())], Needle::Fuel(0)),
+            (Vec2::new(cx + 38.0, cy + 40.0), "FUEL R", "E", "F", vec![(0.0, 0.1, red.clone())], Needle::Fuel(1)),
+            // Température d'huile : vert 100–245 °F, rouge au-delà.
+            (Vec2::new(cx - 38.0, cy - 40.0), "OIL °F", "", "", vec![(ft(100.0), ft(245.0), green.clone()), (ft(245.0), 1.0, red.clone())], Needle::OilTemp),
+            // Pression d'huile : rouge < 25 psi, vert 60–90.
+            (Vec2::new(cx + 38.0, cy - 40.0), "OIL PSI", "", "", vec![(0.0, fp(25.0), red.clone()), (fp(60.0), fp(90.0), green.clone())], Needle::OilPress),
+            // Dépression (pompe à vide des gyroscopes) 0–10 inHg : vert 4,5–5,5.
+            (Vec2::new(C0X, bot + 44.0), "SUCTION", "0", "10", vec![(0.45, 0.55, green.clone())], Needle::Suction),
+            // Ampèremètre à zéro central : charge à droite, décharge à gauche.
+            (Vec2::new(C0X, bot - 44.0), "AMP", "-", "+", vec![], Needle::Ammeter),
+        ]
+    };
+    for (pos, nom, gauche, droite, zones, needle) in minis {
+        let zones: Vec<_> = zones.into_iter().map(|(a, b, m)| (meshes.add(arc_mesh(r_mini - 5.0, r_mini - 1.0, mini_angle(a), mini_angle(b))), m)).collect();
+        commands
+            .spawn((Transform::from_xyz(pos.x, pos.y, 1.0), Visibility::default(), layer.clone()))
+            .with_children(|p| {
+                p.spawn((Mesh2d(m_mface.clone()), MeshMaterial2d(face.clone()), Transform::default(), layer.clone()));
+                p.spawn((Mesh2d(m_mbezel.clone()), MeshMaterial2d(bezel.clone()), Transform::from_xyz(0.0, 0.0, 5.0), layer.clone()));
+                for (m, mat) in zones {
+                    p.spawn((Mesh2d(m), MeshMaterial2d(mat), Transform::from_xyz(0.0, -6.0, 2.0), layer.clone()));
+                }
+                for k in 0..=4 {
+                    p.spawn((
+                        Mesh2d(m_tick_s.clone()),
+                        MeshMaterial2d(tick.clone()),
+                        Transform::from_translation((dir(mini_angle(k as f32 / 4.0)) * (r_mini - 9.0) + Vec2::new(0.0, -6.0)).extend(3.0))
+                            .with_rotation(Quat::from_rotation_z(mini_angle(k as f32 / 4.0))),
+                        layer.clone(),
+                    ));
+                }
+                p.spawn((Text2d::new(nom.to_string()), font(8.0), TextColor(label_col), Transform::from_xyz(0.0, -17.0, 4.0), layer.clone()));
+                p.spawn((Text2d::new(gauche.to_string()), font(9.0), TextColor(label_col), Transform::from_xyz(-19.0, 10.0, 4.0), layer.clone()));
+                p.spawn((Text2d::new(droite.to_string()), font(9.0), TextColor(label_col), Transform::from_xyz(19.0, 10.0, 4.0), layer.clone()));
+                p.spawn((Transform::from_xyz(0.0, -6.0, 7.0), Visibility::default(), needle, layer.clone()))
+                    .with_children(|n| {
+                        n.spawn((Mesh2d(m_mneedle.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, (r_mini - 6.0) / 2.0, 0.0), layer.clone()));
+                    });
+            });
+    }
+
+    // ---- Montre (heure du jeu). ----
+    let r_m = 46.0;
+    let m_hh = meshes.add(Rectangle::new(4.0, r_m * 0.5));
+    let m_mm = meshes.add(Rectangle::new(3.0, r_m * 0.8));
+    let m_cface = meshes.add(Circle::new(r_m));
+    let m_cbezel = meshes.add(Annulus::new(r_m, r_m + 4.0));
+    commands
+        .spawn((Transform::from_xyz(C0X, top, 1.0), Visibility::default(), layer.clone()))
+        .with_children(|p| {
+            p.spawn((Mesh2d(m_cface), MeshMaterial2d(face.clone()), Transform::default(), layer.clone()));
+            p.spawn((Mesh2d(m_cbezel), MeshMaterial2d(bezel.clone()), Transform::from_xyz(0.0, 0.0, 5.0), layer.clone()));
+            for i in 0..60 {
+                let phi = -(i as f32) / 60.0 * TAU;
+                let big = i % 5 == 0;
+                mark(p, if big { &m_tick } else { &m_tick_s }, &tick, phi, r_m - if big { 6.0 } else { 4.0 });
+                if i % 15 == 0 {
+                    let h = if i == 0 { 12 } else { i / 5 };
+                    number(p, &h.to_string(), phi, r_m - 17.0, 11.0);
+                }
+            }
+            for (needle, mesh, len) in [(Needle::ClockH, &m_hh, r_m * 0.5), (Needle::ClockM, &m_mm, r_m * 0.8)] {
+                p.spawn((Transform::from_xyz(0.0, 0.0, 7.0), Visibility::default(), needle, layer.clone()))
+                    .with_children(|n| {
+                        n.spawn((Mesh2d(mesh.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, len / 2.0, 0.0), layer.clone()));
+                    });
+            }
+        });
+
+    // ---- Bande du compas magnétique (fond noir, ligne de foi orange). ----
+    let c = Vec2::new(COMPAS_CENTRE.x, STRIP_Y + COMPAS_CENTRE.y);
+    commands.spawn((Mesh2d(meshes.add(Rectangle::new(COMPAS_TAILLE.x, COMPAS_TAILLE.y))), MeshMaterial2d(tube.clone()), Transform::from_xyz(c.x, c.y, 1.0), layer.clone()));
+    commands.spawn((Mesh2d(meshes.add(Rectangle::new(2.5, COMPAS_TAILLE.y - 6.0))), MeshMaterial2d(orange.clone()), Transform::from_xyz(c.x, c.y, 4.0), layer.clone()));
+    for k in -6..=6 {
+        commands.spawn((Mesh2d(m_tick_s.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(c.x, c.y - 18.0, 3.0), Needle::CompasTick(k), layer.clone()));
+    }
+    for k in -1..=1 {
+        commands.spawn((Text2d::new(""), font(15.0), TextColor(Color::WHITE), Transform::from_xyz(c.x, c.y + 4.0, 3.0), Affiche::CompasChiffre(k), layer.clone()));
+    }
+}
+
+/// Marque le repère de cap (enfant de la rose du conservateur).
+#[derive(Component)]
+pub(crate) struct CapBug;
+
+/// Échelles des cadrans d'huile.
+const OIL_T_MIN: f32 = 75.0;
+const OIL_T_MAX: f32 = 250.0;
+const OIL_P_MAX: f32 = 115.0;
+
+/// Angle d'aiguille d'un petit cadran à secteur de 120° (f ∈ [0, 1]).
+fn mini_angle(f: f32) -> f32 {
+    (1.0 - 2.0 * f.clamp(0.0, 1.0)) * 60.0_f32.to_radians()
 }
 
 /// Direction (unitaire) d'une aiguille tournée de `phi` (0 = midi, > 0 = sens
@@ -540,13 +750,6 @@ fn vsi_angle(fpm: f32) -> f32 {
     (90.0 - f * 160.0).to_radians()
 }
 
-/// Angle d'une aiguille carburant. Réservoir gauche (0) : moitié gauche du
-/// cadran, E en bas (7 h 30), F en haut (10 h 30) ; droit (1) : symétrique.
-fn fuel_angle(side: usize, q: f32) -> f32 {
-    let a = (135.0 - 90.0 * q.clamp(0.0, 1.0)).to_radians();
-    if side == 0 { a } else { -a }
-}
-
 /// Régime moteur affiché (tr/min) : ralenti ≈ 650, plein gaz ≈ 2 700 au
 /// point fixe (+ un peu avec la vitesse) ; hélice en moulinet moteur arrêté.
 pub(crate) fn engine_rpm(power: f32, throttle: f32, kt: f32, on_ground: bool) -> f32 {
@@ -566,15 +769,42 @@ pub(crate) fn turn_rate_deg(s: &fdm::State) -> f32 {
     w.z.to_degrees() // axe « bas » : > 0 = sens horaire vu du dessus = virage à droite
 }
 
-/// Convertit l'état de vol en angles d'aiguilles (et attitude de la carte),
-/// et calcule le guidage ILS (localizer + glide) affiché sur l'horizon.
+/// Écart d'angle ramené dans [-180, 180[ (degrés).
+fn ecart(a: f32) -> f32 {
+    (a + 180.0).rem_euclid(360.0) - 180.0
+}
+
+/// Indication d'un récepteur VOR : (écart de l'aiguille ∈ [-1, 1], vers la
+/// station ?). `radial` = relèvement de l'avion vu de la station (°),
+/// `obs` = route sélectionnée. Pleine échelle ±10°. Aiguille > 0 = la route
+/// est à droite (il faut virer à droite pour la rejoindre).
+pub(crate) fn indication_vor(radial: f32, obs: f32) -> (f32, bool) {
+    let d = ecart(radial - obs);
+    if d.abs() <= 90.0 {
+        // FROM : avion à droite de la route (radial plus grand) → aiguille à gauche.
+        ((-d / 10.0).clamp(-1.0, 1.0), false)
+    } else {
+        // TO : on regarde la route vers la station.
+        ((ecart(d - 180.0) / 10.0).clamp(-1.0, 1.0), true)
+    }
+}
+
+/// Convertit l'état de vol en angles d'aiguilles et en textes, et calcule la
+/// radionavigation (ILS 05 sur NAV 1, VOR de l'aérodrome sur NAV 2).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn update_instruments(
+    time: Res<Time>,
     sim: Res<Sim>,
     input: Res<FlightInput>,
+    clock: Res<crate::world::GameClock>,
+    mut av: ResMut<Avionique>,
     mut ils: ResMut<Ils>,
     mut q: Query<(&Needle, &mut Transform, &mut Visibility)>,
+    mut bugs: Query<&mut Transform, (With<CapBug>, Without<Needle>)>,
+    mut textes: Query<(&Affiche, &mut Text2d, &mut Transform, &mut Visibility), (Without<Needle>, Without<CapBug>)>,
 ) {
     use std::f32::consts::TAU;
+    let dt = time.delta_secs().min(0.1);
     let s = &sim.0.state;
     let t = &sim.0.telemetry;
     let kt = t.airspeed * 1.943_84;
@@ -584,10 +814,43 @@ pub(crate) fn update_instruments(
     let hdg = s.heading_deg();
     let power = if t.out_of_fuel { 0.0 } else { sim.0.engine_power() };
     let rpm = engine_rpm(power, input.throttle, kt, t.on_ground);
+    let tourne = power > 0.05 && rpm > 400.0;
     let turn = turn_rate_deg(s);
     let fuel = sim.0.tank_fractions();
+    let elec = t.electrical_on;
 
-    // --- Géométrie ILS piste 05 (FCBB) : glide au point de visée, localizer
+    if !av.init {
+        av.init = true;
+        if tourne && !t.on_ground {
+            av.huile_t = 185.0;
+        }
+        av.compas = hdg;
+    }
+    // --- Réglages de l'équipage (touches maintenues : 20°/s). ---
+    av.obs[1] = (av.obs[1] + 20.0 * dt * input.obs_cmd).rem_euclid(360.0);
+    av.cap_bug = (av.cap_bug + 20.0 * dt * input.bug_cmd).rem_euclid(360.0);
+    // Compas : la rose rattrape le cap avec un peu d'amortissement.
+    let c = av.compas + ecart(hdg - av.compas) * (dt * 2.5).min(1.0);
+    av.compas = c.rem_euclid(360.0);
+    // Huile : la température monte lentement avec la puissance (τ ≈ 2 min),
+    // la pression suit le régime (plus forte huile froide).
+    let t_cible = if tourne { 140.0 + 90.0 * input.throttle - 0.15 * kt } else { 86.0 };
+    av.huile_t += (t_cible - av.huile_t) * (dt / 120.0).min(1.0);
+    let p_cible = if tourne { 25.0 + 50.0 * (rpm / 2700.0).min(1.1) + 15.0 * ((180.0 - av.huile_t) / 100.0).clamp(0.0, 1.0) } else { 0.0 };
+    av.huile_p += (p_cible - av.huile_p) * (dt * 2.0).min(1.0);
+    // Pompe à vide entraînée par le moteur : ~5 inHg dès 1 000 tr/min.
+    let depression = 5.0 * ((rpm - 300.0) / 700.0).clamp(0.0, 1.0) + 0.3 * (rpm / 2700.0).min(1.0);
+    // Ampèremètre : charge après démarrage (batterie à refaire), décharge
+    // moteur arrêté avec le master, zéro master coupé.
+    let amperes = if !sim.0.master_on() {
+        0.0
+    } else if t.alternator_on {
+        2.0 + 40.0 * (1.0 - t.battery).clamp(0.0, 1.0)
+    } else {
+        -8.0
+    };
+
+    // --- ILS piste 05 (FCBB) sur NAV 1 : glide au point de visée, localizer
     // au-delà du seuil 23. ---
     let pos = s.position_arr(); // [nord, est, bas]
     let app = approach05(pos[0], pos[1], s.altitude());
@@ -596,19 +859,28 @@ pub(crate) fn update_instruments(
     let dev_gs = ((app.slope_deg - GS_DEG) / 0.7).clamp(-1.0, 1.0);
     // Déviation latérale : angle vu du localizer, pleine échelle ±2,5°.
     let dev_loc = (app.lat.atan2(app.to_loc.max(1.0)).to_degrees() / 2.5).clamp(-1.0, 1.0);
-    // Établi : avant le toucher, cap à ±60° de l'axe 050, en vol, dans la portée (18 km).
+    // Signal utilisable : devant l'antenne (secteur ±35° autour de l'axe), en portée.
+    let devant = app.to_loc > 0.0 && app.lat.atan2(app.to_loc).to_degrees().abs() < 35.0;
+    let loc_ok = elec && devant && app.to_loc < 33_000.0;
+    let gs_ok = loc_ok && app.to_td > 40.0 && app.to_td < 18_500.0 && !t.on_ground;
+    // Le HUD garde son guidage « approche établie » (cap vers la piste).
     let inbound = heading_delta(hdg, RWY_HDG_DEG).abs() < 60.0;
-    let on_app = app.to_td > 40.0 && app.to_td < 18000.0 && !t.on_ground && inbound;
-
-    ils.active = on_app;
+    ils.active = gs_ok && inbound;
     ils.dev_loc = dev_loc;
     ils.dev_gs = dev_gs;
     ils.dist_m = d;
 
-    let scale = DIAL_R - 20.0;
-    let vis = if on_app { Visibility::Visible } else { Visibility::Hidden };
+    // --- VOR de l'aérodrome sur NAV 2. ---
+    let (dn, de) = (pos[0] - VOR_NE[0], pos[1] - VOR_NE[1]);
+    let dist_vor = dn.hypot(de);
+    let radial = de.atan2(dn).to_degrees().rem_euclid(360.0);
+    let vor_ok = elec && dist_vor < PORTEE_VOR_M && dist_vor > 150.0;
+    let (cdi_vor, vers) = indication_vor(radial, av.obs[1]);
 
-    for (needle, mut tr, mut v) in &mut q {
+    let scale = DIAL_R - 22.0;
+    let h_jeu = clock.hours;
+
+    for (needle, mut tr, mut _v) in &mut q {
         match needle {
             Needle::Airspeed => {
                 tr.rotation = Quat::from_rotation_z(gauge_angle((kt / ASI_MAX_KT).clamp(0.0, 1.0)));
@@ -627,18 +899,10 @@ pub(crate) fn update_instruments(
             Needle::Heading => {
                 tr.rotation = Quat::from_rotation_z(hdg.to_radians());
             }
-            // La barre va vers où piloter : à droite de l'axe → barre à gauche.
-            Needle::Localizer => {
-                *v = vis;
-                tr.translation.x = -dev_loc * scale;
-            }
-            Needle::Glideslope => {
-                *v = vis;
-                tr.translation.y = -dev_gs * scale;
-            }
             // Virage à droite → maquette inclinée à droite (sens horaire).
+            // Instrument électrique : au repos sans courant.
             Needle::Turn => {
-                let a = (turn / 3.0 * TURN_STD_DEG).clamp(-45.0, 45.0);
+                let a = if elec { (turn / 3.0 * TURN_STD_DEG).clamp(-45.0, 45.0) } else { 0.0 };
                 tr.rotation = Quat::from_rotation_z(-a.to_radians());
             }
             // Dérapage : la bille part du côté d'où vient le vent relatif.
@@ -648,12 +912,97 @@ pub(crate) fn update_instruments(
             Needle::Tach => {
                 tr.rotation = Quat::from_rotation_z(gauge_angle(rpm / TACH_MAX_RPM));
             }
+            // Jauges électriques : à E sans courant.
             Needle::Fuel(side) => {
-                tr.rotation = Quat::from_rotation_z(fuel_angle(*side, fuel[*side]));
+                let q = if elec { fuel[*side] } else { 0.0 };
+                tr.rotation = Quat::from_rotation_z(mini_angle(q));
+            }
+            Needle::ObsCard(nav) => {
+                tr.rotation = Quat::from_rotation_z(av.obs[*nav].to_radians());
+            }
+            // L'aiguille montre où est la route : avion à droite de l'axe → aiguille à gauche.
+            Needle::Cdi(nav) => {
+                let x = match nav {
+                    0 if loc_ok => -dev_loc,
+                    1 if vor_ok => cdi_vor,
+                    _ => 0.0,
+                };
+                tr.translation.x = x * scale;
+            }
+            // Avion au-dessus du plan → aiguille vers le bas (il faut descendre).
+            Needle::Glide => {
+                tr.translation.y = if gs_ok { -dev_gs * scale * 0.6 } else { 0.0 };
+            }
+            Needle::ClockH => {
+                tr.rotation = Quat::from_rotation_z(-(h_jeu % 12.0) / 12.0 * TAU);
+            }
+            Needle::ClockM => {
+                tr.rotation = Quat::from_rotation_z(-h_jeu.fract() * TAU);
+            }
+            Needle::Suction => {
+                tr.rotation = Quat::from_rotation_z(mini_angle(depression / 10.0));
+            }
+            Needle::Ammeter => {
+                tr.rotation = Quat::from_rotation_z(mini_angle(0.5 + amperes / 120.0));
+            }
+            Needle::OilTemp => {
+                tr.rotation = Quat::from_rotation_z(mini_angle((av.huile_t - OIL_T_MIN) / (OIL_T_MAX - OIL_T_MIN)));
+            }
+            Needle::OilPress => {
+                tr.rotation = Quat::from_rotation_z(mini_angle(av.huile_p / OIL_P_MAX));
+            }
+            // Compas : rose vue de dos, les caps croissent vers la GAUCHE de la
+            // ligne de foi (comme sur un vrai compas de C172).
+            Needle::CompasTick(k) => {
+                let h = (av.compas / 5.0).floor() * 5.0 + *k as f32 * 5.0;
+                let x = -ecart(h - av.compas) * COMPAS_PX_PAR_DEG;
+                tr.translation.x = COMPAS_CENTRE.x + x;
+                let grand = (h.rem_euclid(360.0) % 30.0).abs() < 0.5;
+                tr.scale = Vec3::new(1.0, if grand { 2.2 } else { 1.2 }, 1.0);
+                *_v = if x.abs() <= COMPAS_TAILLE.x / 2.0 - 4.0 { Visibility::Inherited } else { Visibility::Hidden };
             }
         }
     }
+    for mut tr in &mut bugs {
+        tr.rotation = Quat::from_rotation_z(-av.cap_bug.to_radians());
+    }
+
+    for (aff, mut txt, mut tr, mut v) in &mut textes {
+        let (texte, visible) = match aff {
+            Affiche::Kollsman => (format!("{:.0}", sim.0.qnh_set()), true),
+            Affiche::VersDe(nav) => {
+                let ok = if *nav == 0 { loc_ok } else { vor_ok };
+                // Un localizer n'a pas de TO/FROM ; le VOR oui.
+                let s = if *nav == 1 && ok { if vers { "TO" } else { "FR" } } else { "" };
+                (s.to_string(), true)
+            }
+            Affiche::DrapeauNav(nav) => {
+                let ok = if *nav == 0 { loc_ok } else { vor_ok };
+                ("NAV".to_string(), !ok)
+            }
+            Affiche::CompasChiffre(k) => {
+                let h = ((av.compas / 30.0).round() + *k as f32) * 30.0;
+                let x = -ecart(h - av.compas) * COMPAS_PX_PAR_DEG;
+                tr.translation.x = COMPAS_CENTRE.x + x;
+                let nom = match h.rem_euclid(360.0).round() as i32 {
+                    0 | 360 => "N".to_string(),
+                    90 => "E".to_string(),
+                    180 => "S".to_string(),
+                    270 => "W".to_string(),
+                    a => (a / 10).to_string(),
+                };
+                (nom, x.abs() <= COMPAS_TAILLE.x / 2.0 - 10.0)
+            }
+        };
+        if txt.0 != texte {
+            txt.0 = texte;
+        }
+        v.set_if_neq(if visible { Visibility::Inherited } else { Visibility::Hidden });
+    }
 }
+
+/// Échelle de la bande du compas (px par degré) : ±25° visibles.
+const COMPAS_PX_PAR_DEG: f32 = 2.0;
 
 /// Moitié de l'horizon artificiel : `true` = ciel, `false` = sol.
 #[derive(Component)]
@@ -707,17 +1056,6 @@ fn attitude_half(pitch_deg: f32, roll_deg: f32, sky: bool) -> Mesh {
         .with_inserted_indices(Indices::U32(indices))
 }
 
-/// Affiche la position du robinet carburant sous la jauge (rouge sur OFF).
-pub(crate) fn update_selector_label(sim: Res<Sim>, mut q: Query<(&mut Text2d, &mut TextColor), With<SelectorLabel>>) {
-    let s = sim.0.fuel_selector;
-    for (mut t, mut c) in &mut q {
-        if t.0 != s.label() {
-            t.0 = s.label().to_string();
-            c.0 = if s == fdm::FuelSelector::Off { Color::srgb(0.95, 0.25, 0.2) } else { Color::srgb(0.98, 0.80, 0.15) };
-        }
-    }
-}
-
 /// Recalcule les formes ciel/sol selon l'assiette et l'inclinaison.
 pub(crate) fn update_attitude(
     sim: Res<Sim>,
@@ -761,11 +1099,24 @@ mod tests {
     }
 
     #[test]
-    fn jauges_carburant_symetriques() {
-        // Gauche : E en bas à gauche, F en haut à gauche ; droite : symétrique.
-        assert!(dir(fuel_angle(0, 0.0)).x < 0.0 && dir(fuel_angle(0, 0.0)).y < 0.0);
-        assert!(dir(fuel_angle(0, 1.0)).x < 0.0 && dir(fuel_angle(0, 1.0)).y > 0.0);
-        assert!((dir(fuel_angle(1, 0.5)) - Vec2::new(1.0, 0.0)).length() < 1e-5);
+    fn vor_vers_et_depuis() {
+        // Sur le radial 090 avec OBS 090 : FROM, centré.
+        assert_eq!(indication_vor(90.0, 90.0), (0.0, false));
+        // Radial 095, OBS 090 (FROM) : avion à droite de la route → aiguille à gauche.
+        assert!(indication_vor(95.0, 90.0).0 < 0.0);
+        // Au sud de la station (radial 180), OBS 000 : TO, centré.
+        let (x, vers) = indication_vor(180.0, 0.0);
+        assert!(vers && x.abs() < 1e-4);
+        // Radial 190 (un peu à l'ouest), OBS 000 TO : route à droite → aiguille à droite.
+        assert!(indication_vor(190.0, 0.0).0 > 0.0);
+        // Pleine échelle à 10°.
+        assert_eq!(indication_vor(120.0, 90.0).0, -1.0);
+    }
+
+    #[test]
+    fn petits_cadrans_secteur_120() {
+        assert!((dir(mini_angle(0.5)) - Vec2::new(0.0, 1.0)).length() < 1e-5);
+        assert!(dir(mini_angle(0.0)).x < 0.0 && dir(mini_angle(1.0)).x > 0.0);
     }
 
     #[test]

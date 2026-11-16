@@ -188,11 +188,38 @@ pub(crate) struct Avionique {
     pub(crate) huile_p: f32,
     /// Premier calcul fait (huile déjà chaude si l'on démarre en vol).
     pub(crate) init: bool,
+    /// Variomètre : vitesse verticale INDIQUÉE (ft/min), en retard sur la vraie.
+    pub(crate) vsi: f32,
+    /// Conservateur de cap : cap affiché (°), qui dérive et se recale à la main.
+    pub(crate) dg: f32,
+    /// Cap vrai à l'image précédente (suivi des rotations par le gyroscope).
+    hdg_prec: f32,
+    /// Vitesse de rotation des gyroscopes à dépression (0 arrêtés … 1 nominale).
+    pub(crate) gyro: f32,
+    /// Horizon artificiel : assiette et inclinaison AFFICHÉES (°).
+    pub(crate) horizon: [f32; 2],
+    /// Pompe à vide en panne (entraînement).
+    pub(crate) panne_vide: bool,
+    /// Accélération de l'avion (m/s², repère NED), lissée : penche la rose du compas.
+    acc: Vec3,
+    v_prec: Vec3,
 }
 
 impl Default for Avionique {
     fn default() -> Self {
-        Self { obs: [RWY_HDG_DEG, RWY_HDG_DEG], cap_bug: RWY_HDG_DEG, adf_carte: 0.0, compas: RWY_HDG_DEG, huile_t: 86.0, huile_p: 0.0, init: false }
+        Self { obs: [RWY_HDG_DEG, RWY_HDG_DEG], cap_bug: RWY_HDG_DEG, adf_carte: 0.0, compas: RWY_HDG_DEG,
+            huile_t: 86.0,
+            huile_p: 0.0,
+            init: false,
+            vsi: 0.0,
+            dg: RWY_HDG_DEG,
+            hdg_prec: RWY_HDG_DEG,
+            gyro: 1.0,
+            horizon: [0.0, 0.0],
+            panne_vide: false,
+            acc: Vec3::ZERO,
+            v_prec: Vec3::ZERO,
+        }
     }
 }
 
@@ -875,6 +902,7 @@ pub(crate) fn update_instruments(
     mut q: Query<(&Needle, &mut Transform, &mut Visibility)>,
     mut bugs: Query<&mut Transform, (With<CapBug>, Without<Needle>)>,
     mut textes: Query<(&Affiche, &mut Text2d, &mut Transform, &mut Visibility), (Without<Needle>, Without<CapBug>)>,
+    mut commandes: EventReader<crate::input::SimCommand>,
 ) {
     use std::f32::consts::TAU;
     let dt = time.delta_secs().min(0.1);
@@ -903,12 +931,47 @@ pub(crate) fn update_instruments(
             av.huile_t = 185.0;
         }
         av.compas = hdg;
+        av.vsi = vs;
+        av.hdg_prec = hdg;
+        av.v_prec = Vec3::new(s.velocity.x, s.velocity.y, s.velocity.z);
+        if tourne {
+            av.gyro = 1.0;
+            av.dg = hdg;
+            av.horizon = [s.pitch_deg(), s.roll_deg()];
+        } else {
+            // Avion froid : gyroscopes arrêtés, horizon penché, conservateur
+            // sur un cap quelconque (il faudra le recaler après la mise en route).
+            av.gyro = 0.0;
+            av.dg = (hdg + 37.0).rem_euclid(360.0);
+            av.horizon = HORIZON_AU_REPOS;
+        }
+    }
+    for c in commandes.read() {
+        match c {
+            // Le pilote tourne le bouton du conservateur jusqu'au cap du compas
+            // (à faire en palier stabilisé : en virage, le compas ment).
+            crate::input::SimCommand::DgSync => av.dg = av.compas,
+            crate::input::SimCommand::VacuumFailure => av.panne_vide = !av.panne_vide,
+            _ => {}
+        }
     }
     // --- Réglages de l'équipage (touches maintenues : 20°/s). ---
     av.obs[1] = (av.obs[1] + 20.0 * dt * input.obs_cmd).rem_euclid(360.0);
     av.cap_bug = (av.cap_bug + 20.0 * dt * input.bug_cmd).rem_euclid(360.0);
-    // Compas : la rose rattrape le cap avec un peu d'amortissement.
-    let c = av.compas + ecart(hdg - av.compas) * (dt * 2.5).min(1.0);
+    // Variomètre : capsule à fuite calibrée, retard de quelques secondes.
+    av.vsi += (vs - av.vsi) * (dt / VSI_TAU_S).min(1.0);
+    // Compas : la rose, pendulaire, s'aligne sur la verticale APPARENTE
+    // (pesanteur - accélération) ; d'où les erreurs de virage et d'accélération.
+    if dt > 0.0 {
+        let v = Vec3::new(s.velocity.x, s.velocity.y, s.velocity.z);
+        let a = (v - av.v_prec) / dt;
+        av.v_prec = v;
+        av.acc = av.acc.lerp(a, (dt / 0.3).min(1.0));
+    }
+    let f = s.forward();
+    let b = s.up_dir();
+    let cap_lu = cap_compas(Vec3::new(f[0], f[1], f[2]), -Vec3::new(b[0], b[1], b[2]), av.acc);
+    let c = av.compas + ecart(cap_lu - av.compas) * (dt * 2.5).min(1.0);
     av.compas = c.rem_euclid(360.0);
     // Huile : la température monte lentement avec la puissance (τ ≈ 2 min),
     // la pression suit le régime (plus forte huile froide).
@@ -918,6 +981,28 @@ pub(crate) fn update_instruments(
     av.huile_p += (p_cible - av.huile_p) * (dt * 2.0).min(1.0);
     // Pompe à vide entraînée par le moteur : ~5 inHg dès 1 000 tr/min.
     let depression = 5.0 * ((rpm - 300.0) / 700.0).clamp(0.0, 1.0) + 0.3 * (rpm / 2700.0).min(1.0);
+    let depression = if av.panne_vide { 0.0 } else { depression };
+    // Gyroscopes : lancés en ~1 min par la dépression, ils ralentissent en
+    // plusieurs minutes quand elle disparaît (les instruments « meurent » lentement).
+    let cible = ((depression - 2.0) / 2.5).clamp(0.0, 1.0);
+    let tau = if cible > av.gyro { GYRO_LANCEMENT_S } else { GYRO_ARRET_S };
+    av.gyro += (cible - av.gyro) * (dt / tau).min(1.0);
+    // Rigidité : gyroscope lancé, l'instrument suit exactement l'avion ;
+    // ralenti, il décroche et précesse.
+    let rigidite = (av.gyro / 0.6).clamp(0.0, 1.0).powi(3);
+    let (p_vrai, r_vrai) = (s.pitch_deg(), s.roll_deg());
+    let k = (dt * 25.0 * rigidite).min(1.0);
+    av.horizon[0] += (p_vrai - av.horizon[0]) * k;
+    av.horizon[1] += ecart(r_vrai - av.horizon[1]) * k;
+    let chute = (dt * 0.05 * (1.0 - rigidite)).min(1.0);
+    av.horizon[0] += (HORIZON_AU_REPOS[0] - av.horizon[0]) * chute;
+    av.horizon[1] += (HORIZON_AU_REPOS[1] - av.horizon[1]) * chute;
+    // Conservateur : suit les rotations de l'avion tant que son gyroscope
+    // tourne, et dérive lentement (précession, rotation de la Terre).
+    let d_cap = ecart(hdg - av.hdg_prec);
+    av.hdg_prec = hdg;
+    let derive = DG_DERIVE_DEG_S + 2.0 * (1.0 - rigidite);
+    av.dg = (av.dg + d_cap * rigidite + derive * dt * av.gyro.max(0.05)).rem_euclid(360.0);
     // Ampèremètre : charge après démarrage (batterie à refaire), décharge
     // moteur arrêté avec le master, zéro master coupé.
     let amperes = if !sim.0.master_on() {
@@ -976,10 +1061,10 @@ pub(crate) fn update_instruments(
                 tr.rotation = Quat::from_rotation_z(-f * TAU);
             }
             Needle::Vsi => {
-                tr.rotation = Quat::from_rotation_z(vsi_angle(vs));
+                tr.rotation = Quat::from_rotation_z(vsi_angle(av.vsi));
             }
             Needle::Heading => {
-                tr.rotation = Quat::from_rotation_z(hdg.to_radians());
+                tr.rotation = Quat::from_rotation_z(av.dg.to_radians());
             }
             // Virage à droite → maquette inclinée à droite (sens horaire).
             // Instrument électrique : au repos sans courant.
@@ -1112,6 +1197,47 @@ pub(crate) fn update_instruments(
 /// Échelle de la bande du compas (px par degré) : ±25° visibles.
 const COMPAS_PX_PAR_DEG: f32 = 2.0;
 
+/// Constante de temps du variomètre (s).
+const VSI_TAU_S: f32 = 1.8;
+/// Dérive du conservateur de cap, gyroscope à pleine vitesse (°/s) : ~3° en
+/// 15 min, d'où le recalage sur le compas tous les quarts d'heure.
+const DG_DERIVE_DEG_S: f32 = 3.0 / 900.0;
+/// Lancement et ralentissement des gyroscopes (s).
+const GYRO_LANCEMENT_S: f32 = 20.0;
+const GYRO_ARRET_S: f32 = 150.0;
+/// Horizon d'un gyroscope arrêté : penché sur le côté, maquette basse.
+const HORIZON_AU_REPOS: [f32; 2] = [-8.0, 22.0];
+/// Inclinaison magnétique à Brazzaville (FCBB) : ~ -28° (champ remontant,
+/// hémisphère magnétique sud : erreurs du compas inversées et modérées).
+pub(crate) const INCLINAISON_MAG_DEG: f32 = -28.0;
+/// Débattement de la rose dans sa cuve (°).
+const COMPAS_INCLINAISON_MAX: f32 = 18.0;
+
+/// Cap lu sur un compas à rose pendulaire : la rose se couche sur la
+/// verticale apparente (pesanteur - accélération), limitée par sa cuve, et
+/// indique la composante du champ magnétique dans son plan.
+/// `nez`, `bas_avion` : axes de l'avion ; `acc` : accélération (NED, m/s²).
+pub(crate) fn cap_compas_dip(nez: Vec3, bas_avion: Vec3, acc: Vec3, inclinaison_deg: f32) -> f32 {
+    let g = Vec3::new(0.0, 0.0, 9.81);
+    let mut n = (g - acc).normalize_or(Vec3::Z);
+    // Rose en butée : pas plus de 18° hors de l'axe de la cuve.
+    let ang = n.angle_between(bas_avion);
+    let max = COMPAS_INCLINAISON_MAX.to_radians();
+    if ang > max {
+        let axe = bas_avion.cross(n).normalize_or(Vec3::X);
+        n = Quat::from_axis_angle(axe, max) * bas_avion;
+    }
+    let i = inclinaison_deg.to_radians();
+    let b = Vec3::new(i.cos(), 0.0, i.sin());
+    let bp = b - b.dot(n) * n;
+    let xp = nez - nez.dot(n) * n;
+    n.dot(bp.cross(xp)).atan2(bp.dot(xp)).to_degrees().rem_euclid(360.0)
+}
+
+fn cap_compas(nez: Vec3, bas_avion: Vec3, acc: Vec3) -> f32 {
+    cap_compas_dip(nez, bas_avion, acc, INCLINAISON_MAG_DEG)
+}
+
 /// Moitié de l'horizon artificiel : `true` = ciel, `false` = sol.
 #[derive(Component)]
 pub(crate) struct AttitudeHalf(bool);
@@ -1166,12 +1292,11 @@ fn attitude_half(pitch_deg: f32, roll_deg: f32, sky: bool) -> Mesh {
 
 /// Recalcule les formes ciel/sol selon l'assiette et l'inclinaison.
 pub(crate) fn update_attitude(
-    sim: Res<Sim>,
+    av: Res<Avionique>,
     mut meshes: ResMut<Assets<Mesh>>,
     q: Query<(&AttitudeHalf, &Mesh2d)>,
 ) {
-    let s = &sim.0.state;
-    let (pitch, roll) = (s.pitch_deg(), s.roll_deg());
+    let [pitch, roll] = av.horizon;
     for (half, mesh) in &q {
         if let Some(m) = meshes.get_mut(&mesh.0) {
             *m = attitude_half(pitch, roll, half.0);
@@ -1238,6 +1363,46 @@ mod tests {
             assert!(x.abs() + r <= w && y.abs() + r <= h, "{x} {y}");
         }
         assert!(MOTEUR_X[0].abs() + R_DOUBLE + 4.0 <= w);
+    }
+
+    /// Cap du compas pour un avion incliné de `bank`° à droite, au cap `cap`°,
+    /// en virage coordonné (verticale apparente = axe de l'avion).
+    fn compas_en_virage(cap: f32, bank: f32, dip: f32) -> f32 {
+        let q = Quat::from_rotation_z(cap.to_radians()) * Quat::from_rotation_x(bank.to_radians());
+        let nez = q * Vec3::X;
+        let bas = q * Vec3::Z;
+        // Accélération centripète telle que g - a soit dans l'axe de l'avion.
+        let acc = Vec3::new(0.0, 0.0, 9.81) - bas * (9.81 / bank.to_radians().cos());
+        cap_compas_dip(nez, bas, acc, dip)
+    }
+
+    #[test]
+    fn compas_juste_en_palier() {
+        for cap in [0.0, 45.0, 90.0, 200.0, 315.0] {
+            let c = compas_en_virage(cap, 0.0, 65.0);
+            assert!(ecart(c - cap).abs() < 0.1, "{cap} -> {c}");
+        }
+    }
+
+    #[test]
+    fn compas_erreur_de_virage_au_nord() {
+        // Hémisphère nord : virage à droite au cap nord, le compas part d'abord
+        // à GAUCHE (« retard au nord ») ; au cap sud, il anticipe.
+        let c = compas_en_virage(0.0, 15.0, 65.0);
+        assert!(ecart(c) < -5.0, "nord : {c}");
+        let c = compas_en_virage(180.0, 15.0, 65.0);
+        assert!(ecart(c - 180.0) > 5.0, "sud : {c}");
+        // Hémisphère sud (Brazzaville) : c'est l'inverse, en plus faible.
+        let c = compas_en_virage(0.0, 15.0, INCLINAISON_MAG_DEG);
+        assert!(ecart(c) > 0.5, "nord, hémisphère sud : {c}");
+    }
+
+    #[test]
+    fn compas_erreur_d_acceleration_cap_est() {
+        // Hémisphère nord, cap est, accélération : le compas indique un virage vers le nord.
+        let a = Vec3::new(0.0, 1.5, 0.0);
+        let c = cap_compas_dip(Vec3::Y, Vec3::Z, a, 65.0);
+        assert!(ecart(c - 90.0) < -2.0, "{c}");
     }
 
     #[test]

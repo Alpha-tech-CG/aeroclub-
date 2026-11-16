@@ -50,6 +50,10 @@ pub(crate) enum SimCommand {
     NavLights,
     Strobes,
     PitotHeat,
+    /// Recaler le conservateur de cap sur le compas.
+    DgSync,
+    /// Panne (ou réparation) de la pompe à vide : entraînement.
+    VacuumFailure,
 }
 
 /// Actions affectables à une touche ou un bouton.
@@ -127,6 +131,8 @@ const ACTIONS: &[(&str, Action, &str, &str)] = &[
     ("feux_strobe", Action::Command(SimCommand::Strobes), "F7", ""),
     ("phare_roulage", Action::Command(SimCommand::TaxiLight), "F8", ""),
     ("rechauffage_pitot", Action::Command(SimCommand::PitotHeat), "F9", ""),
+    ("recaler_conservateur", Action::Command(SimCommand::DgSync), "KeyJ", ""),
+    ("panne_depression", Action::Command(SimCommand::VacuumFailure), "KeyN", ""),
 ];
 
 // ---------------------------------------------------------------------------

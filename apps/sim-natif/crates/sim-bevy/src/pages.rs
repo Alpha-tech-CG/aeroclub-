@@ -474,6 +474,7 @@ F volets   ·   G train   ·   Espace frein de parking   ·   C / V vue cockpit 
 I conditions givrantes   ·   H dégivrer   ·   M master (BAT + ALT)   ·   Échap pause\n\
 TABLEAU (ou clic gauche en vue cockpit)   ·   1 / 2 clé de magnétos (2 maintenu = démarreur)   ·   3 / 4 mixture\n\
 5 BAT   ·   6 ALT   ·   7 avionique   ·   8 pompe   ·   U coupe-carburant   ·   F5 anticollision   ·   F6 navigation   ·   F7 strobes   ·   F8 roulage   ·   F9 Pitot\n\
+J recaler le conservateur de cap sur le compas   ·   N panne de dépression (gyroscopes)\n\
 ; / ' OBS NAV 2   ·   - / = repère de cap   ·   9 / 0 rose ADF\n\
 Manette : sticks, gâchettes (gaz) et Start (pause).   ·   F3 : images par seconde\n\
 Touches et manette modifiables dans %APPDATA%\\academie-pilotage\\controls.toml (valeurs par défaut ci-dessus).";

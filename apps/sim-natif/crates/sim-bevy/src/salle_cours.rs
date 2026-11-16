@@ -17,8 +17,13 @@ use bevy::pbr::NotShadowCaster;
 use bevy::prelude::*;
 
 use crate::camera::ChaseCam;
+use crate::carte_nav::{image, Toile, Vue};
 use crate::net;
 use crate::pages::{self, AppState, CoursOuvert, UiFonts};
+
+/// Taille de l'image d'animation du tableau (px).
+const BW: u32 = 820;
+const BH: u32 = 420;
 
 /// Emplacement de la salle dans le monde (loin de l'aérodrome, close sur
 /// elle-même : rien du décor extérieur n'y entre).
@@ -31,7 +36,7 @@ impl Plugin for SalleCoursPlugin {
         app.init_resource::<Cours>()
             .add_systems(OnEnter(AppState::Cours), entrer)
             .add_systems(OnExit(AppState::Cours), sortir)
-            .add_systems(Update, (cadrer, maj_cours, maj_ui, animer).run_if(in_state(AppState::Cours)));
+            .add_systems(Update, (cadrer, maj_cours, maj_ui, maj_tableau, animer).run_if(in_state(AppState::Cours)));
     }
 }
 
@@ -42,6 +47,15 @@ struct Slide {
     titre: String,
     puces: Vec<String>,
     narration: String,
+    /// Animation dessinée au tableau (sujets pratiques) ; sinon du texte.
+    anim: Option<Anim>,
+}
+
+/// Animation dessinée au tableau pour un sujet qui se comprend mieux en image.
+#[derive(Clone, Copy, PartialEq)]
+enum Anim {
+    /// Aile en coupe, filets d'air, incidence qui monte jusqu'au décrochage.
+    Portance,
 }
 
 #[derive(Resource, Default)]
@@ -53,6 +67,8 @@ struct Cours {
     t: f32,
     /// Diapo déjà annoncée (pour ne parler qu'au changement).
     parle: Option<usize>,
+    /// Image redessinée pour l'animation au tableau.
+    board: Handle<Image>,
     voix: Option<Mutex<std::process::ChildStdin>>,
     voix_essayee: bool,
 }
@@ -109,23 +125,30 @@ fn construire_slides(titre: &str, module: &str, contenu: &str) -> Vec<Slide> {
         titre: titre.to_string(),
         puces: vec!["Cours théorique".into(), format!("Module : {module}")],
         narration: format!("Bonjour à toutes et à tous. Aujourd'hui, nous étudions : {titre}."),
+        anim: None,
     }];
     let phrases: Vec<String> = contenu.split('.').map(|s| s.trim().to_string()).filter(|s| s.chars().count() > 4).collect();
     for ch in phrases.chunks(2) {
         let puces: Vec<String> = ch.iter().map(|p| court(p, 110)).collect();
         let narration = format!("{}.", ch.join(". "));
-        slides.push(Slide { titre: titre.to_string(), puces, narration });
+        slides.push(Slide { titre: titre.to_string(), puces, narration, anim: None });
     }
     slides.push(Slide {
         titre: "Et maintenant ?".into(),
         puces: vec!["Passe le quiz pour valider la leçon.".into(), "Mets le cours en pratique en vol.".into()],
         narration: "Voilà pour ce cours. Passez le quiz pour valider la leçon, puis mettez-la en pratique en vol. Bon vol !".into(),
+        anim: None,
     });
     slides
 }
 
 fn diapo(titre: &str, puces: &[&str], narration: &str) -> Slide {
-    Slide { titre: titre.to_string(), puces: puces.iter().map(|p| p.to_string()).collect(), narration: narration.to_string() }
+    Slide { titre: titre.to_string(), puces: puces.iter().map(|p| p.to_string()).collect(), narration: narration.to_string(), anim: None }
+}
+
+/// Diapo dont le tableau montre une animation (le texte laisse place à l'image).
+fn diapo_anim(titre: &str, puces: &[&str], narration: &str, anim: Anim) -> Slide {
+    Slide { anim: Some(anim), ..diapo(titre, puces, narration) }
 }
 
 /// Diapos écrites à la main pour certaines leçons (contenu structuré). Sinon on
@@ -133,8 +156,53 @@ fn diapo(titre: &str, puces: &[&str], narration: &str) -> Slide {
 fn slides_lecon(code: &str) -> Option<Vec<Slide>> {
     match code {
         "comm-radio" => Some(slides_radio()),
+        "aero-portance" => Some(slides_portance()),
         _ => None,
     }
+}
+
+/// Cours « Portance et décrochage » (contenu original, réécrit et mieux
+/// expliqué ; faits standard d'aérodynamique). Deux diapos animées au tableau.
+fn slides_portance() -> Vec<Slide> {
+    vec![
+        diapo(
+            "Portance et décrochage",
+            &["Pourquoi l'avion vole — et pourquoi il décroche", "Module : Aérodynamique · PPL / LAPL"],
+            "Bienvenue. Dans ce cours, nous allons comprendre d'où vient la portance qui porte l'avion, et ce qui se passe quand l'aile décroche.",
+        ),
+        diapo(
+            "D'où vient la portance",
+            &["L'aile dévie l'air vers le bas…", "…l'air, en réaction, pousse l'aile vers le haut", "Dessus : air plus rapide, pression plus basse", "Dessous : air plus lent, pression plus haute"],
+            "La portance vient de l'aile qui dévie l'air vers le bas. En réaction, l'air pousse l'aile vers le haut. L'air passe plus vite sur le dessus, où la pression baisse, et plus lentement sous l'aile, où la pression est plus forte. Cette différence de pression soulève l'avion.",
+        ),
+        diapo_anim(
+            "L'air autour de l'aile",
+            &["Regarde les filets d'air contourner l'aile", "Plus l'incidence monte, plus la portance monte", "L'incidence, c'est l'angle entre l'aile et le vent"],
+            "Regardons l'air autour de l'aile. L'incidence, c'est l'angle entre l'aile et le vent relatif. Tant qu'elle reste modérée, l'air suit bien le profil : plus l'incidence augmente, plus la portance augmente.",
+            Anim::Portance,
+        ),
+        diapo(
+            "L'incidence, pas la vitesse seule",
+            &["Portance = vitesse² × surface × coefficient", "Le coefficient monte avec l'incidence…", "…jusqu'à une incidence critique", "Voler lentement = voler à forte incidence"],
+            "La portance dépend du carré de la vitesse, de la surface de l'aile, et d'un coefficient qui croît avec l'incidence. Pour voler lentement, il faut donc une forte incidence. Mais cette incidence a une limite, dite critique.",
+        ),
+        diapo_anim(
+            "Le décrochage",
+            &["Au-delà de l'incidence critique, l'air décolle de l'aile", "La portance s'effondre : c'est le décrochage", "Ça arrive à toute vitesse, à toute assiette", "On en sort en rendant la main : baisser l'incidence"],
+            "Si on augmente trop l'incidence, au-delà de la valeur critique, l'air n'arrive plus à suivre le dessus de l'aile : il décolle, et la portance s'effondre. C'est le décrochage. Il peut arriver à n'importe quelle vitesse. Pour en sortir, on rend la main pour baisser l'incidence et recoller l'air à l'aile.",
+            Anim::Portance,
+        ),
+        diapo(
+            "Reconnaître et éviter",
+            &["Signes : avion mou, assiette haute, alarme de décrochage", "Attention en virage serré et à basse vitesse", "Marges de vitesse en finale et au décollage", "La vitesse de décrochage augmente avec l'inclinaison"],
+            "Les signes du décrochage : les commandes deviennent molles, l'assiette est haute, et l'alarme sonne. On se méfie surtout à basse vitesse et en virage serré, car la vitesse de décrochage augmente avec l'inclinaison. D'où les marges de vitesse au décollage et en finale.",
+        ),
+        diapo(
+            "À retenir",
+            &["La portance : l'aile dévie l'air, l'air pousse l'aile", "Elle augmente avec l'incidence… jusqu'au décrochage", "Décrochage = air décollé, portance effondrée", "On en sort en baissant l'incidence"],
+            "À retenir : la portance naît de l'aile qui dévie l'air. Elle augmente avec l'incidence, jusqu'à l'incidence critique où l'aile décroche. Pour récupérer, on baisse l'incidence. Passe le quiz, puis va l'essayer en vol en toute sécurité.",
+        ),
+    ]
 }
 
 /// Cours de radiotéléphonie (contenu original, standards OACI, exemples
@@ -259,6 +327,12 @@ struct UiPuces;
 struct UiCompteur;
 #[derive(Component)]
 struct UiSousTitre;
+/// Panneau de texte de la diapo (visible sauf sur une diapo animée).
+#[derive(Component)]
+struct PanneauDiapo;
+/// Panneau image de l'animation au tableau (visible sur une diapo animée).
+#[derive(Component)]
+struct PanneauAnim;
 
 // ---------------------------------------------------------------------------
 // Construction de la salle.
@@ -342,6 +416,7 @@ fn entrer(
     backend: Res<net::Backend>,
     choisi: Res<CoursOuvert>,
     fonts: Res<UiFonts>,
+    mut images: ResMut<Assets<Image>>,
     mut cours: ResMut<Cours>,
 ) {
     // --- Diapos à partir de la leçon choisie. ---
@@ -362,8 +437,10 @@ fn entrer(
     // `ACADEMIE_COURS_DIAPO=n` : démarre sur la diapo n (captures, dev).
     cours.idx = std::env::var("ACADEMIE_COURS_DIAPO").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(0).min(cours.slides.len().saturating_sub(1));
     cours.t = 0.0;
-    cours.lecture = true;
+    // En entrée directe sur une diapo (dev/captures), on reste en pause dessus.
+    cours.lecture = std::env::var("ACADEMIE_COURS_DIAPO").is_err();
     cours.parle = None;
+    cours.board = images.add(image(&Vue { e0: 0.0, e1: 1.0, n0: 0.0, n1: 1.0, w: BW, h: BH }, vec![0; (BW * BH * 4) as usize]));
 
     // --- Palette. ---
     let mat = |m: &mut Assets<StandardMaterial>, c: [f32; 3], r: f32| {
@@ -417,13 +494,13 @@ fn entrer(
             boite(p, &pal.cube, &pal.cadre, Vec3::new(-4.93, 1.7, z), Vec3::new(0.06, 1.4, 1.9));
             boite(p, &pal.cube, &pal.fenetre, Vec3::new(-4.9, 1.7, z), Vec3::new(0.04, 1.2, 1.7));
         }
-        // Tableau / écran de projection sur le mur avant.
-        boite(p, &pal.cube, &pal.cadre, Vec3::new(0.0, 1.78, -5.97), Vec3::new(4.9, 2.4, 0.05));
-        boite(p, &pal.cube, &pal.ecran, Vec3::new(0.0, 1.78, -5.93), Vec3::new(4.5, 2.1, 0.04));
+        // Tableau / écran de projection sur le mur avant (grand, centré).
+        boite(p, &pal.cube, &pal.cadre, Vec3::new(0.0, 1.8, -5.97), Vec3::new(5.9, 2.5, 0.05));
+        boite(p, &pal.cube, &pal.ecran, Vec3::new(0.0, 1.8, -5.93), Vec3::new(5.5, 2.3, 0.04));
         // Estrade.
-        boite(p, &pal.cube, &pal.bois, Vec3::new(0.0, 0.08, -5.1), Vec3::new(4.0, 0.16, 1.4));
-        // Instructeur.
-        instructeur(p, &pal, -1.6, -4.9);
+        boite(p, &pal.cube, &pal.bois, Vec3::new(0.0, 0.08, -5.1), Vec3::new(4.6, 0.16, 1.4));
+        // Instructeur, écarté à gauche pour dégager le centre du tableau.
+        instructeur(p, &pal, -2.7, -4.9);
         // Élèves : 4 rangées × 4 colonnes.
         let mut n = 0;
         for z in [3.6, 2.0, 0.4, -1.2] {
@@ -438,32 +515,51 @@ fn entrer(
         }
     });
 
-    // --- Interface : « diapo » sur le tableau, sous-titres, aide. ---
+    // --- Interface : le cours sur le tableau (texte OU animation), sous-titres, aide. ---
     let police = |t: f32| TextFont { font: fonts.ui.clone(), font_size: t, ..default() };
-    // Panneau diapo, placé sur la zone du tableau (caméra fixe).
+    // Panneau de texte, posé sur le tableau (caméra fixe, cadrée sur le tableau).
     commands
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
-                top: Val::Px(70.0),
+                top: Val::Px(150.0),
                 left: Val::Percent(50.0),
-                margin: UiRect::left(Val::Px(-330.0)),
-                width: Val::Px(660.0),
-                padding: UiRect::all(Val::Px(18.0)),
+                margin: UiRect::left(Val::Px(-340.0)),
+                width: Val::Px(680.0),
+                padding: UiRect::all(Val::Px(20.0)),
                 flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(10.0),
+                row_gap: Val::Px(12.0),
                 border: UiRect::all(Val::Px(2.0)),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.98, 0.98, 0.96, 0.96)),
+            BackgroundColor(Color::srgba(0.98, 0.98, 0.96, 0.97)),
             BorderColor(Color::srgb(0.10, 0.10, 0.12)),
             StateScoped(AppState::Cours),
+            PanneauDiapo,
         ))
         .with_children(|r| {
             r.spawn((Text::new(""), police(13.0), TextColor(Color::srgb(0.30, 0.45, 0.70)), UiCompteur));
-            r.spawn((Text::new(""), police(27.0), TextColor(Color::srgb(0.08, 0.10, 0.14)), UiTitre));
-            r.spawn((Text::new(""), police(18.0), TextColor(Color::srgb(0.16, 0.18, 0.22)), UiPuces));
+            r.spawn((Text::new(""), police(29.0), TextColor(Color::srgb(0.08, 0.10, 0.14)), UiTitre));
+            r.spawn((Text::new(""), police(19.0), TextColor(Color::srgb(0.16, 0.18, 0.22)), UiPuces));
         });
+    // Panneau animation (image redessinée chaque image), même emplacement, caché par défaut.
+    commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(150.0),
+            left: Val::Percent(50.0),
+            margin: UiRect::left(Val::Px(-340.0)),
+            width: Val::Px(680.0),
+            height: Val::Px(348.0),
+            border: UiRect::all(Val::Px(2.0)),
+            ..default()
+        },
+        BorderColor(Color::srgb(0.10, 0.10, 0.12)),
+        ImageNode::new(cours.board.clone()),
+        Visibility::Hidden,
+        StateScoped(AppState::Cours),
+        PanneauAnim,
+    ));
     // Sous-titres.
     commands
         .spawn((
@@ -580,8 +676,9 @@ fn maj_ui(
 /// Fait chaque image (robuste à l'ordre de création de la caméra au démarrage).
 fn cadrer(mut cam: Query<(&mut Transform, Option<&mut Projection>), With<ChaseCam>>) {
     let Ok((mut t, proj)) = cam.get_single_mut() else { return };
-    let pos = SALLE + Vec3::new(0.0, 2.1, 6.0);
-    let cible = SALLE + Vec3::new(0.0, 1.4, -5.6);
+    // Proche et centrée sur le tableau : le cours remplit la vue, pas les élèves.
+    let pos = SALLE + Vec3::new(0.0, 1.9, -1.6);
+    let cible = SALLE + Vec3::new(0.0, 1.85, -5.9);
     let voulu = Transform::from_translation(pos).looking_at(cible, Vec3::Y);
     if *t != voulu {
         *t = voulu;
@@ -592,6 +689,121 @@ fn cadrer(mut cam: Query<(&mut Transform, Option<&mut Projection>), With<ChaseCa
             *p = Projection::Perspective(PerspectiveProjection { fov, ..default() });
         }
     }
+}
+
+/// Bascule tableau texte / animation, et redessine l'animation au fil du temps.
+#[allow(clippy::type_complexity)]
+fn maj_tableau(
+    time: Res<Time>,
+    cours: Res<Cours>,
+    mut images: ResMut<Assets<Image>>,
+    mut diapo_vis: Query<&mut Visibility, (With<PanneauDiapo>, Without<PanneauAnim>)>,
+    mut anim_vis: Query<&mut Visibility, (With<PanneauAnim>, Without<PanneauDiapo>)>,
+) {
+    let anim = cours.slide().and_then(|s| s.anim);
+    for mut v in &mut diapo_vis {
+        v.set_if_neq(if anim.is_some() { Visibility::Hidden } else { Visibility::Inherited });
+    }
+    for mut v in &mut anim_vis {
+        v.set_if_neq(if anim.is_some() { Visibility::Inherited } else { Visibility::Hidden });
+    }
+    if let Some(a) = anim {
+        if let Some(img) = images.get_mut(&cours.board) {
+            img.data = match a {
+                Anim::Portance => dessiner_portance(time.elapsed_secs()),
+            };
+        }
+    }
+}
+
+/// Animation « portance / décrochage » : aile en coupe, filets d'air, incidence
+/// qui monte (2° → 20°) ; au-delà de l'incidence critique l'air décolle (rouge)
+/// et la flèche de portance s'effondre.
+fn dessiner_portance(temps: f32) -> Vec<u8> {
+    let mut t = Toile::new(BW, BH);
+    t.tout([0.97, 0.98, 1.0]);
+    let (w, h) = (BW as f32, BH as f32);
+    let (cx, cy) = (w * 0.46, h * 0.52);
+    let l = w * 0.34;
+    // `ACADEMIE_AOA=deg` fige l'incidence (captures) ; sinon elle cycle 2°→20°.
+    let aoa = std::env::var("ACADEMIE_AOA").ok().and_then(|v| v.parse().ok()).unwrap_or(2.0 + 18.0 * (temps / 8.0).fract());
+    let stall = aoa > 15.0;
+    let (s, c) = aoa.to_radians().sin_cos();
+    let rot = |x: f32, y: f32| Vec2::new(cx + x * c - y * s, cy + x * s + y * c);
+
+    // Vent relatif de référence (tireté) et corde de l'aile : l'angle = l'incidence.
+    t.trait_(Vec2::new(w * 0.16, cy), Vec2::new(w * 0.92, cy), 1.0, [0.6, 0.6, 0.66], 1.0, Some((7.0, 5.0)));
+    t.trait_(rot(-0.52 * l, 0.0), rot(0.56 * l, 0.0), 1.2, [0.10, 0.10, 0.12], 1.0, Some((6.0, 4.0)));
+
+    // Flèches de vent relatif (gauche → droite).
+    for k in 0..4 {
+        let y = cy - h * 0.30 + k as f32 * h * 0.2;
+        let (x0, x1) = (w * 0.04, w * 0.14);
+        for (a2, b2) in [(Vec2::new(x0, y), Vec2::new(x1, y)), (Vec2::new(x1, y), Vec2::new(x1 - 9.0, y - 5.0)), (Vec2::new(x1, y), Vec2::new(x1 - 9.0, y + 5.0))] {
+            t.trait_(a2, b2, 2.0, [0.30, 0.50, 0.80], 1.0, None);
+        }
+    }
+
+    // Filets d'air qui contournent l'aile (séparés et rouges au décrochage).
+    let (x0, x1) = (w * 0.16, w * 0.93);
+    let steps = 44;
+    for lev in -3..=3 {
+        let yb = cy + lev as f32 * h * 0.085;
+        let upper = lev < 0;
+        let mut prev: Option<Vec2> = None;
+        for i in 0..=steps {
+            let x = x0 + (x1 - x0) * i as f32 / steps as f32;
+            let dx = (x - cx) / (l * 0.6);
+            let prox = (-(dx * dx) * 2.0).exp();
+            let amp = if upper { -1.0 } else { 0.55 };
+            let defl = amp * prox * (0.6 + aoa * 0.05) * h * 0.06;
+            let apres = if x > cx { ((x - cx) / (x1 - cx)).clamp(0.0, 1.0) } else { 0.0 };
+            let downwash = apres * aoa * 0.05 * h * 0.04;
+            let (y, col);
+            if stall && upper && lev >= -2 && x > cx {
+                // Écoulement décollé : ondulations et tourbillons.
+                y = yb - h * 0.03 + (x * 0.05 + temps * 6.0).sin() * h * 0.03 * prox.max(0.35);
+                col = [0.85, 0.25, 0.12];
+            } else {
+                y = yb + defl + downwash;
+                col = [0.30, 0.55, 0.85];
+            }
+            let p = Vec2::new(x, y);
+            if let Some(pp) = prev {
+                t.trait_(pp, p, 1.7, col, 1.0, None);
+            }
+            prev = Some(p);
+        }
+    }
+
+    // Profil d'aile (NACA 0012 symétrique), rempli puis contouré.
+    let n = 26;
+    let yt = |xc: f32| 5.0 * 0.12 * (0.2969 * xc.sqrt() - 0.1260 * xc - 0.3516 * xc * xc + 0.2843 * xc * xc * xc - 0.1015 * xc * xc * xc * xc) * l;
+    let mut poly = Vec::new();
+    for i in 0..=n {
+        let xc = i as f32 / n as f32;
+        poly.push(rot(xc * l - 0.5 * l, -yt(xc)));
+    }
+    for i in (0..=n).rev() {
+        let xc = i as f32 / n as f32;
+        poly.push(rot(xc * l - 0.5 * l, yt(xc)));
+    }
+    t.remplir(&[poly.clone()], [0.22, 0.24, 0.30], 1.0);
+    for seg in poly.windows(2) {
+        t.trait_(seg[0], seg[1], 1.5, [0.05, 0.06, 0.08], 1.0, None);
+    }
+
+    // Flèche de portance : grandit avec l'incidence, s'effondre au décrochage.
+    let cl = if aoa <= 15.0 { aoa / 15.0 } else { (1.0 - (aoa - 15.0) / 3.5).max(0.12) };
+    let len = h * 0.08 + cl * h * 0.34;
+    let col = if stall { [0.88, 0.14, 0.10] } else { [0.12, 0.66, 0.28] };
+    let base = Vec2::new(cx, cy - h * 0.02);
+    let tip = Vec2::new(cx, cy - len);
+    t.trait_(base, tip, 4.0, col, 1.0, None);
+    t.trait_(tip, tip + Vec2::new(-8.0, 11.0), 4.0, col, 1.0, None);
+    t.trait_(tip, tip + Vec2::new(8.0, 11.0), 4.0, col, 1.0, None);
+
+    t.octets()
 }
 
 /// Léger mouvement de la baguette de l'instructeur.

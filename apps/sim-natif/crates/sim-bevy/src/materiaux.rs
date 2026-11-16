@@ -104,7 +104,7 @@ fn carte(srgb: bool, f: impl Fn(f32, f32) -> [f32; 3]) -> Image {
 }
 
 /// Bruit cellulaire raccordable : distance au germe le plus proche (période `p`).
-fn cellules(u: f32, v: f32, p: i32, seed: u32) -> f32 {
+pub(crate) fn cellules(u: f32, v: f32, p: i32, seed: u32) -> f32 {
     let (x, y) = (u * p as f32, v * p as f32);
     let (xi, yi) = (x.floor() as i32, y.floor() as i32);
     let mut d = f32::MAX;

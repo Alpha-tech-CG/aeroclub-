@@ -28,14 +28,35 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var pbr_input = pbr_input_from_standard_material(in, is_front);
 
     let wp = in.world_position.xyz;
-    let fin = textureSample(detail_tex, detail_samp, wp.xz / 1.7).r;
+    let fin = textureSample(detail_tex, detail_samp, wp.xz / 1.7);
     let moyen = textureSample(detail_tex, detail_samp, wp.xz / 9.3 + vec2(0.37, 0.71)).g;
     let dist = length(wp - view.world_position);
     // Fort près de l'avion, nul au-delà de ~500 m (l'image suffit vue de haut).
     let force = 1.0 - smoothstep(40.0, 500.0, dist);
-    let m = mix(1.0, (fin * 0.55 + moyen * 0.45) * 2.0, 0.55 * force);
+
+    // Nature du sol d'après la couleur (floue) de l'image : vert → herbe,
+    // rouge-brun → terre, peu coloré → asphalte / béton.
     let c = pbr_input.material.base_color;
-    pbr_input.material.base_color = vec4(c.rgb * m, c.a);
+    let somme = c.r + c.g + c.b + 1e-4;
+    let mx = max(c.r, max(c.g, c.b));
+    let mn = min(c.r, min(c.g, c.b));
+    let chroma = (mx - mn) / (mx + 1e-4);
+    var herbe = smoothstep(0.34, 0.40, c.g / somme);
+    var terre = smoothstep(0.38, 0.46, c.r / somme) * (1.0 - herbe);
+    var gris = 1.0 - smoothstep(0.10, 0.30, chroma);
+    let total = herbe + terre + gris + 1e-3;
+    herbe /= total;
+    terre /= total;
+    gris /= total;
+    let motif = herbe * fin.r + terre * fin.b + gris * fin.a
+        + (1.0 - min(herbe + terre + gris, 1.0)) * 0.5;
+
+    var rgb = c.rgb * mix(1.0, motif * 2.0, 0.6 * force);
+    rgb *= mix(1.0, moyen * 2.0, 0.3 * force);
+    // Herbe : teinte qui varie par plaques (sèche jaunâtre ↔ verte).
+    let teinte = mix(vec3(1.10, 1.02, 0.78), vec3(0.88, 1.05, 0.92), moyen);
+    rgb *= mix(vec3(1.0), teinte, herbe * force);
+    pbr_input.material.base_color = vec4(rgb, c.a);
     pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);
 
 #ifdef PREPASS_PIPELINE

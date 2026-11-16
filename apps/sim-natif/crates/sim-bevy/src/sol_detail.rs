@@ -10,6 +10,7 @@ use bevy::render::render_asset::RenderAssetUsages;
 use bevy::render::render_resource::{AsBindGroup, Extent3d, ShaderRef, TextureDimension, TextureFormat};
 
 use crate::decor::{fbm, mip_chain};
+use crate::materiaux::cellules;
 
 /// Matériau du sol : standard + détail.
 pub(crate) type MatSol = ExtendedMaterial<StandardMaterial, SolDetail>;
@@ -57,21 +58,30 @@ impl Plugin for SolDetailPlugin {
     }
 }
 
-/// Grain moyen 0,5 (= ×1 dans le shader). R : fin (touffes, cailloux),
-/// G : moyen (plaques d'herbe plus ou moins sèches).
+/// Motifs, moyenne 0,5 (= ×1 dans le shader), un par canal :
+/// R herbe (touffes et brins), G plaques moyennes (herbe sèche / verte),
+/// B terre et gravier (cailloux), A asphalte / béton (granulats fins).
 fn image_detail() -> Image {
     const T: u32 = 512;
     let mut data = Vec::with_capacity((T * T * 4) as usize);
+    let b = |c: f32| (c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
     for y in 0..T {
         for x in 0..T {
             let (u, v) = (x as f32 / T as f32, y as f32 / T as f32);
-            // Fin : touffes (bruit 64) + grains (bruit 256), contraste marqué.
-            let f = fbm(u, v, 64, 3, 301) * 0.6 + fbm(u, v, 256, 1, 303) * 0.4;
-            let fin = 0.5 + (f - 0.5) * 1.6;
-            // Moyen : plaques douces.
-            let m = 0.5 + (fbm(u, v, 8, 4, 305) - 0.5) * 1.2;
-            let b = |c: f32| (c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-            data.extend_from_slice(&[b(fin), b(m), 128, 255]);
+            // Herbe : brins (bruit très fin étiré dans deux directions) sur touffes.
+            let brins = fbm(u * 0.25, v, 256, 1, 311).max(fbm(u, v * 0.25, 256, 1, 313));
+            let touffes = fbm(u, v, 32, 3, 315);
+            let herbe = 0.5 + (brins - 0.55) * 1.4 + (touffes - 0.5) * 0.9;
+            // Plaques moyennes.
+            let plaques = 0.5 + (fbm(u, v, 8, 4, 305) - 0.5) * 1.2;
+            // Terre : cailloux bombés (cellules) sur un fond de mottes.
+            let c = cellules(u, v, 96, 321);
+            let terre = 0.5 + (0.45 - c) * 0.7 + (fbm(u, v, 24, 3, 323) - 0.5) * 0.8;
+            // Asphalte : granulats fins, quelques grains clairs.
+            let grain = fbm(u, v, 256, 1, 331);
+            let clair = if crate::decor::hash(x as i32, y as i32, 333) > 0.985 { 0.35 } else { 0.0 };
+            let asphalte = 0.5 + (grain - 0.5) * 0.8 + clair;
+            data.extend_from_slice(&[b(herbe), b(plaques), b(terre), b(asphalte)]);
         }
     }
     let (all, levels) = mip_chain(&data, T, T);

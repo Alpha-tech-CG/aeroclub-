@@ -56,6 +56,8 @@ pub(crate) enum SimCommand {
     VacuumFailure,
     /// Se pencher vers le tableau (zoom sur les instruments) / revenir.
     PanelZoom,
+    /// Carte mobile (GPS) : rayon 6 / 12 / 25 km puis fermée.
+    CarteVol,
 }
 
 /// Actions affectables à une touche ou un bouton.
@@ -136,6 +138,7 @@ const ACTIONS: &[(&str, Action, &str, &str)] = &[
     ("recaler_conservateur", Action::Command(SimCommand::DgSync), "KeyJ", ""),
     ("panne_depression", Action::Command(SimCommand::VacuumFailure), "KeyN", ""),
     ("zoom_tableau", Action::Command(SimCommand::PanelZoom), "KeyO", ""),
+    ("carte_mobile", Action::Command(SimCommand::CarteVol), "KeyY", ""),
 ];
 
 // ---------------------------------------------------------------------------

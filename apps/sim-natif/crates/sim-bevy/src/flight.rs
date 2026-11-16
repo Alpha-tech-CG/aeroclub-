@@ -345,7 +345,7 @@ pub(crate) fn apply_commands(
             SimCommand::Strobes => input.feux.strobe = !input.feux.strobe,
             SimCommand::PitotHeat => input.feux.pitot = !input.feux.pitot,
             // Gérées par les instruments (`instruments::update_instruments`).
-            SimCommand::DgSync | SimCommand::VacuumFailure | SimCommand::PanelZoom => {}
+            SimCommand::DgSync | SimCommand::VacuumFailure | SimCommand::PanelZoom | SimCommand::CarteVol => {}
         }
     }
     // Dès qu'on met les gaz, on relâche le frein de parking.

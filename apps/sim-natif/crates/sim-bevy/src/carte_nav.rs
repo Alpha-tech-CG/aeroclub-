@@ -424,6 +424,29 @@ fn aeronautique(t: &mut Toile, v: &Vue, detail: bool) {
         }
         t.disque(pn, 2.5, MAGENTA, 1.0);
     }
+    // Autres balises et aérodromes de la base OurAirports (côté RDC compris).
+    if !detail {
+        for b in autres_balises() {
+            let c = v.vers_px(b.1);
+            if b.2.starts_with("VOR") {
+                t.cercle(c, 1800.0 / m, 1.4, BLEU_OACI, 0.9, false);
+                t.disque(c, 2.5, BLEU_OACI, 1.0);
+                if b.2.contains("DME") {
+                    t.cercle(c, 6.0, 1.2, BLEU_OACI, 1.0, false);
+                }
+            } else {
+                for rr in [4.0, 8.0, 12.0] {
+                    t.cercle(c, rr, 1.0, MAGENTA, 0.9, true);
+                }
+                t.disque(c, 2.5, MAGENTA, 1.0);
+            }
+        }
+        for a in autres_aerodromes() {
+            let c = v.vers_px(a.1);
+            t.cercle(c, 9.0, 2.2, [0.40, 0.40, 0.45], 1.0, false);
+            t.disque(c, 3.0, [0.40, 0.40, 0.45], 1.0);
+        }
+    }
     // Points de report VFR (triangles bleus pleins).
     for (code, _, lat, lon) in POINTS {
         let (n, e) = geo_to_local(lat, lon);
@@ -634,7 +657,20 @@ pub(crate) fn etiquettes_nav() -> Vec<Etiquette> {
     let ndb = crate::aerodrome::final_approach_state(5500.0, 0.0, 0.0).position;
     ajouter([ndb.x, ndb.y], Vec2::new(-0.075, 0.012), "NDB 345", Style::Balise);
     let vor = crate::instruments::VOR_NE;
-    ajouter([vor[0] + CTR_RAYON_M * 0.62, vor[1] - CTR_RAYON_M * 0.62], Vec2::ZERO, "CTR BRAZZAVILLE  D\nSFC / 900 m sol", Style::Espace);
+    ajouter(
+        [vor[0] + CTR_RAYON_M * 0.62, vor[1] - CTR_RAYON_M * 0.62],
+        Vec2::ZERO,
+        "CTR BRAZZAVILLE · classe D\nSFC – 900 m sol (≈ 4000 ft)\nTWR 118.7 · APP 127.1",
+        Style::Espace,
+    );
+    // Balises et aérodromes voisins, avec leurs fréquences (comme sur un GPS).
+    for (ident, p, genre, freq) in autres_balises() {
+        ajouter(p, Vec2::new(0.008, 0.006), &format!("{genre} {ident}\n{freq}"), Style::Balise);
+    }
+    for (texte, p) in autres_aerodromes() {
+        ajouter(p, Vec2::new(0.009, -0.008), &texte, Style::Aerodrome);
+    }
+    ajouter([-2500.0, 31000.0], Vec2::ZERO, "FIR BRAZZAVILLE ↑\nFIR KINSHASA ↓", Style::Espace);
     for (nom, lat, lon, r, interdite) in ZONES {
         let (zn, ze) = geo_to_local(lat, lon);
         ajouter([zn + r * 0.3, ze - r * 0.4], Vec2::ZERO, nom, if interdite { Style::Interdit } else { Style::Espace });
@@ -658,6 +694,46 @@ pub(crate) fn etiquettes_nav() -> Vec<Etiquette> {
     }
     e.push(Etiquette { pos: Vec2::new(30.0 / v.w as f32, 1.0 - 52.0 / v.h as f32), texte: "0        2        4        6        8       10 NM".into(), style: Style::Echelle });
     e
+}
+
+/// Balises de la base OurAirports dans la carte de navigation, hors VOR BZ
+/// (dessiné à part) : (indicatif, position, type, fréquence lisible).
+pub(crate) fn autres_balises() -> Vec<(String, [f32; 2], String, String)> {
+    crate::atlas::donnees()
+        .balises
+        .iter()
+        .filter(|b| b.ident != "BZ")
+        .filter_map(|b| {
+            let (n, e) = geo_to_local(b.lat, b.lon);
+            let dans = n > NAV.n0 && n < NAV.n1 && e > NAV.e0 && e < NAV.e1;
+            let f = b.frequence_khz.map(|k| if k > 2000.0 { format!("{:.2}", k / 1000.0) } else { format!("{k:.0} kHz") }).unwrap_or_default();
+            dans.then(|| (b.ident.clone(), [n, e], b.genre.clone(), f))
+        })
+        .collect()
+}
+
+/// Aérodromes de la carte de navigation hors Maya-Maya : (cartouche, position).
+pub(crate) fn autres_aerodromes() -> Vec<(String, [f32; 2])> {
+    crate::atlas::donnees()
+        .aerodromes
+        .iter()
+        .filter(|a| a.ident != "FCBB")
+        .filter_map(|a| {
+            let (n, e) = geo_to_local(a.lat, a.lon);
+            let dans = n > NAV.n0 && n < NAV.n1 && e > NAV.e0 && e < NAV.e1;
+            let mut t = format!("{} {}", a.ident, a.ville.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| a.nom.clone()));
+            let fr: Vec<String> = a
+                .frequences
+                .iter()
+                .filter(|f| ["TWR", "APP", "GND"].contains(&f.genre.as_str()))
+                .filter_map(|f| f.mhz.map(|m| format!("{} {m:.1}", f.genre)))
+                .collect();
+            if !fr.is_empty() {
+                t += &format!("\n{}", fr.join(" · "));
+            }
+            dans.then_some((t, [n, e]))
+        })
+        .collect()
 }
 
 /// Textes de la carte VAC.

@@ -124,6 +124,111 @@ fn construire_slides(titre: &str, module: &str, contenu: &str) -> Vec<Slide> {
     slides
 }
 
+fn diapo(titre: &str, puces: &[&str], narration: &str) -> Slide {
+    Slide { titre: titre.to_string(), puces: puces.iter().map(|p| p.to_string()).collect(), narration: narration.to_string() }
+}
+
+/// Diapos écrites à la main pour certaines leçons (contenu structuré). Sinon on
+/// retombe sur le découpage automatique du texte de la leçon.
+fn slides_lecon(code: &str) -> Option<Vec<Slide>> {
+    match code {
+        "comm-radio" => Some(slides_radio()),
+        _ => None,
+    }
+}
+
+/// Cours de radiotéléphonie (contenu original, standards OACI, exemples
+/// Maya-Maya). Faits standard uniquement : rien n'est recopié d'un manuel.
+fn slides_radio() -> Vec<Slide> {
+    vec![
+        diapo(
+            "Radiotéléphonie",
+            &["Parler à la radio sans ambiguïté", "Module : Communications · PPL / LAPL"],
+            "Bienvenue. Dans ce cours, nous apprenons à utiliser la radio en vol : écouter avant d'émettre, puis parler clairement, brièvement et sans ambiguïté.",
+        ),
+        diapo(
+            "Trois règles d'or",
+            &["Écoute avant d'émettre (ne couvre personne)", "Clair et bref : juste l'essentiel", "Collationne les messages importants"],
+            "Trois règles d'or. D'abord, on écoute avant d'émettre, pour ne pas couvrir un autre avion. Ensuite, on parle clair et bref. Enfin, on collationne, c'est-à-dire qu'on répète les messages importants.",
+        ),
+        diapo(
+            "Bien se faire comprendre",
+            &["Débit régulier, bonne articulation", "Appuie sur l'alternat avant de parler", "Un message = une idée", "En cas de doute : fais répéter"],
+            "Pour être compris, parle d'un débit régulier et articule. Appuie sur l'alternat avant de parler, et relâche après. Un message, une idée. En cas de doute, fais répéter.",
+        ),
+        diapo(
+            "Alphabet phonétique (A–M)",
+            &["A Alfa    B Bravo    C Charlie", "D Delta    E Echo    F Foxtrot", "G Golf    H Hotel    I India", "J Juliett   K Kilo   L Lima   M Mike"],
+            "On épelle chaque lettre par un mot. Alfa, Bravo, Charlie, Delta, Echo, Foxtrot, Golf, Hotel, India, Juliett, Kilo, Lima, Mike.",
+        ),
+        diapo(
+            "Alphabet phonétique (N–Z)",
+            &["N November   O Oscar   P Papa", "Q Quebec   R Romeo   S Sierra", "T Tango   U Uniform   V Victor", "W Whiskey   X X-ray   Y Yankee   Z Zulu"],
+            "Puis November, Oscar, Papa, Quebec, Romeo, Sierra, Tango, Uniform, Victor, Whiskey, X-ray, Yankee, Zulu. On épelle ainsi les indicatifs et les mots difficiles.",
+        ),
+        diapo(
+            "Les nombres",
+            &["Chiffre par chiffre : indicatifs, fréquences, caps, codes", "La virgule se dit « décimale » : 118 décimale 7", "Altitudes dites clairement : 2 500 pieds", "Zéro, trois, cinq, neuf…"],
+            "Les nombres se disent le plus souvent chiffre par chiffre, par exemple pour une fréquence, un cap ou un code transpondeur. La virgule d'une fréquence se dit décimale.",
+        ),
+        diapo(
+            "Mots standard : comprendre",
+            &["Reçu : message compris (ROGER)", "Je me conforme (WILCO)", "Affirme / Négatif : oui / non", "Répétez : je n'ai pas compris", "Attendez : patientez, je rappelle"],
+            "Quelques mots standard. Reçu veut dire message bien compris. Je me conforme, si tu vas exécuter. Affirme et Négatif, pour oui et non. Répétez, si tu n'as pas compris. Attendez, pour patienter.",
+        ),
+        diapo(
+            "Mots standard : agir",
+            &["Autorisé : clairance accordée", "Rappelez : signale un point ou une action", "Collationnez : répète pour confirmer", "Correction : j'annule et je corrige", "Terminé : fin de l'échange"],
+            "Autorisé annonce une clairance. Rappelez te demande de signaler un point. Collationnez, pour que tu répètes. Correction annule ce qui précède. Terminé marque la fin de l'échange.",
+        ),
+        diapo(
+            "Indicatifs d'appel",
+            &["Avion : type + immatriculation (Cessna F-GXYZ)", "1er appel complet ; ensuite l'ATC peut abréger (F-YZ)", "N'abrège ton indicatif qu'après l'ATC", "Station : lieu + organisme (Brazzaville Tour)"],
+            "Ton indicatif, c'est le type et l'immatriculation de l'avion. Au premier appel tu le donnes en entier ; ensuite la tour peut l'abréger, et tu la suis. L'indicatif de la station, c'est le lieu suivi de l'organisme.",
+        ),
+        diapo(
+            "Fréquences à Maya-Maya",
+            &["SOL : roulage — 121.9", "TOUR (TWR) : piste et circuit — 118.7", "APPROCHE (APP) : arrivées / départs — 127.1", "Détresse (international) — 121.5"],
+            "À Maya-Maya, le Sol gère le roulage sur 121 décimale 9, la Tour la piste sur 118 décimale 7, l'Approche les arrivées sur 127 décimale 1. La fréquence de détresse internationale est 121 décimale 5.",
+        ),
+        diapo(
+            "Appeler et collationner",
+            &["D'abord qui tu appelles, puis qui tu es", "Attends la réponse avant le message long", "Collationne : clairance, piste, cap, niveau, fréquence, calage"],
+            "Pour appeler, on nomme d'abord la station, puis soi-même. On attend la réponse avant un long message. On collationne toujours les éléments importants : autorisation, piste, cap, niveau, fréquence et calage.",
+        ),
+        diapo(
+            "Échelle de lisibilité",
+            &["De 1 à 5", "1 illisible · 2 par instants · 3 difficile", "4 lisible · 5 parfaitement lisible", "« Lisibilité 5 » = je vous reçois parfaitement"],
+            "La qualité de réception se note de 1 à 5. 1 illisible, 3 difficilement lisible, 5 parfaitement lisible. On répond par exemple : lisibilité cinq.",
+        ),
+        diapo(
+            "Exemple : au départ",
+            &["Sol : « Brazzaville Sol, F-GXYZ, Cessna 172, parking, demande roulage »", "Collationne la clairance de roulage", "Tour : « Brazzaville Tour, F-GXYZ, prêt au décollage 05 »", "Change de fréquence seulement sur instruction"],
+            "Au départ, tu contactes le Sol pour le roulage, tu collationnes, puis la Tour pour le décollage en piste 05. Tu quittes la fréquence seulement quand on te le demande.",
+        ),
+        diapo(
+            "Exemple : à l'arrivée",
+            &["Contacte l'Approche avant d'entrer dans la CTR", "Donne position, altitude, intentions", "Puis la Tour pour l'intégration et l'atterrissage", "Collationne la piste et les consignes"],
+            "À l'arrivée, tu appelles l'Approche avant la zone, en donnant ta position, ton altitude et tes intentions. Puis la Tour pour t'intégrer et atterrir. Tu collationnes la piste et les consignes.",
+        ),
+        diapo(
+            "Détresse et urgence",
+            &["Détresse : MAYDAY ×3 — danger grave et imminent", "Urgence : PAN PAN ×3 — situation sérieuse", "Dis : qui, quoi, où, intentions, assistance", "Transpondeur 7700"],
+            "En détresse, quand le danger est grave et imminent, tu annonces MAYDAY trois fois. Pour une urgence moins critique, PAN PAN trois fois. Tu dis qui tu es, ce qui se passe, où tu es et ce que tu veux. Au transpondeur, tu affiches sept sept zéro zéro.",
+        ),
+        diapo(
+            "Panne radio",
+            &["Transpondeur 7600", "Continue selon la dernière clairance ou la procédure", "Surveille les signaux lumineux de la tour", "Vert fixe : autorisé à atterrir · Rouge fixe : cède le passage"],
+            "Si la radio tombe en panne, tu affiches sept six zéro zéro. Tu suis la dernière clairance ou la procédure prévue, et tu surveilles les signaux lumineux de la tour : un vert fixe t'autorise à atterrir, un rouge fixe te demande de céder le passage.",
+        ),
+        diapo(
+            "À retenir",
+            &["Écoute · clair · bref · collationne", "Mêmes mots standard pour tout le monde", "Passe le quiz pour valider", "Mets-le en pratique en vol à Maya-Maya"],
+            "Pour résumer : écoute avant d'émettre, parle clair et bref, et collationne. Les mots standard évitent les malentendus. Passe le quiz, puis mets tout cela en pratique en vol. Bon vol !",
+        ),
+    ]
+}
+
 // ---------------------------------------------------------------------------
 // Composants de la scène et de l'interface.
 // ---------------------------------------------------------------------------
@@ -226,17 +331,21 @@ fn entrer(
 ) {
     // --- Diapos à partir de la leçon choisie. ---
     let lessons = pages::formation_lessons(&backend);
-    // Leçon choisie dans la formation ; sinon la première (entrée directe / dev).
-    let lecon = choisi.0.as_deref().and_then(|code| lessons.iter().find(|l| l.code == code)).or_else(|| lessons.first());
+    // Leçon choisie dans la formation ; `ACADEMIE_LECON=<code>` pour l'entrée
+    // directe (dev) ; sinon la première.
+    let code_env = std::env::var("ACADEMIE_LECON").ok();
+    let lecon = choisi.0.as_deref().or(code_env.as_deref()).and_then(|code| lessons.iter().find(|l| l.code == code)).or_else(|| lessons.first());
     let slides = match lecon {
-        Some(l) => {
+        // Leçon avec des diapos écrites à la main, sinon découpage du texte.
+        Some(l) => slides_lecon(&l.code).unwrap_or_else(|| {
             let contenu = l.content.as_deref().or(l.summary.as_deref()).unwrap_or("");
             construire_slides(&l.title, pages::module_label(&l.module), contenu)
-        }
+        }),
         None => construire_slides("Cours", "THÉORIE", "Choisis une leçon dans la formation pour la suivre en salle."),
     };
     cours.slides = slides;
-    cours.idx = 0;
+    // `ACADEMIE_COURS_DIAPO=n` : démarre sur la diapo n (captures, dev).
+    cours.idx = std::env::var("ACADEMIE_COURS_DIAPO").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(0).min(cours.slides.len().saturating_sub(1));
     cours.t = 0.0;
     cours.lecture = true;
     cours.parle = None;

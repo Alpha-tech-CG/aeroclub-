@@ -415,6 +415,13 @@ pub(crate) fn quiz_for(code: &str) -> Vec<LocalQuestion> {
             &["Trop haut", "Trop bas", "Sur le plan", "Hors service"],
             2,
         )],
+        "comm-radio" => vec![
+            q("En radio, la lettre « G » se dit :", &["Gamma", "Golf", "George", "Gustave"], 1),
+            q("Pour faire répéter un message mal compris, on dit :", &["Terminé", "Répétez", "Collationnez", "Attendez"], 1),
+            q("Un message de détresse commence par :", &["PAN PAN", "SÉCURITÉ", "MAYDAY", "ATTENTION"], 2),
+            q("En cas de panne radio, on affiche au transpondeur :", &["7500", "7600", "7700", "7000"], 1),
+            q("Collationner (readback), c'est :", &["Couper la radio", "Répéter la clairance reçue pour confirmation", "Changer de fréquence", "Appeler la détresse"], 1),
+        ],
         _ => vec![],
     }
 }
@@ -442,6 +449,9 @@ fn fallback_lessons() -> Vec<net::LessonDto> {
         l("proc-ils", "PROCEDURES", "Approche ILS",
           "L'ILS guide vers la piste : le localizer donne l'alignement, le glide le plan de descente (environ 3°). On centre la croix de guidage ; les PAPI confirment le plan (deux blancs, deux rouges = sur le plan).",
           Some("ILS_APPROACH")),
+        l("comm-radio", "COMMUNICATIONS", "Radiotéléphonie",
+          "La radiotéléphonie permet au pilote et aux organismes au sol de se comprendre vite et sans ambiguïté : on écoute avant d'émettre, on parle clair et bref, et on collationne les messages importants. Le cours couvre l'alphabet phonétique OACI, la prononciation des nombres, les mots et expressions standard, les indicatifs d'appel, les fréquences (sol, tour, approche, information), le collationnement, l'échelle de lisibilité, des exemples d'échanges au départ et à l'arrivée de Maya-Maya, puis les procédures de détresse (MAYDAY), d'urgence (PAN PAN) et de panne radio.",
+          None),
     ]
 }
 
@@ -459,6 +469,7 @@ pub(crate) fn module_label(m: &str) -> &str {
         "NAVIGATION" => "Navigation",
         "SYSTEMES" => "Systèmes avion",
         "PROCEDURES" => "Procédures",
+        "COMMUNICATIONS" => "Communications",
         _ => m,
     }
 }

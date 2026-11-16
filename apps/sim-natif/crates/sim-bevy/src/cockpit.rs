@@ -135,6 +135,8 @@ pub(crate) fn setup_cockpit(
         base_color: Color::WHITE,
         base_color_texture: Some(panel.0.clone()),
         unlit: true,
+        // Fond transparent : la tôle 3D se voit entre les cadrans.
+        alpha_mode: AlphaMode::Premultiplied,
         ..default()
     });
 

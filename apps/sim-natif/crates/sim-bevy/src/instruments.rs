@@ -58,6 +58,7 @@ pub(crate) struct PanelOverlay;
 pub(crate) fn spawn_panel_overlay(mut commands: Commands, panel: Res<PanelImage>) {
     commands.spawn((
         ImageNode::new(panel.0.clone()),
+        BackgroundColor(TOLE),
         Node {
             position_type: PositionType::Absolute,
             width: Val::Px(PANEL_W * OVERLAY_SCALE),
@@ -213,7 +214,9 @@ pub(crate) fn setup_instruments(
         Camera {
             order: -1,
             target: RenderTarget::Image(panel_img.0.clone()),
-            clear_color: ClearColorConfig::Custom(TOLE),
+            // Noir transparent : la texture est alors « prémultipliée » (couleur × alpha),
+            // ce que l'écran 3D mélange sans assombrir les bords ni le texte.
+            clear_color: ClearColorConfig::Custom(Color::NONE),
             ..default()
         },
         OrthographicProjection {
@@ -228,7 +231,6 @@ pub(crate) fn setup_instruments(
     let label_col = Color::srgb(0.75, 0.75, 0.80);
 
     // Matériaux.
-    let panel = mats.add(TOLE);
     let bezel = mats.add(Color::srgb(0.03, 0.03, 0.04));
     let face = mats.add(Color::srgb(0.11, 0.12, 0.14));
     let tick = mats.add(Color::srgb(0.80, 0.82, 0.86));
@@ -250,13 +252,9 @@ pub(crate) fn setup_instruments(
     let m_needle_s = meshes.add(Rectangle::new(5.0, DIAL_R - 30.0));
     let m_redline = meshes.add(Rectangle::new(3.0, 12.0));
 
-    // Fond du tableau.
-    commands.spawn((
-        Mesh2d(meshes.add(Rectangle::new(PANEL_W, PANEL_H))),
-        MeshMaterial2d(panel.clone()),
-        Transform::from_xyz(0.0, STRIP_Y, 0.0),
-        layer.clone(),
-    ));
+    // Pas de fond : la texture est transparente hors des cadrans, pour que la
+    // tôle du tableau 3D (éclairée par le soleil) se voie autour. Le bandeau
+    // de la vue extérieure reçoit sa couleur de fond par l'interface.
 
     // Disposition d'un Cessna 172 : six-pack sur deux rangées (anémomètre,
     // horizon, altimètre / bille-aiguille, conservateur de cap, variomètre),

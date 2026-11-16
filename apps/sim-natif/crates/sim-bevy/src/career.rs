@@ -520,6 +520,7 @@ fn launch_requested_flight(
     mut next: ResMut<NextState<AppState>>,
     mut prevol: ResMut<crate::prevol::Prevol>,
     mut av: ResMut<crate::instruments::Avionique>,
+    mut route: ResMut<crate::plan_vol::RouteActive>,
 ) {
     let Some(p) = req.0.take() else { return };
     career.cancel_flight(&p);
@@ -557,6 +558,8 @@ fn launch_requested_flight(
     if let Some(pv) = &p.plan {
         crate::plan_vol::appliquer(pv, &mut sim.0, p.is_mission());
     }
+    // Route à suivre en vol (prochain point tournant affiché).
+    *route = p.plan.as_ref().map(crate::plan_vol::RouteActive::depuis).unwrap_or_default();
     *flight = crate::FlightInput::default();
     *landing = crate::Landing::default();
     clock.hours = p.hour as f32;

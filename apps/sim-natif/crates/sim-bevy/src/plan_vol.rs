@@ -1,24 +1,46 @@
-//! Plan de vol (cahier des charges §5.5) : itinéraire, altitude, carburant,
-//! passagers, heure — puis vérifications avant de pouvoir planifier le vol :
-//! carburant suffisant (réserve réglementaire de 30 min), autonomie, masse au
-//! décollage, altitude hors de la couche givrante, retour avant la nuit.
+//! Plan de vol (cahier des charges §5.5) préparé comme en aéronautique : une
+//! route tracée sur la carte de navigation (points de report VFR), un journal
+//! de navigation (route vraie, dérive due au vent, cap, vitesse sol, temps et
+//! carburant par branche), puis les vérifications avant de déposer le plan :
+//! carburant (réserve de 30 min), autonomie, masse, places, couche givrante,
+//! zone interdite de Kinshasa, retour avant la nuit.
 //!
-//! Le carburant et la masse choisis sont appliqués à l'avion au lancement du
-//! vol (`appliquer`).
+//! Repère : (nord, est) en mètres depuis FCBB, comme le reste du jeu.
 
 use serde::{Deserialize, Serialize};
 
-/// Itinéraire au départ et à l'arrivée de Brazzaville Maya-Maya (FCBB) :
-/// nom et distance totale (NM).
-pub(crate) const ITINERAIRES: [(&str, f32); 4] = [
-    ("Tour de piste à Maya-Maya", 5.0),
-    ("Local : fleuve Congo et rapides du Djoué", 20.0),
-    ("Navigation : Kintélé – Ignié, retour", 50.0),
-    ("Navigation longue : Ignié – plateaux Batéké, retour", 110.0),
+/// Point de report VFR (code, nom, latitude, longitude). Placés sur des lieux
+/// réels de la région ; les codes sont propres au jeu.
+pub(crate) const POINTS: [(&str, &str, f64, f64); 7] = [
+    ("DJ", "Pont du Djoué", -4.30907, 15.22828),
+    ("MF", "Mfilou", -4.21863, 15.21452),
+    ("DR", "Djiri", -4.16197, 15.27949),
+    ("KN", "Kintélé (stade)", -4.1547, 15.32413),
+    ("MB", "Île Mbamou", -4.205, 15.405),
+    ("MP", "Mpila (tours jumelles)", -4.2477, 15.304),
+    ("CB", "Corniche – pont du 15-Août", -4.2854, 15.2692),
 ];
 
-/// Vitesse de croisière retenue pour le calcul (kt, ~75 % au C172).
+/// Itinéraires préparés : nom et points de report (au départ et à l'arrivée
+/// de Maya-Maya). Le dernier est la route tracée par le pilote sur la carte.
+pub(crate) const ITINERAIRES: [(&str, &[&str]); 5] = [
+    ("Tour de piste à Maya-Maya", &[]),
+    ("Local : fleuve et rapides du Djoué", &["DJ", "CB"]),
+    ("Navigation nord : Mfilou – Djiri – Kintélé", &["MF", "DR", "KN"]),
+    ("Navigation longue : tour du Pool Malebo", &["DJ", "MF", "DR", "KN", "MB", "MP"]),
+    ("Route tracée sur la carte", &[]),
+];
+/// Index de l'itinéraire « route tracée sur la carte ».
+pub(crate) const ROUTE_LIBRE: usize = 4;
+
+/// Distance d'un tour de piste (NM).
+const TOUR_DE_PISTE_NM: f32 = 5.0;
+/// Vitesse propre de croisière retenue pour le calcul (kt, ~75 % au C172).
 pub(crate) const CROISIERE_KT: f32 = 110.0;
+/// Vent de la météo par défaut (direction d'où il vient, force en kt).
+pub(crate) const VENT: (f32, f32) = (230.0, 8.0);
+/// Déclinaison magnétique à Brazzaville : inférieure à 1°, négligée.
+pub(crate) const DECLINAISON_DEG: f32 = 0.0;
 /// Temps forfaitaire départ + arrivée (roulage, montée, intégration, poser), h.
 const TEMPS_TERRAIN_H: f32 = 0.2;
 /// Consommation de croisière (fraction de la conso plein gaz de l'avion).
@@ -35,12 +57,57 @@ const MASSE_BAGAGES: f32 = 10.0;
 const PROVISION_EQUIPAGE: f32 = 246.0;
 /// Coucher du soleil à Brazzaville (heure locale, à peu près constant toute l'année).
 pub(crate) const COUCHER_H: f32 = 18.0;
-/// Base de la couche givrante de la météo par défaut (ft au-dessus du terrain
-/// ≈ 1 500 m) ; l'altitude de croisière doit rester en dessous.
-const BASE_GIVRAGE_FT: f32 = 1500.0 * 3.280_84 + 1047.0;
+/// Base de la couche givrante de la météo par défaut (ft) : 1 500 m au-dessus du terrain.
+pub(crate) const BASE_GIVRAGE_FT: f32 = 1500.0 * 3.280_84 + 1047.0;
+/// Zone interdite de Kinshasa (RDC, de l'autre côté du fleuve) : centre
+/// (aéroport de Ndolo) et rayon (m). Un vol national n'y entre pas.
+pub(crate) const KINSHASA: (f64, f64, f32) = (-4.32673, 15.32767, 6000.0);
+/// CTR de Brazzaville : rayon autour de Maya-Maya (m), sol à 2 500 ft au-dessus du terrain.
+pub(crate) const CTR_RAYON_M: f32 = 5.0 * 1852.0;
+
+const M_PAR_NM: f32 = 1852.0;
+
+/// Position (nord, est) d'un point de report.
+pub(crate) fn point(code: &str) -> Option<[f32; 2]> {
+    POINTS.iter().find(|p| p.0 == code).map(|p| {
+        let (n, e) = crate::region::geo_to_local(p.2, p.3);
+        [n, e]
+    })
+}
+
+/// Nom affiché d'un point de la route : point de report proche, sinon coordonnées.
+pub(crate) fn nom_point(p: [f32; 2]) -> String {
+    for (code, nom, _, _) in POINTS {
+        if let Some(q) = point(code) {
+            if dist(p, q) < 600.0 {
+                return format!("{code} {nom}");
+            }
+        }
+    }
+    format!("Point {:.1} NM au {:03.0}°", dist([0.0, 0.0], p) / M_PAR_NM, route_vraie([0.0, 0.0], p))
+}
+
+/// Accroche un clic sur la carte au point de report le plus proche (< 1,2 km).
+pub(crate) fn accrocher(p: [f32; 2]) -> [f32; 2] {
+    POINTS
+        .iter()
+        .filter_map(|x| point(x.0))
+        .filter(|q| dist(p, *q) < 1200.0)
+        .min_by(|a, b| dist(p, *a).total_cmp(&dist(p, *b)))
+        .unwrap_or(p)
+}
+
+fn dist(a: [f32; 2], b: [f32; 2]) -> f32 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+/// Route vraie (°) de a vers b.
+pub(crate) fn route_vraie(a: [f32; 2], b: [f32; 2]) -> f32 {
+    (b[1] - a[1]).atan2(b[0] - a[0]).to_degrees().rem_euclid(360.0)
+}
 
 /// Choix du pilote, enregistré avec le vol planifié.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct PlanVol {
     pub(crate) itineraire: usize,
     /// Altitude de croisière (ft).
@@ -48,12 +115,99 @@ pub(crate) struct PlanVol {
     /// Carburant embarqué (L).
     pub(crate) carburant_l: f32,
     pub(crate) passagers: u32,
+    /// Points tournants (nord, est) entre le départ et le retour à Maya-Maya.
+    #[serde(default)]
+    pub(crate) route: Vec<[f32; 2]>,
 }
 
 impl Default for PlanVol {
     fn default() -> Self {
-        Self { itineraire: 0, altitude_ft: 2500.0, carburant_l: 120.0, passagers: 0 }
+        Self { itineraire: 0, altitude_ft: 2500.0, carburant_l: 120.0, passagers: 0, route: Vec::new() }
     }
+}
+
+impl PlanVol {
+    /// Choisit un itinéraire préparé (la route est remplie avec ses points).
+    pub(crate) fn choisir_itineraire(&mut self, i: usize) {
+        self.itineraire = i.min(ITINERAIRES.len() - 1);
+        if self.itineraire != ROUTE_LIBRE {
+            self.route = ITINERAIRES[self.itineraire].1.iter().filter_map(|c| point(c)).collect();
+        }
+    }
+
+    /// Ajoute un point tracé sur la carte (la route devient « tracée »).
+    pub(crate) fn ajouter_point(&mut self, p: [f32; 2]) {
+        self.itineraire = ROUTE_LIBRE;
+        self.route.push(accrocher(p));
+    }
+
+    pub(crate) fn retirer_point(&mut self) {
+        self.itineraire = ROUTE_LIBRE;
+        self.route.pop();
+    }
+
+    /// Points de la route complète : Maya-Maya, points tournants, Maya-Maya.
+    pub(crate) fn trace(&self) -> Vec<[f32; 2]> {
+        let mut v = vec![[0.0, 0.0]];
+        v.extend(self.route.iter().copied());
+        v.push([0.0, 0.0]);
+        v
+    }
+}
+
+/// Une branche du journal de navigation.
+#[derive(Clone, Debug)]
+pub(crate) struct Branche {
+    pub(crate) de: String,
+    pub(crate) vers: String,
+    /// Route vraie, dérive (+ = vent de la droite), cap magnétique (°).
+    pub(crate) rv: f32,
+    pub(crate) derive: f32,
+    pub(crate) cm: f32,
+    /// Vitesse sol (kt), distance (NM), temps (min), carburant (L).
+    pub(crate) vs: f32,
+    pub(crate) dist_nm: f32,
+    pub(crate) temps_min: f32,
+    pub(crate) carburant_l: f32,
+}
+
+/// Triangle des vitesses : (dérive en °, vitesse sol en kt) pour une route
+/// vraie, une vitesse propre et un vent (direction d'où il vient, force).
+pub(crate) fn triangle_des_vitesses(rv: f32, vp: f32, vent: (f32, f32)) -> (f32, f32) {
+    let theta = (vent.0 - rv).to_radians();
+    // Vent de la droite (theta > 0) : on corrige vers la droite (dérive > 0).
+    let x = (vent.1 * theta.sin() / vp).clamp(-1.0, 1.0).asin();
+    let vs = vp * x.cos() - vent.1 * theta.cos();
+    (x.to_degrees(), vs.max(1.0))
+}
+
+/// Journal de navigation de la route (vide pour un tour de piste).
+pub(crate) fn journal(p: &PlanVol, a: &AvionPlan) -> Vec<Branche> {
+    let t = p.trace();
+    if t.len() <= 2 {
+        return Vec::new();
+    }
+    let nom = |i: usize, q: [f32; 2]| if i == 0 || i == t.len() - 1 { "FCBB Maya-Maya".to_string() } else { nom_point(q) };
+    t.windows(2)
+        .enumerate()
+        .map(|(i, w)| {
+            let rv = route_vraie(w[0], w[1]);
+            let (derive, vs) = triangle_des_vitesses(rv, CROISIERE_KT, VENT);
+            let dist_nm = dist(w[0], w[1]) / M_PAR_NM;
+            let temps_min = dist_nm / vs * 60.0;
+            Branche {
+                de: nom(i, w[0]),
+                vers: nom(i + 1, w[1]),
+                rv,
+                derive,
+                cm: (rv + derive - DECLINAISON_DEG).rem_euclid(360.0),
+                vs,
+                dist_nm,
+                temps_min,
+                carburant_l: a.conso_croisiere() * temps_min / 60.0,
+            }
+        })
+        .collect()
 }
 
 /// Ce que le jeu sait de l'avion pour le calcul.
@@ -76,12 +230,12 @@ impl AvionPlan {
     pub(crate) fn mtow(&self) -> f32 {
         self.masse_modele + self.capacite_l * fdm::FUEL_DENSITY_KG_PER_L
     }
-    fn conso_croisiere(&self) -> f32 {
+    pub(crate) fn conso_croisiere(&self) -> f32 {
         self.conso_plein_gaz_lph * FRACTION_CROISIERE
     }
 }
 
-/// Résultat d'une vérification : `Bloquant` interdit de planifier le vol.
+/// Résultat d'une vérification : `Bloquant` interdit de déposer le plan.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Niveau {
     Ok,
@@ -113,8 +267,13 @@ fn occupants(p: &PlanVol, instructeur: bool) -> u32 {
 }
 
 pub(crate) fn calculer(p: &PlanVol, a: &AvionPlan, heure: u32, instructeur: bool) -> Calcul {
-    let distance_nm = ITINERAIRES.get(p.itineraire).map(|x| x.1).unwrap_or(5.0);
-    let duree_h = distance_nm / CROISIERE_KT + TEMPS_TERRAIN_H;
+    let j = journal(p, a);
+    let (distance_nm, vol_h) = if j.is_empty() {
+        (TOUR_DE_PISTE_NM, TOUR_DE_PISTE_NM / CROISIERE_KT)
+    } else {
+        (j.iter().map(|b| b.dist_nm).sum(), j.iter().map(|b| b.temps_min).sum::<f32>() / 60.0)
+    };
+    let duree_h = vol_h + TEMPS_TERRAIN_H;
     let conso = a.conso_croisiere();
     let carburant_necessaire_l = ROULAGE_L + conso * (duree_h + RESERVE_H);
     let autonomie_h = ((p.carburant_l - ROULAGE_L) / conso).max(0.0);
@@ -135,16 +294,38 @@ pub(crate) fn masse_sans_carburant(p: &PlanVol, a: &AvionPlan, instructeur: bool
     a.masse_vide() + occupants(p, instructeur) as f32 * MASSE_PERSONNE + MASSE_BAGAGES
 }
 
-fn hhmm(h: f32) -> String {
+pub(crate) fn hhmm(h: f32) -> String {
     let m = (h * 60.0).round() as i32;
     format!("{:02}:{:02}", m / 60, m % 60)
 }
 
-/// Vérifications du §5.5 : carburant, autonomie, masse, places, météo, nuit.
+/// Distance minimale (m) du segment [a, b] au point c.
+fn dist_segment(a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> f32 {
+    let (ab, ac) = ([b[0] - a[0], b[1] - a[1]], [c[0] - a[0], c[1] - a[1]]);
+    let l2 = ab[0] * ab[0] + ab[1] * ab[1];
+    let t = if l2 > 0.0 { ((ab[0] * ac[0] + ab[1] * ac[1]) / l2).clamp(0.0, 1.0) } else { 0.0 };
+    dist([a[0] + t * ab[0], a[1] + t * ab[1]], c)
+}
+
+/// Vérifications du §5.5 : carburant, autonomie, masse, places, espace aérien, météo, nuit.
 pub(crate) fn verifier(p: &PlanVol, a: &AvionPlan, heure: u32, instructeur: bool) -> Vec<Verification> {
     let c = calculer(p, a, heure, instructeur);
     let mut v = Vec::new();
     let mut ajouter = |niveau: Niveau, texte: String| v.push(Verification { niveau, texte });
+
+    // Route : sur la carte, hors de la zone interdite de Kinshasa.
+    if p.itineraire == ROUTE_LIBRE && p.route.is_empty() {
+        ajouter(Niveau::Bloquant, "Route vide : clique sur la carte pour placer tes points tournants".into());
+    }
+    let (kn, ke) = crate::region::geo_to_local(KINSHASA.0, KINSHASA.1);
+    let t = p.trace();
+    if t.windows(2).any(|w| dist_segment(w[0], w[1], [kn, ke]) < KINSHASA.2) {
+        ajouter(Niveau::Bloquant, "Route dans la zone interdite de Kinshasa (RDC) : vol international non autorisé".into());
+    }
+    let (en, ee) = (crate::region::REGION_N, crate::region::REGION_E);
+    if p.route.iter().any(|q| q[0] < en[0] || q[0] > en[1] || q[1] < ee[0] || q[1] > ee[1]) {
+        ajouter(Niveau::Bloquant, "Point hors de la carte de la région".into());
+    }
 
     // Carburant : vol + 30 min de réserve + roulage.
     if p.carburant_l > a.capacite_l + 0.1 {
@@ -184,7 +365,7 @@ pub(crate) fn verifier(p: &PlanVol, a: &AvionPlan, heure: u32, instructeur: bool
     } else if p.altitude_ft < 2000.0 {
         ajouter(Niveau::Attention, format!("Altitude {:.0} ft : à moins de 1 000 ft du sol au-dessus de la ville", p.altitude_ft));
     } else {
-        ajouter(Niveau::Ok, format!("Météo : vent du 230° faible, croisière {:.0} ft sous la couche givrante", p.altitude_ft));
+        ajouter(Niveau::Ok, format!("Météo : vent {:03.0}° / {:.0} kt, croisière {:.0} ft sous la couche givrante", VENT.0, VENT.1, p.altitude_ft));
     }
 
     // Vol de jour : retour avant le coucher du soleil.
@@ -199,6 +380,59 @@ pub(crate) fn verifier(p: &PlanVol, a: &AvionPlan, heure: u32, instructeur: bool
 /// Le plan peut être déposé (aucune vérification bloquante).
 pub(crate) fn valide(v: &[Verification]) -> bool {
     v.iter().all(|x| x.niveau != Niveau::Bloquant)
+}
+
+/// Route du plan de vol suivie en vol : points (nom, nord/est) et prochain point.
+#[derive(bevy::prelude::Resource, Default, Clone, Debug)]
+pub(crate) struct RouteActive {
+    pub(crate) points: Vec<(String, [f32; 2])>,
+    pub(crate) prochain: usize,
+}
+
+/// Rayon (m) dans lequel un point tournant est considéré comme passé.
+const POINT_PASSE_M: f32 = 750.0;
+
+impl RouteActive {
+    /// Route d'un plan de vol : ses points tournants puis le retour à Maya-Maya
+    /// (vide pour un tour de piste).
+    pub(crate) fn depuis(p: &PlanVol) -> Self {
+        if p.route.is_empty() {
+            return Self::default();
+        }
+        let mut points: Vec<_> = p.route.iter().map(|q| (nom_point(*q), *q)).collect();
+        points.push(("FCBB Maya-Maya".into(), [0.0, 0.0]));
+        Self { points, prochain: 0 }
+    }
+
+    /// Outil de dev : `ACADEMIE_ROUTE=MF,DR,KN` charge une route au démarrage.
+    pub(crate) fn depuis_env() -> Self {
+        let Ok(v) = std::env::var("ACADEMIE_ROUTE") else { return Self::default() };
+        let route = v.split(',').filter_map(|c| point(c.trim())).collect();
+        Self::depuis(&PlanVol { route, ..PlanVol::default() })
+    }
+
+    /// Passe au point suivant une fois le point courant atteint.
+    pub(crate) fn avancer(&mut self, pos: [f32; 2]) {
+        while let Some((_, q)) = self.points.get(self.prochain) {
+            if self.prochain + 1 < self.points.len() && dist(pos, *q) < POINT_PASSE_M {
+                self.prochain += 1;
+            } else {
+                break;
+            }
+        }
+    }
+
+    /// Prochain point : (nom, route vraie à suivre en °, distance en NM).
+    pub(crate) fn guidage(&self, pos: [f32; 2]) -> Option<(&str, f32, f32)> {
+        let (nom, q) = self.points.get(self.prochain)?;
+        Some((nom, route_vraie(pos, *q), dist(pos, *q) / M_PAR_NM))
+    }
+}
+
+/// Suit la route en vol (prochain point tournant).
+pub(crate) fn suivre_route(sim: bevy::prelude::Res<crate::flight::Sim>, mut r: bevy::prelude::ResMut<RouteActive>) {
+    let p = sim.0.state.position;
+    r.avancer([p.x, p.y]);
 }
 
 /// Applique le plan à l'avion au lancement : carburant embarqué et masse.
@@ -216,6 +450,12 @@ mod tests {
         AvionPlan::depuis(&fdm::Aircraft::cessna_172())
     }
 
+    fn plan(i: usize) -> PlanVol {
+        let mut p = PlanVol::default();
+        p.choisir_itineraire(i);
+        p
+    }
+
     #[test]
     fn plan_par_defaut_valide() {
         let v = verifier(&PlanVol::default(), &c172(), 9, false);
@@ -223,37 +463,95 @@ mod tests {
     }
 
     #[test]
-    fn carburant_insuffisant_pour_la_navigation_longue() {
-        let p = PlanVol { itineraire: 3, carburant_l: 40.0, ..Default::default() };
+    fn triangle_des_vitesses_classique() {
+        // Vent de face : pas de dérive, vitesse sol réduite d'autant.
+        let (x, vs) = triangle_des_vitesses(230.0, 110.0, (230.0, 10.0));
+        assert!(x.abs() < 1e-3 && (vs - 100.0).abs() < 1e-3);
+        // Vent de travers venant de la droite : on corrige vers la droite.
+        let (x, vs) = triangle_des_vitesses(140.0, 110.0, (230.0, 20.0));
+        assert!((x - (20.0_f32 / 110.0).asin().to_degrees()).abs() < 1e-3 && vs < 110.0);
+        // Vent arrière : vitesse sol augmentée.
+        assert!(triangle_des_vitesses(50.0, 110.0, (230.0, 10.0)).1 > 119.0);
+    }
+
+    #[test]
+    fn journal_de_la_navigation_nord() {
+        let p = plan(2);
+        let j = journal(&p, &c172());
+        assert_eq!(j.len(), 4);
+        assert!(j[0].de.starts_with("FCBB") && j[0].vers.starts_with("MF") && j[3].vers.starts_with("FCBB"));
+        // Mfilou est au nord-ouest de Maya-Maya.
+        assert!(j[0].rv > 270.0 && j[0].rv < 360.0, "{}", j[0].rv);
+        let total: f32 = j.iter().map(|b| b.dist_nm).sum();
+        assert!(total > 15.0 && total < 30.0, "{total}");
+        assert!(valide(&verifier(&p, &c172(), 9, false)));
+    }
+
+    #[test]
+    fn route_tracee_accrochee_aux_points_et_zone_interdite() {
+        let mut p = PlanVol::default();
+        let mf = point("MF").unwrap();
+        p.ajouter_point([mf[0] + 400.0, mf[1] - 300.0]);
+        assert_eq!(p.itineraire, ROUTE_LIBRE);
+        assert_eq!(p.route[0], mf, "accroché au point de report");
+        assert!(nom_point(p.route[0]).starts_with("MF"));
+        // Un point près de Ndolo (Kinshasa) : route refusée.
+        let (n, e) = crate::region::geo_to_local(-4.33, 15.33);
+        p.ajouter_point([n, e]);
         let v = verifier(&p, &c172(), 9, false);
-        assert!(!valide(&v));
+        assert!(v.iter().any(|x| x.niveau == Niveau::Bloquant && x.texte.contains("Kinshasa")));
+        p.retirer_point();
+        assert!(valide(&verifier(&p, &c172(), 9, false)));
+        // Route tracée vide : rien à déposer.
+        p.retirer_point();
+        assert!(!valide(&verifier(&p, &c172(), 9, false)));
+    }
+
+    #[test]
+    fn carburant_insuffisant_pour_la_navigation_longue() {
+        let p = PlanVol { carburant_l: 30.0, ..plan(3) };
+        let v = verifier(&p, &c172(), 9, false);
         assert!(v.iter().any(|x| x.niveau == Niveau::Bloquant && x.texte.contains("insuffisant")));
-        // Avec le plein, ça passe.
         let p = PlanVol { carburant_l: 201.0, ..p };
         assert!(valide(&verifier(&p, &c172(), 9, false)));
     }
 
     #[test]
     fn plein_complet_et_trois_passagers_trop_lourd() {
-        // Comme au vrai C172 : pleins + 4 adultes dépasse la masse maximale.
         let p = PlanVol { carburant_l: 201.0, passagers: 3, ..Default::default() };
         let v = verifier(&p, &c172(), 9, false);
         assert!(v.iter().any(|x| x.niveau == Niveau::Bloquant && x.texte.contains("Masse")));
-        // Moins de carburant : on repasse sous la masse maximale.
         let p = PlanVol { carburant_l: 80.0, ..p };
         assert!(valide(&verifier(&p, &c172(), 9, false)));
     }
 
     #[test]
     fn places_givrage_et_nuit() {
-        // Instructeur + pilote + 3 passagers : 5 personnes pour 4 places.
         let p = PlanVol { passagers: 3, carburant_l: 60.0, ..Default::default() };
         assert!(!valide(&verifier(&p, &c172(), 9, true)));
         let p = PlanVol { altitude_ft: 7000.0, ..Default::default() };
         assert!(!valide(&verifier(&p, &c172(), 9, false)));
-        // Navigation longue lancée à 17 h : retour de nuit.
-        let p = PlanVol { itineraire: 3, carburant_l: 201.0, ..Default::default() };
-        assert!(!valide(&verifier(&p, &c172(), 17, false)));
+        let p = PlanVol { carburant_l: 201.0, ..plan(3) };
+        // Départ à 18 h : retour après le coucher du soleil.
+        assert!(!valide(&verifier(&p, &c172(), 18, false)));
+    }
+
+    #[test]
+    fn route_suivie_en_vol() {
+        let p = plan(2);
+        let mut r = RouteActive::depuis(&p);
+        assert_eq!(r.points.len(), 4);
+        assert!(r.points[0].0.starts_with("MF") && r.points[3].0.starts_with("FCBB"));
+        let (_, rv, d) = r.guidage([0.0, 0.0]).unwrap();
+        assert!(rv > 270.0 && d > 2.0);
+        // Passage à la verticale de MF : on vise DR.
+        r.avancer(r.points[0].1);
+        assert!(r.guidage([0.0, 0.0]).unwrap().0.starts_with("DR"));
+        // Le dernier point (Maya-Maya) reste affiché jusqu'au bout.
+        r.prochain = 3;
+        r.avancer([0.0, 0.0]);
+        assert_eq!(r.prochain, 3);
+        assert!(RouteActive::depuis(&PlanVol::default()).points.is_empty());
     }
 
     #[test]
@@ -261,7 +559,6 @@ mod tests {
         let mut sim = fdm::Simulation::new(fdm::Aircraft::cessna_172(), fdm::State::on_ground());
         appliquer(&PlanVol { carburant_l: 80.0, passagers: 1, ..Default::default() }, &mut sim, false);
         assert!((sim.fuel_l() - 80.0).abs() < 1e-3);
-        // 767 kg à vide + 2 × 80 kg + 10 kg de bagages.
         assert!((sim.aircraft.mass - 937.0).abs() < 1e-3, "{}", sim.aircraft.mass);
     }
 }

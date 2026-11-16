@@ -58,6 +58,11 @@ pub(crate) enum Act {
     PlanAltitude(i8),
     PlanCarburant(i8),
     PlanPassagers(i8),
+    /// Carte du plan de vol : retirer le dernier point, effacer la route,
+    /// basculer carte de navigation / carte VAC.
+    RetirerPoint,
+    EffacerRoute,
+    OngletCarte(bool),
     Planifier,
     ChoisirAvion(usize),
     ChoisirScenario(usize),
@@ -96,7 +101,7 @@ struct QuizEnCours {
 }
 
 /// Formulaire « Nouveau vol » de la page Planifier.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Plan {
     activite: usize,
     avion: usize,
@@ -133,9 +138,9 @@ fn verifier_plan(backend: &net::Backend, plan: &Plan) -> (crate::plan_vol::Calcu
 
 /// Plan de vol effectif : une mission impose le tour de piste à Maya-Maya.
 fn vol_du_plan(plan: &Plan, mission: bool) -> crate::plan_vol::PlanVol {
-    let mut v = plan.vol;
+    let mut v = plan.vol.clone();
     if mission {
-        v.itineraire = 0;
+        v.choisir_itineraire(0);
     }
     v
 }
@@ -146,9 +151,15 @@ struct Ecrans {
     missions: VueMissions,
     quiz: Option<QuizEnCours>,
     plan: Plan,
+    /// Carte affichée dans le plan de vol : VAC de Maya-Maya (sinon navigation).
+    carte_vac: bool,
     /// Incrémenté à chaque changement : déclenche la reconstruction de la page.
     rev: u32,
 }
+
+/// Image de la carte de navigation cliquable (ajout de points tournants).
+#[derive(Component)]
+struct CarteClic;
 
 /// Conteneur du contenu de la page (reconstruit).
 #[derive(Component)]
@@ -164,6 +175,8 @@ struct Donnees<'w> {
     opts: Res<'w, GameOptions>,
     sel: Res<'w, Selection>,
     am: Res<'w, ActiveMission>,
+    cartes: Res<'w, crate::carte_nav::Cartes>,
+    ecrans_etat: Res<'w, Ecrans>,
 }
 
 const ETATS: [AppState; 7] = [
@@ -184,13 +197,13 @@ pub(crate) struct ReconstructionPages;
 
 impl Plugin for ScreensPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Ecrans>().add_event::<Act>();
+        app.init_resource::<Ecrans>().init_resource::<crate::carte_nav::Cartes>().add_event::<Act>();
         for s in ETATS {
             app.add_systems(OnEnter(s), entrer);
         }
         app.add_systems(
             Update,
-            (dev_actes, echap, traiter_actes, reconstruire.in_set(ReconstructionPages)).chain().run_if(|s: Res<State<AppState>>| ETATS.contains(s.get())),
+            (dev_actes, echap, traiter_actes, clic_carte, preparer_cartes, reconstruire.in_set(ReconstructionPages)).chain().run_if(|s: Res<State<AppState>>| ETATS.contains(s.get())),
         );
     }
 }
@@ -352,7 +365,8 @@ fn traiter_actes(
             Act::PlanHeure(d) => ecrans.plan.heure = (ecrans.plan.heure as i64 + d as i64).clamp(6, 20) as u32,
             Act::PlanItineraire(d) => {
                 let v = &mut ecrans.plan.vol;
-                v.itineraire = wrap(v.itineraire, d, crate::plan_vol::ITINERAIRES.len());
+                let i = wrap(v.itineraire, d, crate::plan_vol::ITINERAIRES.len());
+                v.choisir_itineraire(i);
             }
             Act::PlanAltitude(d) => {
                 let v = &mut ecrans.plan.vol;
@@ -365,6 +379,13 @@ fn traiter_actes(
                 // Pas de 10 L ; le dernier cran fait le plein complet.
                 v.carburant_l = ((v.carburant_l / 10.0).round() * 10.0 + 10.0 * d as f32).clamp(20.0, cap);
             }
+            Act::RetirerPoint => ecrans.plan.vol.retirer_point(),
+            Act::EffacerRoute => {
+                let v = &mut ecrans.plan.vol;
+                v.route.clear();
+                v.itineraire = crate::plan_vol::ROUTE_LIBRE;
+            }
+            Act::OngletCarte(vac) => ecrans.carte_vac = vac,
             Act::PlanPassagers(d) => {
                 let v = &mut ecrans.plan.vol;
                 v.passagers = (v.passagers as i32 + d as i32).clamp(0, 3) as u32;
@@ -455,7 +476,7 @@ fn reconstruire(
             VueMissions::Briefing(i) => page_briefing(c, &f, &art, &d, i),
         },
         AppState::Debrief => page_debrief(c, &f, &d),
-        AppState::Planner => page_planifier(c, &f, &art, &d, ecrans.plan),
+        AppState::Planner => page_planifier(c, &f, &art, &d, ecrans.plan.clone()),
         AppState::Carnet => page_carnet(c, &f, &art, &d),
         AppState::Options => page_parametres(c, &f, &d),
         AppState::Selection => page_vol_libre(c, &f, &art, &d),
@@ -1263,11 +1284,11 @@ fn page_planifier(c: &mut ChildBuilder, f: &Fonts, art: &DashArt, d: &Donnees, p
         champ(k, "JOUR", &jour_txt, Some(Act::PlanJour(-1)), Some(Act::PlanJour(1)));
         champ(k, "HEURE", &format!("{:02}:00", plan.heure), Some(Act::PlanHeure(-1)), Some(Act::PlanHeure(1)));
         let vol = vol_du_plan(&plan, mission.is_some());
-        let (nom, nm) = crate::plan_vol::ITINERAIRES[vol.itineraire.min(crate::plan_vol::ITINERAIRES.len() - 1)];
+        let (nom, _) = crate::plan_vol::ITINERAIRES[vol.itineraire.min(crate::plan_vol::ITINERAIRES.len() - 1)];
         if mission.is_some() {
-            champ(k, "ITINÉRAIRE", &format!("{nom} · {nm:.0} NM (imposé par la mission)"), None, None);
+            champ(k, "ITINÉRAIRE", &format!("{nom} (imposé par la mission)"), None, None);
         } else {
-            champ(k, "ITINÉRAIRE", &format!("{nom} · {nm:.0} NM"), Some(Act::PlanItineraire(-1)), Some(Act::PlanItineraire(1)));
+            champ(k, "ITINÉRAIRE", nom, Some(Act::PlanItineraire(-1)), Some(Act::PlanItineraire(1)));
         }
         champ(k, "ALTITUDE", &format!("{:.0} ft", vol.altitude_ft), Some(Act::PlanAltitude(-1)), Some(Act::PlanAltitude(1)));
         champ(k, "CARBURANT", &format!("{:.0} L", vol.carburant_l), Some(Act::PlanCarburant(-1)), Some(Act::PlanCarburant(1)));
@@ -1283,6 +1304,27 @@ fn page_planifier(c: &mut ChildBuilder, f: &Fonts, art: &DashArt, d: &Donnees, p
         };
         text(k, &desc, f.r(14.0), MUTED);
     });
+
+    let vol = vol_du_plan(&plan, mission.is_some());
+    section(c, f, "CARTES", |k| {
+        ligne(k, |r| {
+            bouton(r, f, "Carte de navigation", act(Act::OngletCarte(false)), !d.ecrans_etat.carte_vac);
+            bouton(r, f, "Carte VAC Maya-Maya", act(Act::OngletCarte(true)), d.ecrans_etat.carte_vac);
+            if !d.ecrans_etat.carte_vac && mission.is_none() {
+                espace(r);
+                bouton(r, f, "Retirer le dernier point", act(Act::RetirerPoint), false);
+                bouton(r, f, "Effacer la route", act(Act::EffacerRoute), false);
+            }
+        });
+        if d.ecrans_etat.carte_vac {
+            carte_vac(k, f, &d.cartes);
+        } else {
+            carte_navigation(k, f, &d.cartes, mission.is_none());
+        }
+    });
+    if !d.ecrans_etat.carte_vac {
+        journal_navigation(c, f, &avion_du_plan(&d.backend, &plan).0, &vol);
+    }
 
     // Vérifications du plan de vol : le vol ne peut être planifié que si aucune ne bloque.
     let (calc, verifs) = verifier_plan(&d.backend, &plan);
@@ -1596,6 +1638,7 @@ fn dev_actes(mut frame: Local<u32>, mut acts: EventWriter<Act>) {
             "jour" => Act::PlanJour(n(1) as i8),
             "heure" => Act::PlanHeure(n(1) as i8),
             "itineraire" => Act::PlanItineraire(n(1) as i8),
+            "vac" => Act::OngletCarte(true),
             "altitude" => Act::PlanAltitude(n(1) as i8),
             "carburant" => Act::PlanCarburant(n(1) as i8),
             "passagers" => Act::PlanPassagers(n(1) as i8),
@@ -1608,4 +1651,201 @@ fn dev_actes(mut frame: Local<u32>, mut acts: EventWriter<Act>) {
         };
         acts.send(a);
     }
+}
+
+// ---------------------------------------------------------------------------
+// Plan de vol sur la carte : carte de navigation, journal, carte VAC.
+// ---------------------------------------------------------------------------
+/// Largeur d'affichage des cartes (px d'interface).
+const CARTE_L: f32 = 1100.0;
+
+/// Prépare les images des cartes (première ouverture) et y redessine la route.
+fn preparer_cartes(
+    state: Res<State<AppState>>,
+    ecrans: Res<Ecrans>,
+    backend: Res<net::Backend>,
+    mut cartes: ResMut<crate::carte_nav::Cartes>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    if *state.get() != AppState::Planner {
+        return;
+    }
+    let mission = avion_du_plan(&backend, &ecrans.plan).1;
+    let trace = vol_du_plan(&ecrans.plan, mission).trace();
+    cartes.mettre_a_jour(&mut images, &trace);
+}
+
+/// Clic sur la carte de navigation : nouveau point tournant (accroché au
+/// point de report le plus proche).
+fn clic_carte(
+    q: Query<(&Interaction, &bevy::ui::RelativeCursorPosition), (Changed<Interaction>, With<CarteClic>)>,
+    backend: Res<net::Backend>,
+    mut ecrans: ResMut<Ecrans>,
+) {
+    for (i, pos) in &q {
+        let Some(n) = pos.normalized else { continue };
+        if *i != Interaction::Pressed || !pos.mouse_over() || avion_du_plan(&backend, &ecrans.plan).1 {
+            continue;
+        }
+        let p = crate::carte_nav::NAV.depuis_frac(n);
+        ecrans.plan.vol.ajouter_point(p);
+        ecrans.rev += 1;
+    }
+}
+
+/// Image d'une carte et ses textes posés par-dessus.
+fn carte_avec_textes(k: &mut ChildBuilder, f: &Fonts, img: Handle<Image>, v: &crate::carte_nav::Vue, textes: Vec<crate::carte_nav::Etiquette>, cliquable: bool, largeur: f32) {
+    use crate::carte_nav::Style;
+    let h = largeur * v.h as f32 / v.w as f32;
+    let mut n = k.spawn((
+        Node { width: Val::Px(largeur), height: Val::Px(h), border: UiRect::all(Val::Px(2.0)), ..default() },
+        BorderColor(Color::srgb(0.1, 0.1, 0.12)),
+        ImageNode::new(img),
+    ));
+    if cliquable {
+        n.insert((Interaction::default(), bevy::ui::RelativeCursorPosition::default(), CarteClic));
+    }
+    n.with_children(|c| {
+        for e in textes {
+            let (col, taille, gras) = match e.style {
+                Style::Lieu => (Color::srgb(0.10, 0.10, 0.12), 14.0, true),
+                Style::Point => (Color::srgb(0.04, 0.16, 0.55), 12.0, true),
+                Style::Espace => (Color::srgb(0.04, 0.16, 0.55), 12.0, true),
+                Style::Interdit => (Color::srgb(0.75, 0.04, 0.04), 12.0, true),
+                Style::Aerodrome => (Color::srgb(0.55, 0.03, 0.38), 12.0, true),
+                Style::Balise => (Color::srgb(0.04, 0.16, 0.55), 11.0, false),
+                Style::Echelle => (Color::srgb(0.02, 0.02, 0.03), 11.0, true),
+            };
+            c.spawn((
+                Node { position_type: PositionType::Absolute, left: Val::Percent(e.pos.x * 100.0), top: Val::Percent(e.pos.y * 100.0), ..default() },
+                Text::new(e.texte),
+                if gras { f.b(taille) } else { f.r(taille) },
+                TextColor(col),
+            ));
+        }
+    });
+}
+
+fn carte_navigation(k: &mut ChildBuilder, f: &Fonts, cartes: &crate::carte_nav::Cartes, cliquable: bool) {
+    let v = crate::carte_nav::NAV;
+    text(
+        k,
+        &format!(
+            "Carte de navigation — région de Brazzaville, {:.0} × {:.0} km (nord en haut, quadrillage 0,05°). {}",
+            (v.e1 - v.e0) / 1000.0,
+            (v.n1 - v.n0) / 1000.0,
+            if cliquable { "Clique pour placer tes points tournants (accrochés aux points de report)." } else { "Route imposée par la mission." }
+        ),
+        f.r(14.0),
+        MUTED,
+    );
+    carte_avec_textes(k, f, cartes.nav.clone(), &v, crate::carte_nav::etiquettes_nav(), cliquable, CARTE_L);
+    text(
+        k,
+        "Légende : jaune = agglomération · trait rouge = route principale · tireté bleu = CTR · rouge hachuré = zone interdite · triangle bleu = point de report VFR · magenta = ta route.",
+        f.r(13.0),
+        MUTED,
+    );
+}
+
+/// Journal de navigation : une ligne par branche (comme le « log de nav » du pilote).
+fn journal_navigation(c: &mut ChildBuilder, f: &Fonts, code: &str, vol: &crate::plan_vol::PlanVol) {
+    let a = crate::plan_vol::AvionPlan::depuis(&crate::fleet::aircraft(code));
+    let j = crate::plan_vol::journal(vol, &a);
+    section(c, f, "JOURNAL DE NAVIGATION", |k| {
+        text(
+            k,
+            &format!(
+                "Vitesse propre {:.0} kt · vent {:03.0}° / {:.0} kt · déclinaison négligeable (< 1°) · consommation {:.0} L/h",
+                crate::plan_vol::CROISIERE_KT,
+                crate::plan_vol::VENT.0,
+                crate::plan_vol::VENT.1,
+                a.conso_croisiere()
+            ),
+            f.r(14.0),
+            MUTED,
+        );
+        if j.is_empty() {
+            text(k, "Tour de piste : pas de navigation. Choisis un itinéraire ou trace ta route sur la carte.", f.r(15.0), SOFT);
+            return;
+        }
+        let entetes = ["DE", "VERS", "Rv", "X", "Cm", "Vs", "DIST.", "TEMPS", "CARB."];
+        let largeurs = [190.0, 190.0, 60.0, 60.0, 60.0, 70.0, 80.0, 80.0, 70.0];
+        let ligne_tab = |k: &mut ChildBuilder, cols: Vec<String>, gras: bool, coul: Color| {
+            k.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(6.0), ..default() }).with_children(|r| {
+                for (t, w) in cols.iter().zip(largeurs) {
+                    r.spawn(Node { width: Val::Px(w), ..default() }).with_children(|c| text(c, t, if gras { f.b(13.0) } else { f.r(14.0) }, coul));
+                }
+            });
+        };
+        ligne_tab(k, entetes.iter().map(|s| s.to_string()).collect(), true, FAINT);
+        let (mut d, mut t, mut l) = (0.0, 0.0, 0.0);
+        for b in &j {
+            d += b.dist_nm;
+            t += b.temps_min;
+            l += b.carburant_l;
+            ligne_tab(
+                k,
+                vec![
+                    b.de.clone(),
+                    b.vers.clone(),
+                    format!("{:03.0}°", b.rv),
+                    if b.derive.abs() < 0.5 { "0°".into() } else { format!("{:+.0}°", b.derive) },
+                    format!("{:03.0}°", b.cm),
+                    format!("{:.0} kt", b.vs),
+                    format!("{:.1} NM", b.dist_nm),
+                    format!("{:.0} min", b.temps_min),
+                    format!("{:.1} L", b.carburant_l),
+                ],
+                false,
+                SOFT,
+            );
+        }
+        ligne_tab(
+            k,
+            vec!["TOTAL".into(), String::new(), String::new(), String::new(), String::new(), String::new(), format!("{d:.1} NM"), format!("{t:.0} min"), format!("{l:.1} L")],
+            true,
+            WHITE,
+        );
+        text(k, "Rv : route vraie · X : dérive (+ vent de la droite) · Cm : cap magnétique à afficher · Vs : vitesse sol.", f.r(13.0), MUTED);
+    });
+}
+
+/// Carte d'approche à vue de Maya-Maya et ses procédures (fictives, pour le jeu).
+fn carte_vac(k: &mut ChildBuilder, f: &Fonts, cartes: &crate::carte_nav::Cartes) {
+    text(
+        k,
+        "VAC FCBB Brazzaville Maya-Maya — altitude terrain 1047 ft · piste 05/23 3 300 × 45 m · TWR 118.70 · tour de piste main gauche en 05, main droite en 23, à 2050 ft QNH.",
+        f.r(14.0),
+        MUTED,
+    );
+    let v = crate::carte_nav::VAC;
+    carte_avec_textes(k, f, cartes.vac.clone(), &v, crate::carte_nav::etiquettes_vac(), false, 760.0);
+    let bloc = |k: &mut ChildBuilder, titre: &str, lignes: &[&str]| {
+        text(k, titre, f.b(15.0), GOLD);
+        for l in lignes {
+            ligne(k, |r| {
+                pill_dot(r, 8.0, GOLD);
+                text(r, l, f.r(14.0), SOFT);
+            });
+        }
+    };
+    bloc(k, "DÉPART", &[
+        "Piste 05 : montée dans l'axe jusqu'à 1 600 ft QNH (500 ft sol), puis virage à gauche.",
+        "Sorties : nord par MF (Mfilou) ou DR (Djiri), sud par DJ (pont du Djoué), à 2 500 ft QNH.",
+        "Transpondeur 7000, phares allumés, contact TWR 118.70 avant la sortie de la CTR.",
+    ]);
+    bloc(k, "ARRIVÉE", &[
+        "Contact TWR 118.70 à 10 NM. Entrée par MF ou DJ à 2 500 ft QNH, puis intégration vent arrière à 2 050 ft.",
+        "Vent arrière 05 au nord-ouest de la piste, étape de base, finale à 65 kt pleins volets.",
+        "Ne pas survoler le centre-ville sous 2 050 ft ni la rive de la RDC.",
+    ]);
+    bloc(k, "URGENCES", &[
+        "Panne moteur au décollage sous 700 ft sol : pas de demi-tour — atterrir droit devant, à ±30° de l'axe.",
+        "Panne moteur en vol : 68 kt (finesse max), chercher la piste ou un champ dégagé, check-list redémarrage.",
+        "Panne radio : transpondeur 7600, intégration vent arrière, surveiller les signaux lumineux de la tour.",
+        "Feu moteur : mixture étouffoir, robinet carburant fermé, master coupé, descente rapide et atterrissage.",
+        "Détresse : transpondeur 7700, MAYDAY sur 118.70 ou 121.50.",
+    ]);
+    text(k, "Procédures et codes de points fictifs, conçus pour l'entraînement dans le jeu : ne pas utiliser pour un vol réel.", f.b(13.0), RED);
 }

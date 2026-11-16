@@ -46,6 +46,8 @@ pub(crate) fn update_hud(
     clock: Res<GameClock>,
     ils: Res<Ils>,
     sel: Res<pages::Selection>,
+    route: Res<crate::plan_vol::RouteActive>,
+    sim: Res<crate::flight::Sim>,
     mut q: Query<&mut Text, With<HudText>>,
 ) {
     let v = |n: &str| vars.get(n);
@@ -86,6 +88,16 @@ ILS       LOC {:+.1}  GS {:+.1}  dist {:.1} km", ils.dev_loc, ils.dev_gs, ils.di
 Vol       {} · {}", sel.chosen_aircraft, sel.chosen_scenario)
     } else {
         String::new()
+    };
+    // Navigation : prochain point de la route déposée (cap magnétique, distance, temps).
+    let p = sim.0.state.position;
+    let nav_line = match route.guidage([p.x, p.y]) {
+        Some((nom, rv, d)) => {
+            let kt = v("avion.vitesse_air").max(40.0) as f32;
+            let cm = (rv - crate::plan_vol::DECLINAISON_DEG).rem_euclid(360.0);
+            format!("\nVers      {nom}\n          Rm {cm:03.0}°  {d:.1} NM  {:.0} min", d / kt * 60.0)
+        }
+        None => String::new(),
     };
     let wind_line = format!("
 Vent      {:03.0}° {:.0} kt", v("meteo.vent_direction"), v("meteo.vent_vitesse"));
@@ -147,7 +159,7 @@ Volets    {:>5.0} %
 Train     {}
 Frein P.  {}
 Poser     {}
-{}{}{}{}{}{}{}{}{}{}
+{}{}{}{}{}{}{}{}{}{}{}
 
 Échap : pause  ·  commandes : Options",
         hh,
@@ -167,6 +179,7 @@ Poser     {}
         etat,
         ils_line,
         vol_line,
+        nav_line,
         wind_line,
         fuel_line,
         moteur_line,

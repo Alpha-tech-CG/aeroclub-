@@ -18,7 +18,7 @@ use bevy::prelude::*;
 use crate::camera::ChaseCam;
 use crate::world::{terrain_mesh_height, GameClock};
 
-static ROUTES: &[u8] = include_bytes!("../../../assets/regions/brazzaville/routes.bin");
+pub(crate) static ROUTES: &[u8] = include_bytes!("../../../assets/regions/brazzaville/routes.bin");
 
 /// Véhicules au maximum (heure de pointe).
 const N_MAX: usize = 1500;

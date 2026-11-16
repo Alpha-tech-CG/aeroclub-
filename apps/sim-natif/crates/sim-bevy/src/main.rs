@@ -52,6 +52,7 @@ mod prevol;
 mod carburant;
 mod instructeur;
 mod plan_vol;
+mod carte_nav;
 mod materiaux;
 mod sol_detail;
 mod render;
@@ -127,6 +128,7 @@ fn main() {
         .insert_resource(Landing::default())
         .insert_resource(Ils::default())
         .init_resource::<instruments::Avionique>()
+        .insert_resource(plan_vol::RouteActive::depuis_env())
         // Pas de simulation fixe (physique indépendante de la fréquence d'image).
         .insert_resource(Time::<Fixed>::from_hz(SIM_HZ))
         .init_resource::<FlightPose>()
@@ -186,6 +188,7 @@ fn main() {
                     update_attitude,
                     update_nav_lights,
                     update_papi,
+                    plan_vol::suivre_route,
                     update_hud,
                 )
                     .chain(),

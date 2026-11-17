@@ -36,7 +36,7 @@ impl Plugin for SalleCoursPlugin {
         app.init_resource::<Cours>()
             .add_systems(OnEnter(AppState::Cours), entrer)
             .add_systems(OnExit(AppState::Cours), sortir)
-            .add_systems(Update, (cadrer, maj_cours, maj_ui, maj_tableau, animer).run_if(in_state(AppState::Cours)));
+            .add_systems(Update, (cadrer, maj_cours, maj_ui, maj_tableau, maj_etiquettes, animer).run_if(in_state(AppState::Cours)));
     }
 }
 
@@ -51,18 +51,13 @@ struct Slide {
     anim: Option<Anim>,
 }
 
-/// Animation dessinée au tableau pour un sujet qui se comprend mieux en image.
-#[derive(Clone, Copy, PartialEq)]
-enum Anim {
-    /// Aile en coupe, filets d'air, incidence qui monte jusqu'au décrochage.
-    Portance,
-    /// Les trois axes : tangage (vue de côté), roulis (vue arrière), lacet (vue de dessus).
-    Axes,
-    /// Virage : l'inclinaison bascule la portance ; composantes verticale et horizontale.
-    Virage,
-    /// Circuit de piste vu de dessus, un avion fait le tour.
-    Circuit,
-}
+// Illustrations du tableau (une image par diapo) : catalogue, dessins, étiquettes.
+mod illus;
+use illus::{Ali, Anim};
+
+/// Taille d'affichage de l'illustration sur le tableau (px d'interface).
+const IMG_W: f32 = 540.0;
+const IMG_H: f32 = IMG_W * BH as f32 / BW as f32;
 
 #[derive(Resource, Default)]
 struct Cours {
@@ -75,6 +70,10 @@ struct Cours {
     parle: Option<usize>,
     /// Image redessinée pour l'animation au tableau.
     board: Handle<Image>,
+    /// Diapo dont l'illustration fixe est déjà dessinée (pas besoin de redessiner).
+    dessine: Option<usize>,
+    /// Diapo dont les étiquettes sont posées.
+    etiq: Option<usize>,
     voix: Option<Mutex<std::process::ChildStdin>>,
     voix_essayee: bool,
 }
@@ -1965,9 +1964,12 @@ struct UiSousTitre;
 /// Panneau de texte de la diapo (visible sauf sur une diapo animée).
 #[derive(Component)]
 struct PanneauDiapo;
-/// Panneau image de l'animation au tableau (visible sur une diapo animée).
+/// Illustration de la diapo, à droite du texte (masquée si la diapo n'en a pas).
 #[derive(Component)]
 struct PanneauAnim;
+/// Étiquette (texte) posée sur l'illustration.
+#[derive(Component)]
+struct Etiquette;
 
 // ---------------------------------------------------------------------------
 // Construction de la salle.
@@ -2060,7 +2062,7 @@ fn entrer(
     // directe (dev) ; sinon la première.
     let code_env = std::env::var("ACADEMIE_LECON").ok();
     let lecon = choisi.0.as_deref().or(code_env.as_deref()).and_then(|code| lessons.iter().find(|l| l.code == code)).or_else(|| lessons.first());
-    let slides = match lecon {
+    let mut slides = match lecon {
         // Leçon avec des diapos écrites à la main, sinon découpage du texte.
         Some(l) => slides_lecon(&l.code).unwrap_or_else(|| {
             let contenu = l.content.as_deref().or(l.summary.as_deref()).unwrap_or("");
@@ -2068,7 +2070,15 @@ fn entrer(
         }),
         None => construire_slides("Cours", "THÉORIE", "Choisis une leçon dans la formation pour la suivre en salle."),
     };
+    // Une image par diapo pour les leçons illustrées (les animations déjà posées restent).
+    if let Some(images_lecon) = lecon.and_then(|l| illus::illustrations(&l.code)) {
+        for (s, a) in slides.iter_mut().zip(images_lecon) {
+            s.anim.get_or_insert(a);
+        }
+    }
     cours.slides = slides;
+    cours.dessine = None;
+    cours.etiq = None;
     // `ACADEMIE_COURS_DIAPO=n` : démarre sur la diapo n (captures, dev).
     cours.idx = std::env::var("ACADEMIE_COURS_DIAPO").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(0).min(cours.slides.len().saturating_sub(1));
     cours.t = 0.0;
@@ -2150,20 +2160,21 @@ fn entrer(
         }
     });
 
-    // --- Interface : le cours sur le tableau (texte OU animation), sous-titres, aide. ---
+    // --- Interface : le cours sur le tableau (texte + illustration), sous-titres, aide. ---
     let police = |t: f32| TextFont { font: fonts.ui.clone(), font_size: t, ..default() };
-    // Panneau de texte, posé sur le tableau (caméra fixe, cadrée sur le tableau).
+    // Panneau posé sur le tableau (caméra fixe, cadrée dessus) : compteur, titre,
+    // puis les puces à gauche et l'illustration de la diapo à droite.
     commands
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
-                top: Val::Px(150.0),
+                top: Val::Px(140.0),
                 left: Val::Percent(50.0),
-                margin: UiRect::left(Val::Px(-340.0)),
-                width: Val::Px(680.0),
-                padding: UiRect::all(Val::Px(20.0)),
+                margin: UiRect::left(Val::Px(-450.0)),
+                width: Val::Px(900.0),
+                padding: UiRect::all(Val::Px(16.0)),
                 flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(12.0),
+                row_gap: Val::Px(8.0),
                 border: UiRect::all(Val::Px(2.0)),
                 ..default()
             },
@@ -2174,27 +2185,32 @@ fn entrer(
         ))
         .with_children(|r| {
             r.spawn((Text::new(""), police(13.0), TextColor(Color::srgb(0.30, 0.45, 0.70)), UiCompteur));
-            r.spawn((Text::new(""), police(29.0), TextColor(Color::srgb(0.08, 0.10, 0.14)), UiTitre));
-            r.spawn((Text::new(""), police(19.0), TextColor(Color::srgb(0.16, 0.18, 0.22)), UiPuces));
+            r.spawn((Text::new(""), police(27.0), TextColor(Color::srgb(0.08, 0.10, 0.14)), UiTitre));
+            r.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(18.0), align_items: AlignItems::FlexStart, ..default() }).with_children(|ligne| {
+                ligne.spawn((
+                    Text::new(""),
+                    police(17.0),
+                    TextColor(Color::srgb(0.16, 0.18, 0.22)),
+                    Node { flex_grow: 1.0, flex_basis: Val::Px(0.0), min_width: Val::Px(0.0), ..default() },
+                    UiPuces,
+                ));
+                // Illustration (image redessinée), masquée si la diapo n'en a pas ;
+                // ses étiquettes sont des enfants posés par-dessus.
+                ligne.spawn((
+                    Node {
+                        width: Val::Px(IMG_W),
+                        height: Val::Px(IMG_H),
+                        flex_shrink: 0.0,
+                        border: UiRect::all(Val::Px(1.0)),
+                        display: Display::None,
+                        ..default()
+                    },
+                    BorderColor(Color::srgb(0.70, 0.72, 0.76)),
+                    ImageNode::new(cours.board.clone()),
+                    PanneauAnim,
+                ));
+            });
         });
-    // Panneau animation (image redessinée chaque image), même emplacement, caché par défaut.
-    commands.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            top: Val::Px(150.0),
-            left: Val::Percent(50.0),
-            margin: UiRect::left(Val::Px(-340.0)),
-            width: Val::Px(680.0),
-            height: Val::Px(348.0),
-            border: UiRect::all(Val::Px(2.0)),
-            ..default()
-        },
-        BorderColor(Color::srgb(0.10, 0.10, 0.12)),
-        ImageNode::new(cours.board.clone()),
-        Visibility::Hidden,
-        StateScoped(AppState::Cours),
-        PanneauAnim,
-    ));
     // Sous-titres.
     commands
         .spawn((
@@ -2328,30 +2344,77 @@ fn cadrer(mut cam: Query<(&mut Transform, Option<&mut Projection>), With<ChaseCa
 
 /// Bascule tableau texte / animation, et redessine l'animation au fil du temps.
 #[allow(clippy::type_complexity)]
-fn maj_tableau(
-    time: Res<Time>,
-    cours: Res<Cours>,
-    mut images: ResMut<Assets<Image>>,
-    mut diapo_vis: Query<&mut Visibility, (With<PanneauDiapo>, Without<PanneauAnim>)>,
-    mut anim_vis: Query<&mut Visibility, (With<PanneauAnim>, Without<PanneauDiapo>)>,
-) {
+/// Montre l'illustration de la diapo à côté du texte et la redessine : à chaque
+/// image si elle est animée, une seule fois si elle est fixe.
+fn maj_tableau(time: Res<Time>, mut cours: ResMut<Cours>, mut images: ResMut<Assets<Image>>, mut panneau: Query<&mut Node, With<PanneauAnim>>) {
     let anim = cours.slide().and_then(|s| s.anim);
-    for mut v in &mut diapo_vis {
-        v.set_if_neq(if anim.is_some() { Visibility::Hidden } else { Visibility::Inherited });
-    }
-    for mut v in &mut anim_vis {
-        v.set_if_neq(if anim.is_some() { Visibility::Inherited } else { Visibility::Hidden });
-    }
-    if let Some(a) = anim {
-        if let Some(img) = images.get_mut(&cours.board) {
-            img.data = match a {
-                Anim::Portance => dessiner_portance(time.elapsed_secs()),
-                Anim::Axes => dessiner_axes(time.elapsed_secs()),
-                Anim::Virage => dessiner_virage(time.elapsed_secs()),
-                Anim::Circuit => dessiner_circuit(time.elapsed_secs()),
-            };
+    let affichage = if anim.is_some() { Display::Flex } else { Display::None };
+    for mut n in &mut panneau {
+        if n.display != affichage {
+            n.display = affichage;
         }
     }
+    let Some(a) = anim else { return };
+    let idx = cours.idx;
+    if !illus::anime(a) && cours.dessine == Some(idx) {
+        return;
+    }
+    if let Some(img) = images.get_mut(&cours.board) {
+        img.data = illus::dessiner(a, time.elapsed_secs());
+    }
+    cours.dessine = Some(idx);
+}
+
+/// Pose les étiquettes (texte) de l'illustration quand la diapo change.
+fn maj_etiquettes(
+    mut commands: Commands,
+    mut cours: ResMut<Cours>,
+    fonts: Res<UiFonts>,
+    panneau: Query<Entity, With<PanneauAnim>>,
+    anciennes: Query<Entity, With<Etiquette>>,
+) {
+    if cours.etiq == Some(cours.idx) {
+        return;
+    }
+    let Ok(parent) = panneau.get_single() else { return };
+    for e in &anciennes {
+        commands.entity(e).despawn_recursive();
+    }
+    cours.etiq = Some(cours.idx);
+    let Some(a) = cours.slide().and_then(|s| s.anim) else { return };
+    let k = IMG_W / BW as f32;
+    commands.entity(parent).with_children(|p| {
+        for e in illus::etiquettes(a) {
+            // Boîte transparente large (le texte ne passe pas à la ligne) qui place
+            // le texte à gauche, au centre ou à droite du point.
+            const L: f32 = 520.0;
+            let (gauche, justif) = match e.ali {
+                Ali::G => (e.p.x * k, JustifyContent::FlexStart),
+                Ali::C => (e.p.x * k - L / 2.0, JustifyContent::Center),
+                Ali::D => (e.p.x * k - L, JustifyContent::FlexEnd),
+            };
+            p.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(gauche),
+                    top: Val::Px(e.p.y * k - 9.0),
+                    width: Val::Px(L),
+                    justify_content: justif,
+                    ..default()
+                },
+                Etiquette,
+            ))
+            .with_children(|q| {
+                q.spawn((
+                    Text::new(e.txt),
+                    TextFont { font: fonts.ui.clone(), font_size: 11.0, ..default() },
+                    TextColor(Color::srgb(e.col[0], e.col[1], e.col[2])),
+                    Node { padding: UiRect::axes(Val::Px(4.0), Val::Px(1.0)), ..default() },
+                    BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.85)),
+                ));
+            });
+        }
+    });
 }
 
 /// Animation « portance / décrochage » : aile en coupe, filets d'air, incidence
@@ -2666,6 +2729,32 @@ mod tests {
         assert!(s.len() >= 3);
         assert_eq!(s[0].titre, "Portance");
         assert!(duree(&s[0]) >= 4.0);
+    }
+
+    /// Toutes les leçons écrites à la main.
+    const LECONS: &[&str] = &[
+        "comm-radio", "aero-portance", "cell-structure", "cell-commandes", "cell-contraintes", "inst-bord", "sys-electrique", "sys-moteur",
+        "pil-trajectoires", "pil-virage", "pil-effets", "pil-decollage", "pil-atterrissage", "pil-aerodrome", "pil-espace", "nav-cartes",
+        "nav-principes", "nav-methodes", "nav-radio", "meteo-atmosphere", "meteo-nuages", "meteo-fronts", "meteo-info", "av-decrochage",
+        "av-performances", "av-centrage", "av-moteur-reduit", "av-situations", "av-urgences", "av-securite", "inst-cadre",
+        "lic-europeennes", "fh-physiologie", "fh-perception", "fh-performances",
+    ];
+
+    #[test]
+    fn illustrations_une_par_diapo_et_dessinables() {
+        for code in LECONS {
+            let s = slides_lecon(code).unwrap_or_else(|| panic!("leçon sans diapos : {code}"));
+            let Some(images) = illus::illustrations(code) else { continue };
+            assert_eq!(images.len(), s.len(), "{code} : une illustration par diapo");
+            for (i, a) in images.into_iter().enumerate() {
+                for tm in [0.0, 1.7, 5.3] {
+                    assert_eq!(illus::dessiner(a, tm).len(), (BW * BH * 4) as usize, "{code} diapo {i}");
+                }
+                for e in illus::etiquettes(a) {
+                    assert!(!e.txt.is_empty() && e.p.x.is_finite() && e.p.y.is_finite(), "{code} diapo {i}");
+                }
+            }
+        }
     }
 
     #[test]

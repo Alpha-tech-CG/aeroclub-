@@ -1,0 +1,3132 @@
+//! Illustrations du tableau de la salle de cours : une image par diapo, qui
+//! montre ce que dit le texte (l'avion avec la pièce dont on parle, un
+//! instrument, un schéma, un graphique…). Dessin au pixel avec `Toile`, animé
+//! ou fixe. `Toile` ne sait pas écrire : les mots sont des étiquettes en texte
+//! d'interface posées par-dessus l'image (`etiquettes`). Tous les dessins sont
+//! faits ici à partir de formes simples : aucune figure tirée d'un manuel.
+
+use bevy::prelude::*;
+
+use super::{fleche, pr, BH, BW};
+use crate::carte_nav::Toile;
+
+// ---------------------------------------------------------------------------
+// Catalogue.
+// ---------------------------------------------------------------------------
+
+/// Ce que montre le tableau sur une diapo.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Anim {
+    /// Aile en coupe, filets d'air, incidence qui monte jusqu'au décrochage.
+    Portance,
+    /// Les trois axes : tangage (côté), roulis (arrière), lacet (dessus).
+    Axes,
+    /// Virage : la portance bascule ; parts verticale et horizontale.
+    Virage,
+    /// Circuit de piste vu de dessus, un avion fait le tour.
+    Circuit,
+    /// L'avion entier, une partie surlignée.
+    Avion(Vue, Partie),
+    /// Structure d'une aile : longerons, nervures, revêtement.
+    StructureAile,
+    /// Train tricycle et train classique.
+    Trains,
+    /// Roue : pneu, frein à disque, amortisseur ; pédale de frein.
+    Roue,
+    /// Poste de pilotage : tableau de bord, manches, gaz, palonniers.
+    Cockpit,
+    /// Commande du pilote (gauche) et réponse de l'avion (droite).
+    Manche(Axe),
+    /// Une gouverne braquée crée une force loin du centre de gravité.
+    GouverneForce,
+    /// Volet qui sort : plus de portance et de traînée.
+    Volets,
+    /// Compensateur : le tab retient la gouverne.
+    Trim,
+    /// Lacet inverse : l'aile qui monte traîne plus.
+    LacetInverse,
+    /// L'aile fléchit sous la charge.
+    AileFlexion,
+    /// Palier (n = 1) et virage à 60° (n = 2).
+    FacteurCharge,
+    /// Facteurs de charge limites des catégories.
+    Categories,
+    /// Charge / déformation : élastique, permanent, rupture.
+    Elastique,
+    /// Diagramme vitesse / facteur de charge ; `true` : Va mise en avant.
+    DomaineVol(bool),
+    /// Cycles de charge et fissure de fatigue.
+    Fatigue,
+    /// Les efforts au fil d'un vol.
+    ProfilVol,
+    /// Portance, poids, traction, traînée.
+    QuatreForces,
+    /// Profil d'aile légendé.
+    Profil,
+    /// Dépression dessus, surpression dessous.
+    Pression,
+    /// Résultante aérodynamique ; `true` : décomposée en portance et traînée.
+    Resultante(bool),
+    /// Tourbillons marginaux (vue arrière).
+    Tourbillons,
+    /// Tourbillons gênés près du sol.
+    EffetSol,
+    /// Tourbillons derrière un gros avion.
+    Sillage,
+    /// Tableau de bord ; `true` : l'équipement minimum VFR mis en avant.
+    Tableau(bool),
+    /// Tube Pitot, prise statique et instruments reliés.
+    PitotStatique,
+    /// Un instrument en grand.
+    Instrument(Instr),
+    /// QFE, QNH, 1013 : trois références de hauteur.
+    Calages,
+    /// Rotor de gyroscope : son axe reste fixe.
+    Gyro,
+    /// Écran de pilotage (EFIS).
+    Efis,
+    /// Circuit électrique, une partie mise en avant.
+    Electrique(Elec),
+    /// Cycle à quatre temps.
+    Moteur4T,
+    /// Hélice qui tourne ; petit et grand pas.
+    Helice,
+    /// Circuit carburant ; `true` : la purge (eau au fond du réservoir).
+    Carburant(bool),
+    /// Deux magnétos, deux bougies par cylindre.
+    Allumage,
+    /// Carburateur ; `true` : givrage et réchauffage.
+    Carburateur(bool),
+    /// Ailettes de refroidissement et circuit d'huile.
+    Refroidissement,
+    /// Compte-tours, pression et température d'huile.
+    ParamMoteur,
+    // --- Phase 2 : pilotage de base. ---
+    /// Montée, palier, descente sur un même vol.
+    Trajectoires,
+    /// Assiette, trajectoire et incidence.
+    AssietteIncidence,
+    /// Peu d'incidence = vite ; beaucoup = lentement.
+    IncidenceVitesse,
+    /// Une phase de vol : assiette, puissance, altimètre, variomètre.
+    Vol(PhaseVol),
+    /// Finesse : distance parcourue pour une hauteur perdue.
+    Finesse,
+    /// Virage vu de dessus : l'avion décrit un cercle.
+    VirageDessus,
+    /// Rayon de virage selon la vitesse.
+    RayonVirage,
+    /// Vitesse de décrochage selon l'inclinaison.
+    DecrochageVirage,
+    /// Bille au centre, dérapage, glissade.
+    Bille3,
+    /// Roulis induit par le lacet.
+    RoulisInduit,
+    /// Stabilité de route (girouette) et effet dièdre.
+    Stabilite,
+    /// Souffle de l'hélice sur la dérive.
+    EffetsMoteur,
+    /// Roulement, rotation, montée.
+    Decollage,
+    /// La piste vue de dessus (alignement, tenue d'axe, vent de travers).
+    PisteDessus(ScenePiste),
+    /// Ce qui allonge la distance de décollage.
+    DistanceDecollage,
+    /// Plan d'approche et point d'aboutissement.
+    Approche,
+    /// Trop haut, sur le plan, trop bas.
+    PlanCorrection,
+    /// Arrondi et poser.
+    Arrondi,
+    /// Remise de gaz et gradient de vent.
+    RemiseGaz,
+    /// L'aérodrome vu de dessus.
+    Aerodrome,
+    /// Contrôlé (la tour) ou non contrôlé (auto-information).
+    Tour,
+    /// Numéro de piste, QFU, manche à air.
+    PisteQfu,
+    /// S'intégrer dans le circuit.
+    Integration,
+    /// Les feux PAPI.
+    Papi,
+    /// Carte d'aérodrome (VAC) simplifiée.
+    CarteVac,
+    /// Découpage de l'espace aérien.
+    Espaces,
+    /// Minima VMC : distances aux nuages, visibilité.
+    Vmc,
+    /// Contrôle, information, alerte.
+    Services,
+    /// Hauteurs minimales de survol.
+    Survol,
+    /// De face, chacun dégage par la droite.
+    Priorites,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum PhaseVol {
+    Palier,
+    Montee,
+    Descente,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum ScenePiste {
+    Alignement,
+    Axe,
+    VentTravers,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Vue {
+    Dessus,
+    Profil,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Partie {
+    Tout,
+    Fuselage,
+    Empennages,
+    Gouvernes,
+    Moteur,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Axe {
+    Tangage,
+    Roulis,
+    Lacet,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Instr {
+    Anemo,
+    Arcs,
+    Alti,
+    Vario,
+    Compas,
+    HorizonCap,
+    Bille,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Elec {
+    Tout,
+    Alternateur,
+    Batterie,
+    Consommateurs,
+    Distribution,
+    Mesure,
+    Panne,
+}
+
+/// Illustration de chaque diapo d'une leçon, dans l'ordre des diapos.
+pub(super) fn illustrations(code: &str) -> Option<Vec<Anim>> {
+    use Anim::*;
+    Some(match code {
+        "cell-structure" => vec![
+            Avion(Vue::Profil, Partie::Tout),
+            StructureAile,
+            Avion(Vue::Profil, Partie::Fuselage),
+            Avion(Vue::Profil, Partie::Empennages),
+            Trains,
+            Roue,
+            Cockpit,
+            Avion(Vue::Profil, Partie::Tout),
+        ],
+        "cell-commandes" => vec![
+            Avion(Vue::Dessus, Partie::Gouvernes),
+            Axes,
+            Manche(Axe::Tangage),
+            Manche(Axe::Roulis),
+            Manche(Axe::Lacet),
+            GouverneForce,
+            Volets,
+            Trim,
+            LacetInverse,
+            Avion(Vue::Dessus, Partie::Gouvernes),
+        ],
+        "cell-contraintes" => vec![AileFlexion, FacteurCharge, Categories, Elastique, DomaineVol(false), DomaineVol(true), Fatigue, ProfilVol, DomaineVol(false)],
+        "aero-portance" => vec![
+            QuatreForces,
+            Profil,
+            Portance,
+            Pression,
+            Resultante(false),
+            Portance,
+            Resultante(true),
+            Tourbillons,
+            EffetSol,
+            Sillage,
+            Portance,
+            FacteurCharge,
+            QuatreForces,
+        ],
+        "inst-bord" => vec![
+            Tableau(false),
+            Tableau(true),
+            PitotStatique,
+            Instrument(Instr::Anemo),
+            Instrument(Instr::Arcs),
+            Instrument(Instr::Alti),
+            Calages,
+            Instrument(Instr::Vario),
+            Instrument(Instr::Compas),
+            Gyro,
+            Instrument(Instr::HorizonCap),
+            Instrument(Instr::Bille),
+            Efis,
+            Tableau(false),
+        ],
+        "sys-electrique" => vec![
+            Electrique(Elec::Tout),
+            Electrique(Elec::Alternateur),
+            Electrique(Elec::Batterie),
+            Electrique(Elec::Consommateurs),
+            Electrique(Elec::Distribution),
+            Electrique(Elec::Mesure),
+            Electrique(Elec::Panne),
+            Electrique(Elec::Tout),
+        ],
+        "sys-moteur" => vec![
+            Avion(Vue::Profil, Partie::Moteur),
+            Moteur4T,
+            Helice,
+            Carburant(false),
+            Carburant(true),
+            Allumage,
+            Carburateur(false),
+            Carburateur(true),
+            Refroidissement,
+            ParamMoteur,
+            Moteur4T,
+        ],
+        // --- Phase 2 ---
+        "pil-trajectoires" => vec![
+            Trajectoires,
+            AssietteIncidence,
+            IncidenceVitesse,
+            QuatreForces,
+            Vol(PhaseVol::Palier),
+            Vol(PhaseVol::Montee),
+            Vol(PhaseVol::Descente),
+            Finesse,
+            Trajectoires,
+        ],
+        "pil-virage" => vec![VirageDessus, Virage, Virage, RayonVirage, FacteurCharge, DecrochageVirage, Bille3, VirageDessus],
+        "pil-effets" => vec![Avion(Vue::Dessus, Partie::Gouvernes), LacetInverse, RoulisInduit, Stabilite, EffetsMoteur, Manche(Axe::Lacet), EffetsMoteur],
+        "pil-decollage" => vec![
+            Decollage,
+            PisteDessus(ScenePiste::Alignement),
+            ParamMoteur,
+            PisteDessus(ScenePiste::Axe),
+            Decollage,
+            Vol(PhaseVol::Montee),
+            DistanceDecollage,
+            Decollage,
+        ],
+        "pil-atterrissage" => vec![Approche, Approche, PlanCorrection, PisteDessus(ScenePiste::VentTravers), Arrondi, EffetSol, RemiseGaz, Approche],
+        "pil-aerodrome" => vec![Aerodrome, Tour, PisteQfu, Circuit, Integration, Papi, CarteVac, Aerodrome],
+        "pil-espace" => vec![Espaces, Vmc, Espaces, Services, Survol, Priorites, Espaces],
+        _ => return None,
+    })
+}
+
+/// Faut-il redessiner l'image à chaque image (animation) ? Sinon une seule fois.
+pub(super) fn anime(a: Anim) -> bool {
+    use Anim::*;
+    !matches!(
+        a,
+        Avion(Vue::Dessus, _)
+            | Avion(_, Partie::Tout | Partie::Fuselage | Partie::Moteur)
+            | StructureAile
+            | Trains
+            | Roue
+            | Cockpit
+            | GouverneForce
+            | Trim
+            | FacteurCharge
+            | Categories
+            | Elastique
+            | DomaineVol(_)
+            | QuatreForces
+            | Profil
+            | Pression
+            | Resultante(_)
+            | Tableau(_)
+            | PitotStatique
+            | Calages
+            | ParamMoteur
+            | Trajectoires
+            | AssietteIncidence
+            | IncidenceVitesse
+            | Finesse
+            | RayonVirage
+            | DecrochageVirage
+            | Bille3
+            | RoulisInduit
+            | Stabilite
+            | Decollage
+            | PisteDessus(ScenePiste::Alignement)
+            | DistanceDecollage
+            | PlanCorrection
+            | Arrondi
+            | RemiseGaz
+            | Aerodrome
+            | PisteQfu
+            | Papi
+            | CarteVac
+            | Espaces
+            | Vmc
+            | Services
+            | Survol
+    )
+}
+
+/// Dessine l'illustration au temps `tm` (s) : octets RGBA de `BW` × `BH`.
+pub(super) fn dessiner(a: Anim, tm: f32) -> Vec<u8> {
+    use Anim::*;
+    match a {
+        Portance => return super::dessiner_portance(tm),
+        Axes => return super::dessiner_axes(tm),
+        Virage => return super::dessiner_virage(tm),
+        Circuit => return super::dessiner_circuit(tm),
+        _ => {}
+    }
+    let mut t = Toile::new(BW, BH);
+    t.tout(FOND);
+    let t = &mut t;
+    match a {
+        Avion(vue, partie) => d_avion(t, tm, vue, partie),
+        StructureAile => d_structure_aile(t),
+        Trains => d_trains(t),
+        Roue => d_roue(t),
+        Cockpit => d_cockpit(t),
+        Manche(axe) => d_manche(t, tm, axe),
+        GouverneForce => d_gouverne_force(t),
+        Volets => d_volets(t, tm),
+        Trim => d_trim(t),
+        LacetInverse => d_lacet_inverse(t, tm),
+        AileFlexion => d_aile_flexion(t, tm),
+        FacteurCharge => d_facteur_charge(t),
+        Categories => d_categories(t),
+        Elastique => d_elastique(t),
+        DomaineVol(va) => d_domaine(t, va),
+        Fatigue => d_fatigue(t, tm),
+        ProfilVol => d_profil_vol(t, tm),
+        QuatreForces => d_quatre_forces(t),
+        Profil => d_profil(t),
+        Pression => d_pression(t),
+        Resultante(dec) => d_resultante(t, dec),
+        Tourbillons => d_tourbillons(t, tm),
+        EffetSol => d_effet_sol(t, tm),
+        Sillage => d_sillage(t, tm),
+        Tableau(mini) => d_tableau(t, mini),
+        PitotStatique => d_pitot(t),
+        Instrument(i) => d_instrument(t, tm, i),
+        Calages => d_calages(t),
+        Gyro => d_gyro(t, tm),
+        Efis => d_efis(t, tm),
+        Electrique(f) => d_electrique(t, tm, f),
+        Moteur4T => d_moteur4t(t, tm),
+        Helice => d_helice(t, tm),
+        Carburant(purge) => {
+            if purge {
+                d_purge(t, tm)
+            } else {
+                d_carburant(t, tm)
+            }
+        }
+        Allumage => d_allumage(t, tm),
+        Carburateur(givre) => d_carburateur(t, tm, givre),
+        Refroidissement => d_refroidissement(t, tm),
+        ParamMoteur => d_param_moteur(t),
+        Trajectoires => d_trajectoires(t),
+        AssietteIncidence => d_assiette(t),
+        IncidenceVitesse => d_incidence_vitesse(t),
+        Vol(ph) => d_vol(t, tm, ph),
+        Finesse => d_finesse(t),
+        VirageDessus => d_virage_dessus(t, tm),
+        RayonVirage => d_rayon(t),
+        DecrochageVirage => d_decrochage_virage(t),
+        Bille3 => d_bille3(t),
+        RoulisInduit => d_roulis_induit(t),
+        Stabilite => d_stabilite(t),
+        EffetsMoteur => d_effets_moteur(t, tm),
+        Decollage => d_decollage(t),
+        PisteDessus(s) => d_piste_dessus(t, tm, s),
+        DistanceDecollage => d_distance_decollage(t),
+        Approche => d_approche(t, tm),
+        PlanCorrection => d_plan_correction(t),
+        Arrondi => d_arrondi(t),
+        RemiseGaz => d_remise_gaz(t),
+        Aerodrome => d_aerodrome(t),
+        Tour => d_tour(t, tm),
+        PisteQfu => d_piste_qfu(t),
+        Integration => d_integration(t, tm),
+        Papi => d_papi(t),
+        CarteVac => d_carte_vac(t),
+        Espaces => d_espaces(t),
+        Vmc => d_vmc(t),
+        Services => d_services(t),
+        Survol => d_survol(t),
+        Priorites => d_priorites(t, tm),
+        Portance | Axes | Virage | Circuit => {}
+    }
+    t.octets()
+}
+
+// ---------------------------------------------------------------------------
+// Étiquettes (texte posé par-dessus l'image, en coordonnées de l'image).
+// ---------------------------------------------------------------------------
+
+/// Ancrage horizontal d'une étiquette sur son point.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Ali {
+    /// Le texte commence au point.
+    G,
+    /// Le texte est centré sur le point.
+    C,
+    /// Le texte finit au point.
+    D,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Etiq {
+    pub(super) p: Vec2,
+    pub(super) txt: &'static str,
+    pub(super) ali: Ali,
+    /// Couleur du texte (sRGB).
+    pub(super) col: [f32; 3],
+}
+
+impl Etiq {
+    fn couleur(mut self, c: [f32; 3]) -> Self {
+        self.col = c;
+        self
+    }
+}
+
+const T_TXT: [f32; 3] = [0.10, 0.12, 0.18];
+const T_BLEU: [f32; 3] = [0.12, 0.38, 0.78];
+const T_VERT: [f32; 3] = [0.08, 0.50, 0.20];
+const T_ORANGE: [f32; 3] = [0.82, 0.40, 0.04];
+const T_ROUGE: [f32; 3] = [0.78, 0.12, 0.08];
+const T_GRIS: [f32; 3] = [0.36, 0.38, 0.43];
+
+fn ec(x: f32, y: f32, txt: &'static str) -> Etiq {
+    Etiq { p: v(x, y), txt, ali: Ali::C, col: T_TXT }
+}
+fn eg(x: f32, y: f32, txt: &'static str) -> Etiq {
+    Etiq { p: v(x, y), txt, ali: Ali::G, col: T_TXT }
+}
+fn ed(x: f32, y: f32, txt: &'static str) -> Etiq {
+    Etiq { p: v(x, y), txt, ali: Ali::D, col: T_TXT }
+}
+fn ep(p: Vec2, ali: Ali, txt: &'static str) -> Etiq {
+    Etiq { p, txt, ali, col: T_TXT }
+}
+
+/// Les mots à poser sur l'illustration.
+pub(super) fn etiquettes(a: Anim) -> Vec<Etiq> {
+    use Anim::*;
+    match a {
+        Portance => vec![
+            ec(75.0, 72.0, "VENT RELATIF"),
+            eg(392.0, 30.0, "PORTANCE"),
+            ec(410.0, 402.0, "AU-DELÀ DE L'INCIDENCE CRITIQUE : DÉCROCHAGE (ROUGE)"),
+        ],
+        Axes => vec![
+            ec(123.0, 40.0, "TANGAGE"),
+            ec(410.0, 40.0, "ROULIS"),
+            ec(681.0, 40.0, "LACET"),
+            ec(123.0, 395.0, "vue de côté"),
+            ec(410.0, 395.0, "vue de l'arrière"),
+            ec(681.0, 395.0, "vue de dessus"),
+        ],
+        Virage => vec![
+            eg(600.0, 40.0, "PORTANCE").couleur(T_BLEU),
+            eg(600.0, 66.0, "PART VERTICALE").couleur(T_VERT),
+            eg(600.0, 92.0, "PART HORIZONTALE").couleur(T_ORANGE),
+            eg(600.0, 118.0, "POIDS").couleur(T_GRIS),
+            ec(574.0, 395.0, "TRAJECTOIRE VUE DE DESSUS"),
+        ],
+        Circuit => vec![
+            eg(555.0, 214.0, "PISTE"),
+            ed(232.0, 210.0, "VENT ARRIÈRE"),
+            ec(385.0, 390.0, "ÉTAPE DE BASE"),
+            ec(385.0, 30.0, "VENT TRAVERSIER"),
+            eg(555.0, 340.0, "FINALE"),
+            eg(555.0, 90.0, "MONTÉE"),
+            eg(98.0, 84.0, "VENT"),
+        ],
+        Avion(vue, partie) => lab_avion(vue, partie),
+        StructureAile => vec![
+            ec(230.0, 82.0, "LONGERON"),
+            ec(410.0, 82.0, "NERVURE"),
+            ec(620.0, 82.0, "REVÊTEMENT"),
+            ec(410.0, 358.0, "ENVERGURE"),
+            ec(40.0, 104.0, "CORDE"),
+        ],
+        Trains => vec![
+            ec(206.0, 395.0, "TRAIN TRICYCLE"),
+            ec(640.0, 395.0, "TRAIN CLASSIQUE"),
+            ec(330.0, 326.0, "ROUE AVANT"),
+            ec(500.0, 354.0, "ROULETTE DE QUEUE"),
+        ],
+        Roue => vec![
+            ec(270.0, 26.0, "AMORTISSEUR"),
+            ec(110.0, 188.0, "PNEU"),
+            eg(405.0, 200.0, "ÉTRIER DE FREIN"),
+            eg(405.0, 300.0, "DISQUE DE FREIN"),
+            ec(690.0, 135.0, "FREIN : HAUT DE LA PÉDALE"),
+            ec(620.0, 398.0, "PALONNIER"),
+        ],
+        Cockpit => vec![
+            ec(410.0, 42.0, "TABLEAU DE BORD"),
+            ec(200.0, 292.0, "MANCHE (VOLANT)"),
+            ec(410.0, 285.0, "MANETTE DES GAZ"),
+            ec(400.0, 358.0, "PALONNIERS"),
+        ],
+        Manche(Axe::Tangage) => vec![
+            ec(130.0, 98.0, "TIRER"),
+            ec(290.0, 98.0, "POUSSER"),
+            ec(210.0, 360.0, "MANCHE (vu de côté)"),
+            ec(615.0, 50.0, "LE NEZ MONTE OU DESCEND"),
+            ec(615.0, 380.0, "PROFONDEUR BRAQUÉE"),
+        ],
+        Manche(Axe::Roulis) => vec![
+            ec(210.0, 335.0, "VOLANT TOURNÉ À DROITE / À GAUCHE"),
+            ec(615.0, 50.0, "L'AVION S'INCLINE"),
+            ec(615.0, 360.0, "AILERONS EN SENS OPPOSÉS"),
+        ],
+        Manche(Axe::Lacet) => vec![
+            ec(145.0, 330.0, "PIED GAUCHE"),
+            ec(275.0, 330.0, "PIED DROIT"),
+            ec(210.0, 150.0, "PALONNIER (vu de dessus)"),
+            ec(615.0, 45.0, "LE NEZ PART À GAUCHE / À DROITE"),
+            ec(615.0, 385.0, "DIRECTION BRAQUÉE"),
+        ],
+        GouverneForce => vec![
+            ec(250.0, 150.0, "CENTRE DE GRAVITÉ"),
+            ec(415.0, 275.0, "BRAS DE LEVIER"),
+            ec(640.0, 320.0, "FORCE SUR LA QUEUE"),
+            ec(720.0, 150.0, "GOUVERNE BRAQUÉE"),
+            ec(105.0, 110.0, "LE NEZ MONTE"),
+        ],
+        Volets => vec![
+            ec(55.0, 120.0, "VENT RELATIF"),
+            eg(285.0, 60.0, "PORTANCE").couleur(T_VERT),
+            ec(560.0, 244.0, "TRAÎNÉE").couleur(T_ROUGE),
+            ec(500.0, 305.0, "VOLET"),
+            ec(410.0, 395.0, "VOLET SORTI : PLUS DE PORTANCE ET PLUS DE TRAÎNÉE"),
+        ],
+        Trim => vec![
+            ec(170.0, 82.0, "VOLANT DE TRIM"),
+            eg(232.0, 140.0, "EN AVANT : NEZ BAS"),
+            eg(232.0, 262.0, "EN ARRIÈRE : NEZ HAUT"),
+            ec(520.0, 150.0, "EMPENNAGE"),
+            ec(665.0, 140.0, "PROFONDEUR"),
+            ec(690.0, 240.0, "TAB DE TRIM"),
+            ec(600.0, 345.0, "LE TAB RETIENT LA GOUVERNE : PLUS D'EFFORT"),
+        ],
+        LacetInverse => vec![
+            ec(200.0, 320.0, "AILE QUI MONTE : PLUS DE TRAÎNÉE").couleur(T_ROUGE),
+            ec(410.0, 30.0, "LE NEZ PART DU MAUVAIS CÔTÉ").couleur(T_BLEU),
+            ec(660.0, 40.0, "VIRAGE VOULU : À DROITE").couleur(T_VERT),
+            ec(610.0, 385.0, "CORRECTION : UN PEU DE PIED À DROITE"),
+        ],
+        AileFlexion => vec![
+            ec(410.0, 40.0, "LA PORTANCE CHARGE TOUTE L'AILE").couleur(T_VERT),
+            eg(426.0, 330.0, "POIDS"),
+            ec(410.0, 398.0, "L'AILE FLÉCHIT SOUS LA CHARGE"),
+        ],
+        FacteurCharge => vec![
+            ec(220.0, 395.0, "PALIER : n = 1"),
+            ec(610.0, 395.0, "VIRAGE À 60° : n = 2"),
+            eg(232.0, 150.0, "PORTANCE").couleur(T_BLEU),
+            eg(232.0, 345.0, "POIDS").couleur(T_GRIS),
+            ed(760.0, 138.0, "PORTANCE × 2").couleur(T_BLEU),
+            eg(622.0, 345.0, "POIDS").couleur(T_GRIS),
+        ],
+        Categories => vec![
+            ed(122.0, 318.0, "1 g"),
+            ed(122.0, 234.0, "3 g"),
+            ed(122.0, 150.0, "5 g"),
+            ed(122.0, 66.0, "7 g"),
+            ec(250.0, 184.0, "+3,8 g"),
+            ec(430.0, 159.0, "+4,4 g"),
+            ec(610.0, 92.0, "+6 g"),
+            ec(250.0, 385.0, "NORMALE"),
+            ec(430.0, 385.0, "UTILITAIRE"),
+            ec(610.0, 385.0, "VOLTIGE"),
+        ],
+        Elastique => vec![
+            ec(120.0, 26.0, "CHARGE"),
+            ed(760.0, 392.0, "DÉFORMATION"),
+            ec(240.0, 300.0, "ÉLASTIQUE : TOUT REVIENT").couleur(T_VERT),
+            ec(530.0, 215.0, "DÉFORMATION PERMANENTE").couleur(T_ORANGE),
+            ec(660.0, 70.0, "RUPTURE").couleur(T_ROUGE),
+            eg(130.0, 156.0, "CHARGE LIMITE"),
+            eg(130.0, 86.0, "CHARGE DE RUPTURE"),
+            eg(730.0, 135.0, "MARGE").couleur(T_BLEU),
+        ],
+        DomaineVol(va) => {
+            let mut e = vec![
+                eg(108.0, 30.0, "n (g)"),
+                ed(790.0, 288.0, "VITESSE"),
+                ed(92.0, 80.0, "+3,8 g"),
+                ed(92.0, 220.0, "1 g"),
+                ed(92.0, 346.0, "−1,5 g"),
+                ec(412.0, 392.0, "VA").couleur(if va { T_ORANGE } else { T_TXT }),
+                ec(700.0, 392.0, "VNE").couleur(T_ROUGE),
+                ec(560.0, 175.0, "DOMAINE DE VOL"),
+                ec(230.0, 120.0, "ZONE DE DÉCROCHAGE"),
+            ];
+            if va {
+                e.push(ec(560.0, 228.0, "SOUS VA : L'AVION DÉCROCHE AVANT DE CASSER").couleur(T_ORANGE));
+            }
+            e
+        }
+        Fatigue => vec![
+            ec(410.0, 40.0, "CYCLES DE CHARGE : CHAQUE VOL, CHAQUE RAFALE").couleur(T_BLEU),
+            ec(410.0, 402.0, "FISSURE DE FATIGUE : ON LA CHERCHE AUX VISITES").couleur(T_ROUGE),
+        ],
+        ProfilVol => vec![
+            ec(90.0, 362.0, "ROULAGE : CHOCS"),
+            ed(205.0, 215.0, "MONTÉE"),
+            ec(430.0, 82.0, "TURBULENCE : PICS DE n"),
+            eg(660.0, 215.0, "DESCENTE"),
+            ec(700.0, 362.0, "ATTERRISSAGE : CONTACT"),
+        ],
+        QuatreForces => vec![
+            eg(487.0, 40.0, "PORTANCE").couleur(T_BLEU),
+            eg(487.0, 345.0, "POIDS").couleur(T_GRIS),
+            ec(712.0, 196.0, "TRACTION").couleur(T_VERT),
+            ec(170.0, 180.0, "TRAÎNÉE").couleur(T_ROUGE),
+        ],
+        Profil => vec![
+            ed(198.0, 162.0, "BORD D'ATTAQUE"),
+            eg(662.0, 268.0, "BORD DE FUITE"),
+            ec(400.0, 128.0, "EXTRADOS (dessus)"),
+            ec(420.0, 302.0, "INTRADOS (dessous)"),
+            ec(600.0, 212.0, "CORDE"),
+            ec(90.0, 120.0, "VENT RELATIF").couleur(T_BLEU),
+            eg(362.0, 172.0, "INCIDENCE").couleur(T_ORANGE),
+        ],
+        Pression => vec![
+            ec(410.0, 40.0, "AIR RAPIDE DESSUS : PRESSION BASSE (−)").couleur(T_BLEU),
+            ec(410.0, 398.0, "AIR PLUS LENT DESSOUS : PRESSION PLUS HAUTE (+)").couleur(T_ROUGE),
+            eg(422.0, 75.0, "PORTANCE").couleur(T_VERT),
+        ],
+        Resultante(false) => vec![
+            eg(410.0, 46.0, "RÉSULTANTE AÉRODYNAMIQUE").couleur(T_BLEU),
+            ec(690.0, 338.0, "AIR DÉVIÉ VERS LE BAS"),
+            ec(80.0, 140.0, "VENT RELATIF"),
+        ],
+        Resultante(true) => vec![
+            eg(410.0, 46.0, "RÉSULTANTE").couleur(T_BLEU),
+            ed(330.0, 52.0, "PORTANCE").couleur(T_VERT),
+            eg(405.0, 184.0, "TRAÎNÉE").couleur(T_ROUGE),
+            ec(80.0, 140.0, "VENT RELATIF"),
+        ],
+        Tourbillons => vec![
+            ec(236.0, 105.0, "TOURBILLON"),
+            ec(584.0, 105.0, "TOURBILLON"),
+            ec(410.0, 115.0, "DÉPRESSION (−)").couleur(T_BLEU),
+            ec(410.0, 275.0, "SURPRESSION (+)").couleur(T_ROUGE),
+            ec(410.0, 385.0, "L'AIR CONTOURNE LE BOUT D'AILE : TRAÎNÉE INDUITE"),
+        ],
+        EffetSol => vec![
+            ec(410.0, 30.0, "MOINS DE TRAÎNÉE INDUITE : L'AVION FLOTTE"),
+            ec(210.0, 395.0, "EN ALTITUDE : TOURBILLONS LIBRES"),
+            ec(610.0, 395.0, "PRÈS DU SOL : TOURBILLONS GÊNÉS"),
+            ed(750.0, 250.0, "MOINS D'UNE ENVERGURE"),
+        ],
+        Sillage => vec![
+            ec(640.0, 50.0, "GROS AVION LOURD ET LENT"),
+            ec(360.0, 335.0, "SES TOURBILLONS DESCENDENT DERRIÈRE LUI").couleur(T_BLEU),
+            ec(170.0, 30.0, "RESTER AU-DESSUS, OU ATTENDRE").couleur(T_VERT),
+        ],
+        Tableau(_) => vec![
+            ec(230.0, 204.0, "ANÉMOMÈTRE"),
+            ec(410.0, 204.0, "HORIZON"),
+            ec(590.0, 204.0, "ALTIMÈTRE"),
+            ec(230.0, 376.0, "VIRAGE / BILLE"),
+            ec(410.0, 376.0, "CONSERVATEUR DE CAP"),
+            ec(590.0, 376.0, "VARIOMÈTRE"),
+            ec(745.0, 188.0, "COMPAS"),
+        ],
+        PitotStatique => vec![
+            ec(250.0, 60.0, "TUBE PITOT : PRESSION TOTALE").couleur(T_BLEU),
+            ec(220.0, 372.0, "PRISE STATIQUE : AIR AU REPOS").couleur(T_VERT),
+            eg(592.0, 110.0, "ANÉMOMÈTRE"),
+            eg(592.0, 220.0, "ALTIMÈTRE"),
+            eg(592.0, 330.0, "VARIOMÈTRE"),
+        ],
+        Instrument(i) => lab_instrument(i),
+        Calages => vec![
+            eg(308.0, 190.0, "QFE : HAUTEUR").couleur(T_BLEU),
+            eg(428.0, 225.0, "QNH : ALTITUDE").couleur(T_VERT),
+            eg(548.0, 255.0, "1013 : NIVEAU DE VOL").couleur(T_ORANGE),
+            ec(90.0, 340.0, "MER (niveau 0)"),
+            ec(690.0, 282.0, "AÉRODROME"),
+            ed(810.0, 380.0, "SURFACE 1013 hPa").couleur(T_ORANGE),
+        ],
+        Gyro => vec![
+            ec(330.0, 26.0, "SON AXE RESTE FIXE DANS L'ESPACE").couleur(T_ROUGE),
+            eg(520.0, 200.0, "ROTOR QUI TOURNE TRÈS VITE"),
+            eg(520.0, 330.0, "LE BOÎTIER (L'AVION) BOUGE AUTOUR"),
+        ],
+        Efis => vec![
+            ec(167.0, 345.0, "VITESSE"),
+            ec(652.0, 345.0, "ALTITUDE"),
+            ec(410.0, 62.0, "ASSIETTE (HORIZON)"),
+            eg(528.0, 372.0, "CAP"),
+        ],
+        Electrique(f) => {
+            let mut e = vec![
+                ec(95.0, 34.0, "MOTEUR"),
+                ec(225.0, 142.0, "ALTERNATEUR"),
+                ec(225.0, 342.0, "BATTERIE"),
+                ec(340.0, 152.0, "MASTER"),
+                ec(590.0, 168.0, "BARRE DE DISTRIBUTION (BUS)"),
+                ed(428.0, 230.0, "DISJONCTEURS"),
+                ec(450.0, 350.0, "RADIO"),
+                ec(540.0, 370.0, "FEUX"),
+                ec(632.0, 350.0, "INSTRUMENTS"),
+                ec(726.0, 370.0, "VOLETS"),
+                ec(105.0, if f == Elec::Mesure { 368.0 } else { 362.0 }, "AMPÈREMÈTRE"),
+            ];
+            if f == Elec::Panne {
+                e.push(ec(560.0, 396.0, "PANNE : ON DÉLESTE, ON GARDE LE VITAL").couleur(T_ROUGE));
+            }
+            e
+        }
+        Moteur4T => vec![
+            eg(552.0, 100.0, "1. ADMISSION"),
+            eg(552.0, 160.0, "2. COMPRESSION"),
+            eg(552.0, 220.0, "3. COMBUSTION-DÉTENTE"),
+            eg(552.0, 280.0, "4. ÉCHAPPEMENT"),
+            ed(290.0, 190.0, "PISTON"),
+            eg(425.0, 400.0, "VILEBREQUIN"),
+            ec(380.0, 18.0, "BOUGIE"),
+        ],
+        Helice => vec![
+            ec(220.0, 390.0, "L'HÉLICE TOURNE ET « VISSE » DANS L'AIR"),
+            ec(600.0, 62.0, "PETIT PAS : DÉCOLLAGE, MONTÉE"),
+            ec(600.0, 384.0, "GRAND PAS : CROISIÈRE"),
+        ],
+        Carburant(false) => vec![
+            ec(206.0, 120.0, "RÉSERVOIR"),
+            ec(394.0, 120.0, "RÉSERVOIR"),
+            eg(314.0, 172.0, "SÉLECTEUR"),
+            eg(314.0, 106.0, "POMPE"),
+            eg(314.0, 72.0, "MOTEUR"),
+            ec(660.0, 195.0, "JAUGE"),
+            ec(660.0, 375.0, "SÉLECTEUR DE RÉSERVOIR"),
+        ],
+        Carburant(true) => vec![
+            ec(355.0, 70.0, "RÉSERVOIR VU EN COUPE"),
+            ec(355.0, 200.0, "CARBURANT : AVGAS 100LL (BLEU)"),
+            ec(355.0, 264.0, "EAU : PLUS LOURDE, AU FOND").couleur(T_BLEU),
+            eg(408.0, 311.0, "PURGE"),
+            eg(440.0, 395.0, "ÉPROUVETTE : ON CONTRÔLE"),
+        ],
+        Allumage => vec![
+            ec(115.0, 50.0, "MAGNÉTO 1"),
+            ec(115.0, 372.0, "MAGNÉTO 2"),
+            ec(425.0, 30.0, "LE MOTEUR TOURNE MÊME SANS BATTERIE"),
+            ec(425.0, 398.0, "2 BOUGIES PAR CYLINDRE, 2 MAGNÉTOS INDÉPENDANTES"),
+        ],
+        Carburateur(givre) => {
+            let mut e = vec![ec(120.0, 100.0, "AIR"), ec(620.0, 330.0, "PAPILLON DES GAZ"), ec(750.0, 186.0, "VERS LE MOTEUR")];
+            if givre {
+                e.push(ec(410.0, 140.0, "GLACE AU COL ET SUR LE PAPILLON").couleur(T_BLEU));
+                e.push(ec(410.0, 30.0, "L'AIR SE DÉTEND ET SE REFROIDIT"));
+                e.push(eg(170.0, 395.0, "RÉCHAUFFAGE CARBURATEUR").couleur(T_ORANGE));
+            } else {
+                e.push(ec(410.0, 140.0, "VENTURI (COL)"));
+                e.push(eg(470.0, 342.0, "CUVE ET GICLEUR"));
+                e.push(eg(560.0, 380.0, "RICHESSE (MIXTURE)").couleur(T_ROUGE));
+            }
+            e
+        }
+        Refroidissement => vec![
+            ec(200.0, 30.0, "AILETTES : L'AIR REFROIDIT LE CYLINDRE"),
+            ec(200.0, 395.0, "CYLINDRE"),
+            ec(550.0, 86.0, "MOTEUR"),
+            ec(550.0, 400.0, "CARTER (HUILE)"),
+            ec(740.0, 384.0, "POMPE"),
+            ed(695.0, 238.0, "RADIATEUR D'HUILE"),
+        ],
+        ParamMoteur => vec![
+            ec(410.0, 22.0, "TOUT DANS LE VERT = NORMAL").couleur(T_VERT),
+            ec(250.0, 378.0, "COMPTE-TOURS (tr/min)"),
+            ec(600.0, 210.0, "PRESSION D'HUILE"),
+            ec(600.0, 395.0, "TEMPÉRATURE D'HUILE"),
+        ],
+        Trajectoires => vec![ed(160.0, 240.0, "MONTÉE"), ec(430.0, 108.0, "PALIER"), eg(690.0, 240.0, "DESCENTE")],
+        AssietteIncidence => vec![
+            eg(470.0, 40.0, "ASSIETTE : NEZ / HORIZON").couleur(T_ORANGE),
+            eg(470.0, 64.0, "TRAJECTOIRE : LE CHEMIN SUIVI").couleur(T_BLEU),
+            eg(470.0, 88.0, "INCIDENCE : AILE / VENT RELATIF").couleur(T_VERT),
+            eg(60.0, 268.0, "HORIZON"),
+        ],
+        IncidenceVitesse => vec![
+            ec(210.0, 60.0, "MANCHE POUSSÉ : PEU D'INCIDENCE"),
+            ec(610.0, 60.0, "MANCHE TIRÉ : FORTE INCIDENCE"),
+            ec(210.0, 335.0, "ON VA VITE").couleur(T_BLEU),
+            ec(610.0, 335.0, "ON VA LENTEMENT").couleur(T_BLEU),
+        ],
+        Vol(ph) => vec![
+            ec(
+                300.0,
+                40.0,
+                match ph {
+                    PhaseVol::Palier => "PALIER : ASSIETTE DE PALIER, PUISSANCE DE CROISIÈRE",
+                    PhaseVol::Montee => "MONTÉE : PLEINE PUISSANCE, ASSIETTE À CABRER",
+                    PhaseVol::Descente => "DESCENTE : PUISSANCE RÉDUITE, ASSIETTE À PIQUER",
+                },
+            ),
+            ec(580.0, 320.0, "PUISSANCE").couleur(T_ORANGE),
+            ec(705.0, 180.0, "ALTIMÈTRE"),
+            ec(705.0, 345.0, "VARIOMÈTRE"),
+        ],
+        Finesse => vec![
+            ec(470.0, 40.0, "FINESSE = DISTANCE ÷ HAUTEUR"),
+            ec(470.0, 66.0, "À LA VITESSE DE FINESSE MAX, ON VA LE PLUS LOIN"),
+            eg(162.0, 240.0, "HAUTEUR").couleur(T_ORANGE),
+            ec(435.0, 406.0, "DISTANCE PARCOURUE EN PLANÉ").couleur(T_VERT),
+        ],
+        VirageDessus => vec![
+            ec(410.0, 30.0, "INCLINÉ, L'AVION DÉCRIT UN CERCLE"),
+            ec(410.0, 245.0, "CENTRE DU VIRAGE"),
+            ec(410.0, 400.0, "INCLINAISON CONSTANTE, BILLE AU CENTRE"),
+        ],
+        RayonVirage => vec![
+            ec(410.0, 30.0, "À MÊME INCLINAISON, LE RAYON GRANDIT AVEC LA VITESSE"),
+            ec(340.0, 228.0, "LENT : VIRAGE SERRÉ").couleur(T_ORANGE),
+            ec(450.0, 118.0, "RAPIDE : VIRAGE LARGE").couleur(T_BLEU),
+            ec(410.0, 395.0, "PLUS D'INCLINAISON = VIRAGE PLUS SERRÉ"),
+        ],
+        DecrochageVirage => vec![
+            eg(122.0, 44.0, "VITESSE DE DÉCROCHAGE"),
+            ed(740.0, 385.0, "INCLINAISON"),
+            ed(100.0, 330.0, "Vs"),
+            ec(350.0, 290.0, "30° : +7 %"),
+            ec(470.0, 262.0, "45° : +19 %"),
+            ec(590.0, 212.0, "60° : +41 %").couleur(T_ROUGE),
+        ],
+        Bille3 => vec![
+            ec(410.0, 40.0, "TROIS VIRAGES À DROITE"),
+            ec(150.0, 318.0, "BILLE AU CENTRE"),
+            ec(150.0, 340.0, "SYMÉTRIQUE").couleur(T_VERT),
+            ec(410.0, 318.0, "BILLE À L'EXTÉRIEUR"),
+            ec(410.0, 340.0, "DÉRAPAGE").couleur(T_ORANGE),
+            ec(670.0, 318.0, "BILLE À L'INTÉRIEUR"),
+            ec(670.0, 340.0, "GLISSADE").couleur(T_ORANGE),
+            ec(410.0, 385.0, "ON CORRIGE AVEC LE PIED DU CÔTÉ DE LA BILLE"),
+        ],
+        RoulisInduit => vec![
+            ec(410.0, 30.0, "PIED À DROITE : LE NEZ PART À DROITE").couleur(T_BLEU),
+            ec(230.0, 215.0, "AILE EXTÉRIEURE : PLUS VITE").couleur(T_VERT),
+            ec(630.0, 255.0, "AILE INTÉRIEURE : MOINS VITE"),
+            ec(410.0, 400.0, "L'AILE EXTÉRIEURE PORTE PLUS : ROULIS INDUIT"),
+        ],
+        Stabilite => vec![
+            ec(205.0, 30.0, "STABILITÉ DE ROUTE (GIROUETTE)"),
+            ec(205.0, 395.0, "LA DÉRIVE RAMÈNE LE NEZ FACE AU VENT"),
+            ec(615.0, 30.0, "EFFET DIÈDRE : AILES EN V"),
+            ec(615.0, 395.0, "L'AVION REVIENT À PLAT"),
+        ],
+        EffetsMoteur => vec![
+            ec(360.0, 28.0, "FORTE PUISSANCE, BASSE VITESSE : LE NEZ PART À GAUCHE").couleur(T_ROUGE),
+            eg(420.0, 350.0, "SOUFFLE DE L'HÉLICE SUR LA DÉRIVE"),
+            eg(560.0, 200.0, "CORRECTION : PIED À DROITE").couleur(T_BLEU),
+        ],
+        Decollage => vec![
+            ec(170.0, 365.0, "ROULEMENT : PLEIN GAZ, AXE AU PIED"),
+            ec(440.0, 365.0, "ROTATION À Vr"),
+            ec(640.0, 120.0, "MONTÉE À LA VITESSE DE SÉCURITÉ"),
+        ],
+        PisteDessus(ScenePiste::Alignement) => vec![
+            ec(410.0, 362.0, "04"),
+            eg(470.0, 300.0, "ALIGNÉ SUR L'AXE"),
+            eg(470.0, 80.0, "PISTE LIBRE ? ON VÉRIFIE"),
+            ec(650.0, 290.0, "CAP AU COMPAS : PISTE 04"),
+        ],
+        PisteDessus(ScenePiste::Axe) => vec![
+            eg(470.0, 40.0, "REGARD LOIN SUR L'AXE"),
+            eg(470.0, 205.0, "EFFETS MOTEUR : NEZ À GAUCHE").couleur(T_ORANGE),
+            eg(470.0, 300.0, "CORRECTION : PIED À DROITE").couleur(T_BLEU),
+        ],
+        PisteDessus(ScenePiste::VentTravers) => vec![
+            ec(145.0, 90.0, "VENT DE TRAVERS").couleur(T_BLEU),
+            eg(470.0, 370.0, "CRABE : LE NEZ DANS LE VENT"),
+            eg(470.0, 270.0, "DÉCRABE : ALIGNÉ AVANT LE POSER"),
+        ],
+        DistanceDecollage => vec![
+            ed(190.0, 60.0, "RÉFÉRENCE"),
+            ed(190.0, 115.0, "AVION LOURD"),
+            ed(190.0, 170.0, "CHAUD ET EN ALTITUDE"),
+            ed(190.0, 225.0, "PISTE EN HERBE"),
+            ed(190.0, 280.0, "VENT ARRIÈRE"),
+            ed(190.0, 335.0, "VENT DE FACE").couleur(T_VERT),
+            ec(480.0, 395.0, "DISTANCE DE DÉCOLLAGE (exemple) : ON LA CALCULE AVANT"),
+        ],
+        Approche => vec![
+            ec(330.0, 200.0, "PLAN D'APPROCHE STABLE (≈ 3°, 5 %)").couleur(T_BLEU),
+            ec(520.0, 362.0, "≈ 3°"),
+            ec(670.0, 406.0, "POINT D'ABOUTISSEMENT").couleur(T_ORANGE),
+            ec(200.0, 406.0, "pente exagérée sur le dessin").couleur(T_GRIS),
+        ],
+        PlanCorrection => vec![
+            ec(410.0, 30.0, "ASSIETTE → VITESSE · PUISSANCE → PLAN"),
+            ec(250.0, 140.0, "TROP HAUT : RÉDUIRE").couleur(T_ORANGE),
+            ec(400.0, 245.0, "SUR LE PLAN").couleur(T_BLEU),
+            eg(530.0, 362.0, "TROP BAS : PUISSANCE").couleur(T_VERT),
+        ],
+        Arrondi => vec![
+            ec(220.0, 170.0, "FINALE"),
+            ec(520.0, 248.0, "ARRONDI : ON CASSE LA DESCENTE"),
+            ec(600.0, 406.0, "POSER EN DOUCEUR, NEZ HAUT"),
+        ],
+        RemiseGaz => vec![
+            ec(230.0, 180.0, "APPROCHE NON STABILISÉE"),
+            ec(430.0, 330.0, "PLEINE PUISSANCE"),
+            ec(640.0, 80.0, "REMISE DE GAZ : ON REMONTE").couleur(T_VERT),
+            ec(600.0, 375.0, "PRÈS DU SOL, LE VENT FAIBLIT").couleur(T_GRIS),
+        ],
+        Aerodrome => vec![
+            ec(410.0, 118.0, "PISTE"),
+            ec(230.0, 262.0, "VOIE DE CIRCULATION"),
+            ec(590.0, 368.0, "AIRE DE STATIONNEMENT"),
+            ec(727.0, 252.0, "TOUR"),
+            ec(360.0, 360.0, "HANGAR"),
+            ec(125.0, 352.0, "MANCHE À AIR"),
+        ],
+        Tour => vec![
+            ec(205.0, 375.0, "CONTRÔLÉ : LA TOUR DONNE DES CLAIRANCES"),
+            ec(615.0, 375.0, "NON CONTRÔLÉ : CHACUN S'ANNONCE"),
+        ],
+        PisteQfu => vec![
+            ec(269.0, 362.0, "04"),
+            ec(491.0, 98.0, "22"),
+            ec(740.0, 62.0, "N"),
+            ec(650.0, 360.0, "MANCHE À AIR : VENT DU 040"),
+            eg(450.0, 250.0, "QFU 04 : ON ATTERRIT FACE AU VENT").couleur(T_BLEU),
+        ],
+        Integration => vec![
+            ec(150.0, 60.0, "ARRIVÉE").couleur(T_ORANGE),
+            ed(236.0, 300.0, "VENT ARRIÈRE"),
+            eg(555.0, 214.0, "PISTE"),
+            ec(385.0, 340.0, "UN AUTRE AVION EN BASE"),
+            ec(385.0, 395.0, "ON ÉCOUTE, ON ANNONCE, ON S'INSÈRE SANS COUPER"),
+        ],
+        Papi => vec![
+            eg(470.0, 100.0, "4 BLANCS : TROP HAUT"),
+            eg(470.0, 210.0, "2 BLANCS + 2 ROUGES : SUR LE PLAN").couleur(T_VERT),
+            eg(470.0, 320.0, "4 ROUGES : TROP BAS").couleur(T_ROUGE),
+            ec(125.0, 404.0, "PISTE"),
+        ],
+        CarteVac => vec![
+            ec(155.0, 105.0, "FRÉQUENCES, ALTITUDE"),
+            ec(470.0, 252.0, "PISTE"),
+            ec(470.0, 116.0, "CIRCUIT").couleur(T_BLEU),
+            eg(484.0, 60.0, "POINT N"),
+            eg(484.0, 350.0, "POINT S"),
+            eg(174.0, 210.0, "POINT W"),
+            ec(680.0, 330.0, "OBSTACLE").couleur(T_ROUGE),
+            ec(410.0, 392.0, "CARTE VAC : ON L'ÉTUDIE AVANT LE VOL"),
+        ],
+        Espaces => vec![
+            ec(410.0, 40.0, "PLUS HAUT : ESPACES PLUS CONTRÔLÉS"),
+            ec(410.0, 100.0, "CLASSE E"),
+            ec(410.0, 180.0, "TMA"),
+            ec(410.0, 320.0, "CTR"),
+            ec(90.0, 230.0, "CLASSE G"),
+            ec(730.0, 230.0, "CLASSE G"),
+            ec(410.0, 404.0, "DÉCOUPAGE SIMPLIFIÉ : CHAQUE PAYS PUBLIE LE SIEN").couleur(T_GRIS),
+        ],
+        Vmc => vec![
+            eg(392.0, 165.0, "300 m (1 000 ft) SOUS LES NUAGES"),
+            ec(555.0, 262.0, "1 500 m DES NUAGES"),
+            ec(380.0, 300.0, "MINIMA VMC (espaces B à E)"),
+            ec(380.0, 400.0, "VISIBILITÉ ≥ 5 km (sous le FL100)"),
+        ],
+        Services => vec![
+            ec(150.0, 345.0, "CONTRÔLE"),
+            ec(150.0, 368.0, "sépare, donne des clairances"),
+            ec(410.0, 345.0, "INFORMATION"),
+            ec(410.0, 368.0, "renseigne : trafic, météo"),
+            ec(680.0, 345.0, "ALERTE"),
+            ec(680.0, 368.0, "prévient les secours"),
+        ],
+        Survol => vec![
+            eg(200.0, 165.0, "PLUS HAUT AU-DESSUS DES VILLES").couleur(T_ORANGE),
+            ed(608.0, 300.0, "HAUTEUR MINIMALE AILLEURS").couleur(T_BLEU),
+            ec(410.0, 400.0, "TOUJOURS POUVOIR SE POSER SANS DANGER POUR LES GENS"),
+        ],
+        Priorites => vec![
+            ec(410.0, 30.0, "DE FACE : CHACUN DÉGAGE PAR SA DROITE"),
+            ec(410.0, 395.0, "VOIR ET ÉVITER : ON REGARDE DEHORS EN PERMANENCE"),
+        ],
+    }
+}
+
+fn lab_avion(vue: Vue, partie: Partie) -> Vec<Etiq> {
+    let (rp, rd) = (rep_profil(), rep_dessus());
+    match (vue, partie) {
+        (Vue::Profil, Partie::Tout) => vec![
+            ep(rp.p(1.4, 1.85), Ali::C, "VOILURE (AILE)"),
+            ep(rp.p(-1.3, 0.3), Ali::C, "FUSELAGE"),
+            ep(rp.p(-3.2, 2.5), Ali::C, "EMPENNAGES"),
+            ep(rp.p(1.95, -1.3), Ali::C, "TRAIN"),
+            ep(rp.p(4.3, 1.55), Ali::C, "HÉLICE"),
+        ],
+        (Vue::Profil, Partie::Fuselage) => vec![
+            ep(rp.p(-1.3, 0.3), Ali::C, "FUSELAGE"),
+            ep(rp.p(1.45, 0.92), Ali::C, "CABINE"),
+            ep(rp.p(3.6, 1.05), Ali::C, "MOTEUR À L'AVANT"),
+        ],
+        (Vue::Profil, Partie::Empennages) => vec![
+            ec(60.0, 300.0, "PROFONDEUR"),
+            ec(230.0, 292.0, "EMPENNAGE HORIZONTAL"),
+            ep(rp.p(-2.45, 1.6), Ali::G, "DÉRIVE"),
+            ep(rp.p(-3.9, 2.45), Ali::C, "DIRECTION"),
+        ],
+        (Vue::Profil, Partie::Moteur) => vec![ep(rp.p(3.6, 1.05), Ali::C, "MOTEUR"), ep(rp.p(4.3, 1.55), Ali::C, "HÉLICE")],
+        (Vue::Dessus, Partie::Gouvernes) => vec![
+            ep(rd.p(-4.25, 0.55), Ali::C, "AILERON"),
+            ep(rd.p(4.25, 0.55), Ali::C, "AILERON"),
+            ep(rd.p(-1.9, 0.55), Ali::C, "VOLET"),
+            ep(rd.p(1.9, 0.55), Ali::C, "VOLET"),
+            ep(rd.p(1.8, -3.55), Ali::G, "PROFONDEUR"),
+            ep(rd.p(0.3, -4.15), Ali::G, "DIRECTION"),
+        ],
+        _ => vec![],
+    }
+}
+
+fn lab_instrument(i: Instr) -> Vec<Etiq> {
+    match i {
+        Instr::Anemo => vec![ec(410.0, 400.0, "VITESSE PAR RAPPORT À L'AIR (nœuds)")],
+        Instr::Arcs => vec![
+            eg(512.0, 120.0, "BLANC : VOLETS SORTIS"),
+            eg(512.0, 180.0, "VERT : UTILISATION NORMALE").couleur(T_VERT),
+            eg(512.0, 240.0, "JAUNE : AIR CALME SEULEMENT").couleur(T_ORANGE),
+            eg(512.0, 300.0, "ROUGE : VNE, JAMAIS AU-DELÀ").couleur(T_ROUGE),
+        ],
+        Instr::Alti => vec![
+            ec(660.0, 30.0, "AIR RARÉFIÉ : PRESSION FAIBLE"),
+            ec(660.0, 404.0, "AIR DENSE : PRESSION FORTE"),
+            ed(780.0, 62.0, "ALTITUDE"),
+            ec(270.0, 400.0, "LA PRESSION BAISSE QUAND ON MONTE"),
+        ],
+        Instr::Vario => vec![ec(305.0, 210.0, "0"), ec(374.0, 111.0, "MONTÉE"), ec(374.0, 309.0, "DESCENTE")],
+        Instr::Compas => vec![ec(410.0, 60.0, "TRAIT DE FOI").couleur(T_ORANGE), ec(410.0, 360.0, "IL S'AGITE EN VIRAGE ET EN TURBULENCE")],
+        Instr::HorizonCap => vec![ec(240.0, 385.0, "HORIZON ARTIFICIEL"), ec(580.0, 385.0, "CONSERVATEUR DE CAP")],
+        Instr::Bille => vec![ec(410.0, 22.0, "MAQUETTE : SENS ET TAUX DE VIRAGE"), ec(410.0, 400.0, "BILLE AU CENTRE = VOL SYMÉTRIQUE")],
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Couleurs (linéaires : `Toile` les convertit en sRGB) et primitives.
+// ---------------------------------------------------------------------------
+type C = [f32; 3];
+const FOND: C = [0.95, 0.96, 0.99];
+const ENCRE: C = [0.03, 0.035, 0.05];
+const GRIS: C = [0.25, 0.27, 0.30];
+const PALE: C = [0.72, 0.75, 0.80];
+const CLAIR: C = [0.86, 0.88, 0.92];
+const CIEL: C = [0.35, 0.58, 0.88];
+const BLEU: C = [0.05, 0.22, 0.70];
+const VERT: C = [0.04, 0.40, 0.10];
+const ROUGE: C = [0.75, 0.05, 0.03];
+const ORANGE: C = [0.90, 0.30, 0.02];
+const SURL: C = [1.0, 0.62, 0.35];
+const JAUNE: C = [0.95, 0.65, 0.03];
+const BLANC: C = [1.0, 1.0, 1.0];
+const NOIR: C = [0.01, 0.012, 0.016];
+const LUNETTE: C = [0.05, 0.055, 0.065];
+const TERRE: C = [0.35, 0.22, 0.10];
+const HERBE: C = [0.28, 0.48, 0.18];
+const EAU: C = [0.12, 0.35, 0.65];
+const ESSENCE: C = [0.45, 0.68, 0.97];
+const HUILE: C = [0.75, 0.50, 0.05];
+const METAL: C = [0.45, 0.47, 0.50];
+
+fn v(x: f32, y: f32) -> Vec2 {
+    Vec2::new(x, y)
+}
+fn ligne(t: &mut Toile, a: Vec2, b: Vec2, ep: f32, c: C) {
+    t.trait_(a, b, ep, c, 1.0, None);
+}
+fn tiret(t: &mut Toile, a: Vec2, b: Vec2, ep: f32, c: C) {
+    t.trait_(a, b, ep, c, 1.0, Some((8.0, 6.0)));
+}
+fn polyligne(t: &mut Toile, p: &[Vec2], ep: f32, c: C) {
+    for s in p.windows(2) {
+        ligne(t, s[0], s[1], ep, c);
+    }
+}
+/// Polygone rempli, bordé si `ep` > 0.
+fn forme(t: &mut Toile, p: &[Vec2], fond: C, ep: f32, bord: C) {
+    t.remplir(&[p.to_vec()], fond, 1.0);
+    if ep > 0.0 {
+        for i in 0..p.len() {
+            ligne(t, p[i], p[(i + 1) % p.len()], ep, bord);
+        }
+    }
+}
+#[allow(clippy::too_many_arguments)]
+fn rect(t: &mut Toile, x0: f32, y0: f32, x1: f32, y1: f32, fond: C, ep: f32, bord: C) {
+    forme(t, &[v(x0, y0), v(x1, y0), v(x1, y1), v(x0, y1)], fond, ep, bord);
+}
+/// Cadre orange (mise en avant).
+fn halo(t: &mut Toile, x0: f32, y0: f32, x1: f32, y1: f32) {
+    let p = [v(x0, y0), v(x1, y0), v(x1, y1), v(x0, y1), v(x0, y0)];
+    polyligne(t, &p, 3.5, ORANGE);
+}
+/// Point sur un cercle ; angle en degrés, sens trigonométrique, 0° = à droite.
+fn sur(c: Vec2, r: f32, deg: f32) -> Vec2 {
+    let a = deg.to_radians();
+    v(c.x + r * a.cos(), c.y - r * a.sin())
+}
+fn arc(t: &mut Toile, c: Vec2, r: f32, a0: f32, a1: f32, ep: f32, col: C) {
+    let n = ((a1 - a0).abs() / 5.0).ceil().max(2.0) as usize;
+    let mut p = sur(c, r, a0);
+    for i in 1..=n {
+        let q = sur(c, r, a0 + (a1 - a0) * i as f32 / n as f32);
+        ligne(t, p, q, ep, col);
+        p = q;
+    }
+}
+fn ellipse(t: &mut Toile, c: Vec2, rx: f32, ry: f32, ep: f32, col: C) {
+    let pt = |i: usize| {
+        let a = i as f32 / 48.0 * std::f32::consts::TAU;
+        v(c.x + rx * a.cos(), c.y + ry * a.sin())
+    };
+    for i in 0..48 {
+        ligne(t, pt(i), pt(i + 1), ep, col);
+    }
+}
+fn double_fleche(t: &mut Toile, a: Vec2, b: Vec2, ep: f32, col: C) {
+    let m = (a + b) * 0.5;
+    fleche(t, m, a, ep, col);
+    fleche(t, m, b, ep, col);
+}
+fn longueur(p: &[Vec2]) -> f32 {
+    p.windows(2).map(|s| (s[1] - s[0]).length()).sum()
+}
+/// Point à la distance `d` le long d'une polyligne, et sa direction.
+fn le_long(p: &[Vec2], mut d: f32) -> Option<(Vec2, Vec2)> {
+    for s in p.windows(2) {
+        let l = (s[1] - s[0]).length();
+        if d <= l {
+            let u = (s[1] - s[0]).normalize_or_zero();
+            return Some((s[0] + u * d, u));
+        }
+        d -= l;
+    }
+    None
+}
+/// Points qui avancent le long d'un fil ou d'un tuyau (courant, carburant, huile).
+fn courant(t: &mut Toile, p: &[Vec2], tm: f32, col: C) {
+    let (l, pas) = (longueur(p), 26.0);
+    let mut d = (tm * 45.0) % pas;
+    while d < l {
+        if let Some((q, _)) = le_long(p, d) {
+            t.disque(q, 3.5, col, 1.0);
+        }
+        d += pas;
+    }
+}
+/// Étoile d'étincelle.
+fn etincelle(t: &mut Toile, c: Vec2, r: f32) {
+    for k in 0..8 {
+        ligne(t, c, sur(c, r, k as f32 * 45.0), 2.5, JAUNE);
+    }
+}
+
+/// Repère local (x vers la droite / l'avant, y vers le haut) tourné de `a`.
+struct Rep {
+    c: Vec2,
+    u: f32,
+    a: f32,
+}
+
+impl Rep {
+    fn p(&self, x: f32, y: f32) -> Vec2 {
+        pr(self.c, self.a, x * self.u, y * self.u)
+    }
+    fn ps(&self, pts: &[(f32, f32)]) -> Vec<Vec2> {
+        pts.iter().map(|&(x, y)| self.p(x, y)).collect()
+    }
+}
+
+/// Demi-épaisseur d'un profil NACA à 12 % (en fraction de corde).
+fn yt(x: f32) -> f32 {
+    5.0 * 0.12 * (0.2969 * x.sqrt() - 0.1260 * x - 0.3516 * x * x + 0.2843 * x.powi(3) - 0.1015 * x.powi(4))
+}
+/// Ligne moyenne d'un profil cambré (cambrure `m` à 40 % de la corde).
+fn yc(x: f32, m: f32) -> f32 {
+    let p = 0.4;
+    if x < p {
+        m / (p * p) * (2.0 * p * x - x * x)
+    } else {
+        m / ((1.0 - p) * (1.0 - p)) * ((1.0 - 2.0 * p) + 2.0 * p * x - x * x)
+    }
+}
+/// Profil d'aile centré sur `c`, corde `l`, bord d'attaque à gauche, incidence
+/// `aoa` en degrés (bord d'attaque relevé).
+fn profil_pts(c: Vec2, l: f32, aoa: f32, cambrure: f32) -> Vec<Vec2> {
+    let a = -aoa.to_radians();
+    let (mut haut, mut bas) = (Vec::new(), Vec::new());
+    for i in 0..=30 {
+        let x = (i as f32 / 30.0).powf(1.6);
+        haut.push(pr(c, a, (x - 0.5) * l, (yc(x, cambrure) + yt(x)) * l));
+        bas.push(pr(c, a, (x - 0.5) * l, (yc(x, cambrure) - yt(x)) * l));
+    }
+    bas.reverse();
+    haut.extend(bas);
+    haut
+}
+/// Bord d'attaque et bord de fuite du profil.
+fn bords(c: Vec2, l: f32, aoa: f32) -> (Vec2, Vec2) {
+    let a = -aoa.to_radians();
+    (pr(c, a, -0.5 * l, 0.0), pr(c, a, 0.5 * l, 0.0))
+}
+
+// ---------------------------------------------------------------------------
+// L'avion : vue de dessus, de côté, de l'arrière.
+// ---------------------------------------------------------------------------
+
+/// Pièces de l'avion (pour les surligner).
+#[derive(Clone, Copy, PartialEq)]
+enum P {
+    Aile,
+    Fuselage,
+    Moteur,
+    Cabine,
+    EmpH,
+    Prof,
+    EmpV,
+    Dir,
+    Ailerons,
+    Volets,
+    Helice,
+    Train,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Train {
+    Tricycle,
+    Classique,
+    Aucun,
+}
+
+const DESSUS_C: Vec2 = Vec2::new(410.0, 214.0);
+const DESSUS_U: f32 = 44.0;
+const PROFIL_C: Vec2 = Vec2::new(410.0, 236.0);
+const PROFIL_U: f32 = 80.0;
+
+fn rep_dessus() -> Rep {
+    Rep { c: DESSUS_C, u: DESSUS_U, a: 0.0 }
+}
+fn rep_profil() -> Rep {
+    Rep { c: PROFIL_C, u: PROFIL_U, a: 0.0 }
+}
+
+fn teintes(hl: &[P], p: P) -> (C, C) {
+    if hl.contains(&p) {
+        (SURL, ORANGE)
+    } else {
+        (PALE, ENCRE)
+    }
+}
+fn piece(t: &mut Toile, r: &Rep, hl: &[P], p: P, pts: &[(f32, f32)]) {
+    let (f, b) = teintes(hl, p);
+    forme(t, &r.ps(pts), f, 2.0, b);
+}
+
+/// Avion vu de dessus, nez vers le haut (aile haute : elle passe sur le fuselage).
+fn avion_dessus(t: &mut Toile, r: &Rep, hl: &[P]) {
+    piece(t, r, hl, P::EmpH, &[(-1.7, -2.7), (1.7, -2.7), (1.7, -3.4), (-1.7, -3.4)]);
+    piece(t, r, hl, P::Prof, &[(-1.6, -3.4), (1.6, -3.4), (1.6, -3.75), (-1.6, -3.75)]);
+    piece(t, r, hl, P::Fuselage, &[(-0.3, 4.2), (0.3, 4.2), (0.6, 3.2), (0.62, 1.0), (0.25, -3.7), (-0.25, -3.7), (-0.62, 1.0), (-0.6, 3.2)]);
+    piece(t, r, hl, P::Moteur, &[(-0.3, 4.2), (0.3, 4.2), (0.58, 3.3), (-0.58, 3.3)]);
+    piece(t, r, hl, P::Aile, &[(-5.5, 2.5), (5.5, 2.5), (5.5, 1.0), (-5.5, 1.0)]);
+    for s in [-1.0f32, 1.0] {
+        piece(t, r, hl, P::Volets, &[(0.7 * s, 1.4), (3.1 * s, 1.4), (3.1 * s, 1.0), (0.7 * s, 1.0)]);
+        piece(t, r, hl, P::Ailerons, &[(3.2 * s, 1.4), (5.3 * s, 1.4), (5.3 * s, 1.0), (3.2 * s, 1.0)]);
+    }
+    piece(t, r, hl, P::EmpV, &[(-0.1, -2.3), (0.1, -2.3), (0.1, -3.75), (-0.1, -3.75)]);
+    piece(t, r, hl, P::Dir, &[(-0.1, -3.75), (0.1, -3.75), (0.1, -4.15), (-0.1, -4.15)]);
+    piece(t, r, hl, P::Helice, &[(-1.0, 4.42), (1.0, 4.42), (1.0, 4.27), (-1.0, 4.27)]);
+}
+
+/// Avion vu de côté, nez à droite. `prof` : braquage de la profondeur (en
+/// unités, > 0 vers le haut) ; `volet` : sortie des volets (0 → 1).
+fn avion_profil(t: &mut Toile, r: &Rep, hl: &[P], prof: f32, volet: f32, train: Train) {
+    let (_, tb) = teintes(hl, P::Train);
+    let tf = if hl.contains(&P::Train) { SURL } else { CLAIR };
+    let roue = |t: &mut Toile, c: Vec2, rr: f32| {
+        t.disque(c, rr, tb, 1.0);
+        t.disque(c, rr * 0.45, tf, 1.0);
+    };
+    match train {
+        Train::Tricycle => {
+            ligne(t, r.p(0.75, -0.35), r.p(0.55, -1.12), 0.07 * r.u, tb);
+            ligne(t, r.p(3.25, -0.3), r.p(3.35, -1.12), 0.06 * r.u, tb);
+            roue(t, r.p(0.55, -1.15), 0.3 * r.u);
+            roue(t, r.p(3.35, -1.17), 0.24 * r.u);
+        }
+        Train::Classique => {
+            ligne(t, r.p(2.25, -0.42), r.p(2.35, -1.12), 0.07 * r.u, tb);
+            ligne(t, r.p(-3.55, 0.3), r.p(-3.6, 0.07), 0.04 * r.u, tb);
+            roue(t, r.p(2.35, -1.15), 0.3 * r.u);
+            roue(t, r.p(-3.6, 0.07), 0.13 * r.u);
+        }
+        Train::Aucun => {}
+    }
+    piece(t, r, hl, P::EmpV, &[(-3.75, 0.45), (-2.5, 0.5), (-3.15, 2.15), (-3.75, 2.15)]);
+    piece(t, r, hl, P::Dir, &[(-4.05, 0.45), (-3.75, 0.45), (-3.75, 2.15), (-3.95, 2.15)]);
+    piece(t, r, hl, P::Fuselage, &[(4.15, 0.1), (3.3, 0.6), (2.4, 1.25), (0.5, 1.3), (-3.75, 0.55), (-3.85, 0.25), (-0.2, -0.4), (2.6, -0.45), (3.7, -0.3)]);
+    piece(t, r, hl, P::Moteur, &[(4.15, 0.1), (3.3, 0.6), (2.55, 0.62), (2.6, -0.45), (3.7, -0.3)]);
+    let (cf, cb) = if hl.contains(&P::Cabine) { (SURL, ORANGE) } else { (CIEL, ENCRE) };
+    forme(t, &r.ps(&[(2.3, 1.17), (0.75, 1.2), (0.75, 0.68), (1.95, 0.66)]), cf, 1.5, cb);
+    piece(t, r, hl, P::EmpH, &[(-3.75, 0.3), (-2.45, 0.33), (-2.45, 0.43), (-3.75, 0.43)]);
+    let cp = if hl.contains(&P::Prof) { ORANGE } else { GRIS };
+    ligne(t, r.p(-3.75, 0.37), r.p(-4.3, 0.37 + prof), 0.1 * r.u, cp);
+    piece(t, r, hl, P::Aile, &[(0.65, 1.32), (2.15, 1.38), (2.15, 1.56), (0.65, 1.52)]);
+    let cv = if hl.contains(&P::Volets) { ORANGE } else { GRIS };
+    let a = volet * 0.6;
+    ligne(t, r.p(0.65, 1.42), r.p(0.65 - 0.5 * a.cos(), 1.42 - 0.5 * a.sin()), 0.12 * r.u, cv);
+    ligne(t, r.p(1.7, 1.32), r.p(1.05, -0.32), 0.04 * r.u, ENCRE);
+    let (_, hb) = teintes(hl, P::Helice);
+    ligne(t, r.p(4.32, -1.05), r.p(4.32, 1.25), 0.09 * r.u, hb);
+    forme(t, &r.ps(&[(4.15, 0.28), (4.5, 0.1), (4.15, -0.08)]), PALE, 1.5, ENCRE);
+}
+
+/// Avion vu de l'arrière ; `bank` > 0 : aile droite basse ; `ail` : braquage
+/// des ailerons (> 0 : aileron gauche bas, droit haut).
+fn avion_arriere(t: &mut Toile, c: Vec2, u: f32, bank: f32, ail: f32, ailerons_en_avant: bool) {
+    let r = Rep { c, u, a: -bank };
+    ligne(t, r.p(-0.9, -0.1), r.p(0.9, -0.1), 0.07 * u, GRIS);
+    ligne(t, r.p(0.0, 0.15), r.p(0.0, 0.85), 0.09 * u, ENCRE);
+    ligne(t, r.p(-2.8, 0.15), r.p(2.8, 0.15), 0.11 * u, ENCRE);
+    t.disque(r.p(0.0, -0.12), 0.3 * u, PALE, 1.0);
+    t.cercle(r.p(0.0, -0.12), 0.3 * u, 2.0, ENCRE, 1.0, false);
+    let ca = if ailerons_en_avant { ORANGE } else { GRIS };
+    ligne(t, r.p(-2.15, 0.15), r.p(-2.8, 0.15 - 0.28 * ail), 0.09 * u, ca);
+    ligne(t, r.p(2.15, 0.15), r.p(2.8, 0.15 + 0.28 * ail), 0.09 * u, ca);
+}
+
+fn d_avion(t: &mut Toile, tm: f32, vue: Vue, partie: Partie) {
+    let hl: &[P] = match partie {
+        Partie::Tout => &[],
+        Partie::Fuselage => &[P::Fuselage, P::Cabine],
+        Partie::Empennages => &[P::EmpH, P::Prof, P::EmpV, P::Dir],
+        Partie::Gouvernes => &[P::Prof, P::Dir, P::Ailerons, P::Volets],
+        Partie::Moteur => &[P::Moteur, P::Helice],
+    };
+    match vue {
+        Vue::Dessus => avion_dessus(t, &rep_dessus(), hl),
+        Vue::Profil => {
+            let sol = PROFIL_C.y + 1.45 * PROFIL_U;
+            ligne(t, v(30.0, sol), v(790.0, sol), 3.0, HERBE);
+            let bouge = matches!(partie, Partie::Empennages | Partie::Gouvernes);
+            let prof = if bouge { 0.3 * (tm * 1.3).sin() } else { 0.0 };
+            let r = rep_profil();
+            avion_profil(t, &r, hl, prof, 0.0, Train::Tricycle);
+            if partie == Partie::Empennages {
+                ligne(t, r.p(-4.3, 0.37), v(60.0, 288.0), 1.2, GRIS);
+                ligne(t, r.p(-3.1, 0.36), v(230.0, 280.0), 1.2, GRIS);
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Cellule et commandes.
+// ---------------------------------------------------------------------------
+
+fn d_structure_aile(t: &mut Toile) {
+    let (x0, x1, ya, yf) = (60.0, 760.0, 120.0, 300.0);
+    // Fuselage (sous l'aile haute).
+    rect(t, 385.0, 80.0, 435.0, 340.0, PALE, 2.0, ENCRE);
+    rect(t, x0, ya, x1, yf, CLAIR, 0.0, ENCRE);
+    // Nervures, puis longerons.
+    let mut x = x0;
+    while x <= x1 + 0.1 {
+        ligne(t, v(x, ya), v(x, yf), 2.0, GRIS);
+        x += 50.0;
+    }
+    ligne(t, v(x0, 165.0), v(x1, 165.0), 7.0, ENCRE);
+    ligne(t, v(x0, 245.0), v(x1, 245.0), 6.0, ENCRE);
+    // Revêtement déjà posé sur la partie droite.
+    rect(t, 470.0, ya, x1, yf, PALE, 0.0, ENCRE);
+    polyligne(t, &[v(x0, ya), v(x1, ya), v(x1, yf), v(x0, yf), v(x0, ya)], 2.5, ENCRE);
+    // Repères vers les étiquettes.
+    ligne(t, v(230.0, 165.0), v(230.0, 96.0), 1.5, ENCRE);
+    ligne(t, v(410.0, 140.0), v(410.0, 96.0), 1.5, ENCRE);
+    ligne(t, v(620.0, 200.0), v(620.0, 96.0), 1.5, ENCRE);
+    // Cotes.
+    double_fleche(t, v(x0, 340.0), v(x1, 340.0), 2.0, BLEU);
+    double_fleche(t, v(40.0, ya), v(40.0, yf), 2.0, BLEU);
+}
+
+fn d_trains(t: &mut Toile) {
+    ligne(t, v(30.0, 300.0), v(390.0, 300.0), 3.0, HERBE);
+    ligne(t, v(430.0, 300.0), v(790.0, 300.0), 3.0, HERBE);
+    let tri = Rep { c: v(206.0, 242.0), u: 40.0, a: 0.0 };
+    avion_profil(t, &tri, &[P::Train], 0.0, 0.0, Train::Tricycle);
+    let cla = Rep { c: v(612.0, 264.7), u: 40.0, a: 0.227 };
+    avion_profil(t, &cla, &[P::Train], 0.0, 0.0, Train::Classique);
+}
+
+fn d_roue(t: &mut Toile) {
+    ligne(t, v(60.0, 370.0), v(470.0, 370.0), 3.0, HERBE);
+    let c = v(270.0, 270.0);
+    rect(t, 245.0, 40.0, 295.0, 150.0, PALE, 2.0, ENCRE);
+    rect(t, 258.0, 150.0, 282.0, 230.0, CLAIR, 2.0, ENCRE);
+    t.disque(c, 100.0, NOIR, 1.0);
+    t.disque(c, 62.0, PALE, 1.0);
+    t.cercle(c, 62.0, 2.0, ENCRE, 1.0, false);
+    t.disque(c, 48.0, METAL, 1.0);
+    for k in 0..8 {
+        t.disque(sur(c, 36.0, k as f32 * 45.0), 4.0, PALE, 1.0);
+    }
+    t.disque(c, 14.0, ENCRE, 1.0);
+    rect(t, 296.0, 212.0, 326.0, 246.0, ROUGE, 2.0, ENCRE);
+    ligne(t, v(176.0, 240.0), v(120.0, 200.0), 1.5, ENCRE);
+    ligne(t, v(326.0, 228.0), v(400.0, 202.0), 1.5, ENCRE);
+    ligne(t, v(305.0, 290.0), v(400.0, 300.0), 1.5, ENCRE);
+    // Pédale de palonnier : le haut de la pédale commande le frein.
+    ligne(t, v(540.0, 370.0), v(760.0, 370.0), 3.0, GRIS);
+    forme(t, &[v(586.0, 362.0), v(600.0, 366.0), v(658.0, 196.0), v(644.0, 192.0)], PALE, 2.0, ENCRE);
+    fleche(t, v(705.0, 158.0), v(660.0, 198.0), 4.0, ORANGE);
+    fleche(t, v(560.0, 270.0), v(612.0, 288.0), 3.0, BLEU);
+}
+
+fn d_cockpit(t: &mut Toile) {
+    rect(t, 50.0, 60.0, 770.0, 215.0, [0.10, 0.11, 0.13], 2.0, ENCRE);
+    for (x, y) in [(120.0, 105.0), (180.0, 105.0), (240.0, 105.0), (120.0, 170.0), (180.0, 170.0), (240.0, 170.0)] {
+        t.disque(v(x, y), 26.0, NOIR, 1.0);
+        t.cercle(v(x, y), 26.0, 1.5, METAL, 1.0, false);
+        ligne(t, v(x, y), v(x + 12.0, y - 14.0), 2.0, BLANC);
+    }
+    rect(t, 460.0, 80.0, 560.0, 200.0, NOIR, 1.5, METAL);
+    for y in [95.0, 130.0, 165.0] {
+        rect(t, 470.0, y, 550.0, y + 18.0, [0.10, 0.55, 0.15], 0.0, ENCRE);
+    }
+    for x in [640.0, 700.0] {
+        t.disque(v(x, 110.0), 22.0, NOIR, 1.0);
+        ligne(t, v(x, 110.0), v(x - 10.0, 96.0), 2.0, BLANC);
+    }
+    for xc in [200.0f32, 600.0] {
+        ligne(t, v(xc, 215.0), v(xc, 262.0), 8.0, ENCRE);
+        ligne(t, v(xc - 70.0, 262.0), v(xc + 70.0, 262.0), 9.0, ENCRE);
+        ligne(t, v(xc - 70.0, 262.0), v(xc - 70.0, 225.0), 9.0, ENCRE);
+        ligne(t, v(xc + 70.0, 262.0), v(xc + 70.0, 225.0), 9.0, ENCRE);
+        for dx in [-40.0f32, 40.0] {
+            rect(t, xc + dx - 18.0, 330.0, xc + dx + 18.0, 385.0, PALE, 2.0, ENCRE);
+        }
+    }
+    ligne(t, v(410.0, 215.0), v(410.0, 252.0), 5.0, METAL);
+    t.disque(v(410.0, 256.0), 11.0, NOIR, 1.0);
+    ligne(t, v(30.0, 395.0), v(790.0, 395.0), 2.0, GRIS);
+}
+
+fn d_manche(t: &mut Toile, tm: f32, axe: Axe) {
+    tiret(t, v(410.0, 30.0), v(410.0, 390.0), 1.0, PALE);
+    let ph = (tm * 1.2).sin();
+    match axe {
+        Axe::Tangage => {
+            ligne(t, v(60.0, 330.0), v(360.0, 330.0), 3.0, GRIS);
+            let a = 0.35 * ph;
+            let piv = v(210.0, 330.0);
+            let haut = v(piv.x - 170.0 * a.sin(), piv.y - 170.0 * a.cos());
+            ligne(t, piv, haut, 10.0, ENCRE);
+            t.disque(haut, 15.0, ENCRE, 1.0);
+            t.disque(piv, 9.0, GRIS, 1.0);
+            fleche(t, v(210.0, 120.0), v(130.0, 120.0), 3.0, BLEU);
+            fleche(t, v(210.0, 120.0), v(290.0, 120.0), 3.0, BLEU);
+            let r = Rep { c: v(615.0, 225.0), u: 36.0, a: 0.25 * ph };
+            avion_profil(t, &r, &[P::Prof], 0.35 * ph, 0.0, Train::Aucun);
+        }
+        Axe::Roulis => {
+            let c = v(210.0, 210.0);
+            let rr = Rep { c, u: 1.0, a: -0.5 * ph };
+            ligne(t, rr.p(-90.0, 0.0), rr.p(90.0, 0.0), 10.0, ENCRE);
+            ligne(t, rr.p(-90.0, 0.0), rr.p(-90.0, 45.0), 10.0, ENCRE);
+            ligne(t, rr.p(90.0, 0.0), rr.p(90.0, 45.0), 10.0, ENCRE);
+            t.disque(c, 16.0, ENCRE, 1.0);
+            arc(t, c, 125.0, 60.0, 120.0, 2.5, BLEU);
+            fleche(t, sur(c, 125.0, 70.0), sur(c, 125.0, 57.0), 2.5, BLEU);
+            fleche(t, sur(c, 125.0, 110.0), sur(c, 125.0, 123.0), 2.5, BLEU);
+            avion_arriere(t, v(615.0, 210.0), 55.0, 0.5 * ph, ph, true);
+        }
+        Axe::Lacet => {
+            let d = 32.0 * ph;
+            ligne(t, v(145.0, 245.0 + d), v(275.0, 245.0 - d), 4.0, GRIS);
+            t.disque(v(210.0, 245.0), 6.0, ENCRE, 1.0);
+            rect(t, 120.0, 200.0 + d, 170.0, 290.0 + d, PALE, 2.0, ENCRE);
+            rect(t, 250.0, 200.0 - d, 300.0, 290.0 - d, PALE, 2.0, ENCRE);
+            let r = Rep { c: v(615.0, 215.0), u: 30.0, a: -0.25 * ph };
+            avion_dessus(t, &r, &[P::Dir]);
+            ligne(t, r.p(0.0, -3.75), r.p(0.5 * ph, -4.5), 6.0, ORANGE);
+        }
+    }
+}
+
+fn d_gouverne_force(t: &mut Toile) {
+    let cg = v(190.0, 200.0);
+    rect(t, 90.0, 188.0, 560.0, 212.0, PALE, 2.0, ENCRE);
+    t.disque(v(90.0, 200.0), 12.0, PALE, 1.0);
+    forme(t, &profil_pts(v(600.0, 200.0), 110.0, 0.0, 0.0), PALE, 2.0, ENCRE);
+    ligne(t, v(655.0, 200.0), v(709.0, 175.0), 9.0, ORANGE);
+    for dy in [-30.0f32, 30.0] {
+        polyligne(t, &[v(480.0, 200.0 + dy), v(650.0, 200.0 + dy), v(760.0, 165.0 + dy)], 2.0, BLEU);
+    }
+    fleche(t, v(640.0, 215.0), v(640.0, 300.0), 4.0, ROUGE);
+    double_fleche(t, v(190.0, 255.0), v(640.0, 255.0), 2.0, GRIS);
+    t.disque(cg, 16.0, BLANC, 1.0);
+    t.cercle(cg, 16.0, 2.0, ENCRE, 1.0, false);
+    ligne(t, cg - v(16.0, 0.0), cg + v(16.0, 0.0), 2.0, ENCRE);
+    ligne(t, cg - v(0.0, 16.0), cg + v(0.0, 16.0), 2.0, ENCRE);
+    arc(t, cg, 70.0, 205.0, 150.0, 3.0, VERT);
+    fleche(t, sur(cg, 70.0, 160.0), sur(cg, 70.0, 147.0), 3.0, VERT);
+}
+
+fn d_volets(t: &mut Toile, tm: f32) {
+    let k = 0.5 - 0.5 * (tm * 0.9).cos();
+    let (c, l) = (v(330.0, 210.0), 380.0);
+    let a = -(3.0f32).to_radians();
+    let charniere = 0.74;
+    let defl = (k * 40.0).to_radians();
+    let hx = (charniere - 0.5) * l;
+    let pt = |x: f32, y: f32| -> Vec2 {
+        let (mut lx, mut ly) = ((x - 0.5) * l, y * l);
+        if x > charniere {
+            let (dx, dy) = (lx - hx, ly);
+            let (s, co) = (-defl).sin_cos();
+            lx = hx + dx * co - dy * s;
+            ly = dx * s + dy * co;
+        }
+        pr(c, a, lx, ly)
+    };
+    let (mut corps, mut dessous) = (Vec::new(), Vec::new());
+    for i in 0..=24 {
+        let x = charniere * (i as f32 / 24.0).powf(1.6);
+        corps.push(pt(x, yc(x, 0.02) + yt(x)));
+        dessous.push(pt(x, yc(x, 0.02) - yt(x)));
+    }
+    dessous.reverse();
+    corps.extend(dessous);
+    let (mut volet, mut vdessous) = (Vec::new(), Vec::new());
+    for i in 0..=10 {
+        let x = charniere + 0.005 + (1.0 - charniere - 0.005) * i as f32 / 10.0;
+        volet.push(pt(x, yc(x, 0.02) + yt(x)));
+        vdessous.push(pt(x, yc(x, 0.02) - yt(x)));
+    }
+    vdessous.reverse();
+    volet.extend(vdessous);
+    for y in [150.0f32, 210.0, 270.0] {
+        fleche(t, v(20.0, y), v(90.0, y), 3.0, BLEU);
+    }
+    forme(t, &corps, PALE, 2.0, ENCRE);
+    forme(t, &volet, SURL, 2.0, ORANGE);
+    let base = pt(0.35, 0.05);
+    fleche(t, base, base - v(0.0, 70.0 + 110.0 * k), 5.0, VERT);
+    let b2 = pt(0.6, 0.0);
+    fleche(t, b2, b2 + v(25.0 + 80.0 * k, 0.0), 5.0, ROUGE);
+}
+
+fn d_trim(t: &mut Toile) {
+    tiret(t, v(400.0, 30.0), v(400.0, 390.0), 1.0, PALE);
+    // Volant de trim vu de côté.
+    rect(t, 150.0, 110.0, 190.0, 290.0, GRIS, 2.0, ENCRE);
+    let mut y = 116.0;
+    while y < 288.0 {
+        ligne(t, v(152.0, y), v(188.0, y), 2.0, ENCRE);
+        y += 12.0;
+    }
+    fleche(t, v(214.0, 200.0), v(214.0, 130.0), 3.0, BLEU);
+    fleche(t, v(214.0, 210.0), v(214.0, 280.0), 3.0, BLEU);
+    // Empennage, profondeur, tab.
+    forme(t, &profil_pts(v(520.0, 200.0), 200.0, 0.0, 0.0), PALE, 2.0, ENCRE);
+    ligne(t, v(620.0, 200.0), v(690.0, 187.0), 10.0, GRIS);
+    ligne(t, v(690.0, 187.0), v(728.0, 200.0), 7.0, ORANGE);
+    fleche(t, v(775.0, 280.0), v(738.0, 212.0), 3.0, BLEU);
+}
+
+fn d_lacet_inverse(t: &mut Toile, tm: f32) {
+    let k = 0.5 - 0.5 * (tm * 0.8).cos();
+    let r = Rep { c: v(410.0, 235.0), u: 36.0, a: 0.12 * k };
+    avion_dessus(t, &r, &[P::Ailerons]);
+    fleche(t, r.p(-4.6, 1.0), r.p(-4.6, -1.4), 5.0, ROUGE);
+    fleche(t, r.p(4.6, 1.0), r.p(4.6, 0.3), 5.0, ROUGE);
+    arc(t, r.c, 175.0, 95.0, 120.0, 3.0, BLEU);
+    fleche(t, sur(r.c, 175.0, 112.0), sur(r.c, 175.0, 124.0), 3.0, BLEU);
+    fleche(t, v(600.0, 62.0), v(720.0, 62.0), 4.0, VERT);
+    ligne(t, r.p(0.0, -3.75), r.p(0.35, -4.4), 5.0, ORANGE);
+}
+
+// ---------------------------------------------------------------------------
+// Contraintes sur la cellule.
+// ---------------------------------------------------------------------------
+
+fn d_aile_flexion(t: &mut Toile, tm: f32) {
+    let k = 0.5 - 0.5 * (tm * 1.1).cos();
+    let c = v(410.0, 230.0);
+    ligne(t, c - v(0.0, 22.0), c - v(0.0, 70.0), 6.0, ENCRE);
+    for s in [-1.0f32, 1.0] {
+        let point = |f: f32| v(c.x + s * (20.0 + 330.0 * f), c.y - 8.0 - k * 70.0 * f * f);
+        let mut prev = point(0.0);
+        for i in 1..=20 {
+            let f = i as f32 / 20.0;
+            let p = point(f);
+            ligne(t, prev, p, 10.0 - 4.0 * f, ENCRE);
+            prev = p;
+        }
+        for j in 1..=4 {
+            let b = point(j as f32 / 5.0);
+            fleche(t, b - v(0.0, 6.0), b - v(0.0, 36.0 + 40.0 * k), 3.0, VERT);
+        }
+    }
+    t.disque(c, 22.0, PALE, 1.0);
+    t.cercle(c, 22.0, 2.0, ENCRE, 1.0, false);
+    fleche(t, c + v(0.0, 24.0), c + v(0.0, 120.0), 4.0, GRIS);
+}
+
+fn d_facteur_charge(t: &mut Toile) {
+    tiret(t, v(410.0, 40.0), v(410.0, 370.0), 1.0, PALE);
+    avion_arriere(t, v(220.0, 250.0), 42.0, 0.0, 0.0, false);
+    fleche(t, v(220.0, 238.0), v(220.0, 150.0), 5.0, BLEU);
+    fleche(t, v(220.0, 264.0), v(220.0, 352.0), 5.0, GRIS);
+    let c = v(610.0, 250.0);
+    let b = 60f32.to_radians();
+    avion_arriere(t, c, 42.0, b, 0.0, false);
+    let dir = v(b.sin(), -b.cos());
+    tiret(t, c + dir * 180.0, v(c.x, c.y - 90.0), 1.5, GRIS);
+    fleche(t, c, v(c.x, c.y - 90.0), 4.0, VERT);
+    fleche(t, c, c + dir * 180.0, 5.0, BLEU);
+    fleche(t, c + v(0.0, 12.0), c + v(0.0, 102.0), 5.0, GRIS);
+}
+
+fn d_categories(t: &mut Toile) {
+    let (base, e) = (360.0, 42.0);
+    for g in 1..=7 {
+        tiret(t, v(130.0, base - g as f32 * e), v(760.0, base - g as f32 * e), 1.0, CLAIR);
+    }
+    ligne(t, v(130.0, base - e), v(760.0, base - e), 2.0, GRIS);
+    ligne(t, v(130.0, base), v(760.0, base), 2.0, ENCRE);
+    ligne(t, v(130.0, base), v(130.0, base - 7.4 * e), 2.0, ENCRE);
+    for (x, g, col) in [(250.0, 3.8, BLEU), (430.0, 4.4, ORANGE), (610.0, 6.0, ROUGE)] {
+        rect(t, x - 50.0, base - g * e, x + 50.0, base, col, 2.0, ENCRE);
+    }
+}
+
+fn d_elastique(t: &mut Toile) {
+    let o = v(120.0, 370.0);
+    fleche(t, o, v(770.0, 370.0), 2.0, ENCRE);
+    fleche(t, o, v(120.0, 36.0), 2.0, ENCRE);
+    tiret(t, v(120.0, 170.0), v(760.0, 170.0), 1.5, GRIS);
+    tiret(t, v(120.0, 100.0), v(760.0, 100.0), 1.5, GRIS);
+    let p1 = v(380.0, 170.0);
+    ligne(t, o, p1, 4.0, VERT);
+    let (ctrl, p2) = (v(520.0, 110.0), v(640.0, 100.0));
+    let mut prev = p1;
+    for i in 1..=20 {
+        let s = i as f32 / 20.0;
+        let q = p1 * (1.0 - s) * (1.0 - s) + ctrl * 2.0 * s * (1.0 - s) + p2 * s * s;
+        ligne(t, prev, q, 4.0, ORANGE);
+        prev = q;
+    }
+    ligne(t, p2 - v(12.0, 12.0), p2 + v(12.0, 12.0), 4.0, ROUGE);
+    ligne(t, p2 + v(-12.0, 12.0), p2 + v(12.0, -12.0), 4.0, ROUGE);
+    double_fleche(t, v(720.0, 170.0), v(720.0, 100.0), 2.0, BLEU);
+}
+
+fn d_domaine(t: &mut Toile, focus_va: bool) {
+    let (x0, y0, ex, ey) = (100.0, 270.0, 160.0, 50.0);
+    let xy = |s: f32, n: f32| v(x0 + s * ex, y0 - n * ey);
+    let (n_lim, n_neg) = (3.8f32, -1.52f32);
+    let va = n_lim.sqrt();
+    let vne = (700.0 - x0) / ex;
+    let mut pts = Vec::new();
+    for i in 0..=30 {
+        let s = va * i as f32 / 30.0;
+        pts.push(xy(s, s * s));
+    }
+    pts.push(xy(vne, n_lim));
+    pts.push(xy(vne, n_neg));
+    pts.push(xy(va, n_neg));
+    for i in (0..=30).rev() {
+        let s = va * i as f32 / 30.0;
+        pts.push(xy(s, -0.4 * s * s));
+    }
+    forme(t, &pts, [0.62, 0.78, 0.95], 2.5, ENCRE);
+    ligne(t, xy(0.0, 0.0), v(780.0, y0), 1.5, GRIS);
+    ligne(t, v(x0, 25.0), v(x0, 395.0), 1.5, GRIS);
+    tiret(t, xy(0.0, 1.0), xy(vne, 1.0), 1.5, GRIS);
+    let (cva, eva) = if focus_va { (ORANGE, 4.0) } else { (GRIS, 2.0) };
+    tiret(t, xy(va, n_lim + 0.6), xy(va, n_neg - 0.5), eva, cva);
+    ligne(t, xy(vne, n_lim + 0.6), xy(vne, n_neg - 0.5), 4.0, ROUGE);
+    if focus_va {
+        t.disque(xy(va, n_lim), 8.0, ORANGE, 1.0);
+    }
+}
+
+fn d_fatigue(t: &mut Toile, tm: f32) {
+    ligne(t, v(60.0, 150.0), v(760.0, 150.0), 1.5, GRIS);
+    let mut prev = v(60.0, 150.0);
+    for i in 1..=280 {
+        let x = 60.0 + i as f32 * 2.5;
+        let amp = 40.0 + 25.0 * (x * 0.013).sin() + 15.0 * (x * 0.051).sin();
+        let p = v(x, 150.0 - amp * (x * 0.09).sin());
+        ligne(t, prev, p, 2.0, BLEU);
+        prev = p;
+    }
+    rect(t, 240.0, 250.0, 580.0, 380.0, PALE, 2.0, ENCRE);
+    for x in [300.0f32, 410.0, 520.0] {
+        t.disque(v(x, 315.0), 12.0, BLANC, 1.0);
+        t.cercle(v(x, 315.0), 12.0, 2.0, ENCRE, 1.0, false);
+    }
+    let k = (tm / 6.0).fract();
+    let mut p = v(422.0, 315.0);
+    for j in 0..(k * 10.0) as usize {
+        let q = p + v(8.0, if j % 2 == 0 { -5.0 } else { 5.0 });
+        ligne(t, p, q, 2.5, ROUGE);
+        p = q;
+    }
+}
+
+fn d_profil_vol(t: &mut Toile, tm: f32) {
+    let sol = 330.0;
+    rect(t, 0.0, sol, 820.0, 420.0, [0.55, 0.70, 0.45], 0.0, ENCRE);
+    let chemin = [v(30.0, sol), v(150.0, sol), v(300.0, 120.0), v(560.0, 120.0), v(720.0, sol), v(800.0, sol)];
+    for s in chemin.windows(2) {
+        tiret(t, s[0], s[1], 2.0, GRIS);
+    }
+    let mut x = 40.0;
+    while x < 140.0 {
+        ligne(t, v(x, sol - 2.0), v(x + 6.0, sol - 8.0), 2.0, ORANGE);
+        ligne(t, v(x + 6.0, sol - 8.0), v(x + 12.0, sol - 2.0), 2.0, ORANGE);
+        x += 12.0;
+    }
+    let mut prev = v(360.0, 120.0);
+    for i in 1..=70 {
+        let x = 360.0 + i as f32 * 2.0;
+        let p = v(x, 120.0 + 9.0 * (x * 0.35).sin() * (x * 0.05).sin());
+        ligne(t, prev, p, 2.5, ORANGE);
+        prev = p;
+    }
+    for k in 0..8 {
+        ligne(t, v(720.0, sol), sur(v(720.0, sol), 14.0, k as f32 * 45.0), 2.0, ROUGE);
+    }
+    let l = longueur(&chemin);
+    if let Some((p, u)) = le_long(&chemin, (tm / 10.0).fract() * l) {
+        let r = Rep { c: p - v(0.0, 10.0), u: 11.0, a: (-u.y).atan2(u.x) };
+        avion_profil(t, &r, &[], 0.0, 0.0, Train::Aucun);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Comment l'avion vole.
+// ---------------------------------------------------------------------------
+
+fn d_quatre_forces(t: &mut Toile) {
+    let r = Rep { c: v(400.0, 225.0), u: 58.0, a: 0.0 };
+    avion_profil(t, &r, &[], 0.0, 0.0, Train::Tricycle);
+    let cg = r.p(1.3, 0.55);
+    fleche(t, cg, cg - v(0.0, 165.0), 5.0, BLEU);
+    fleche(t, cg, cg + v(0.0, 165.0), 5.0, GRIS);
+    let nez = r.p(4.4, 0.1);
+    fleche(t, nez, nez + v(110.0, 0.0), 5.0, VERT);
+    let queue = r.p(-3.0, 0.4);
+    fleche(t, queue, queue - v(110.0, 0.0), 5.0, ROUGE);
+}
+
+fn d_profil(t: &mut Toile) {
+    let (c, l, aoa) = (v(430.0, 215.0), 440.0, 8.0);
+    for y in [150.0f32, 215.0, 280.0] {
+        fleche(t, v(30.0, y), v(150.0, y), 3.0, BLEU);
+    }
+    let (ba, bf) = bords(c, l, aoa);
+    tiret(t, ba, ba + v(300.0, 0.0), 1.5, BLEU);
+    forme(t, &profil_pts(c, l, aoa, 0.03), PALE, 2.5, ENCRE);
+    let d = bf - ba;
+    tiret(t, ba - d * 0.06, bf + d * 0.06, 1.5, GRIS);
+    arc(t, ba, 140.0, -aoa, 0.0, 2.5, ORANGE);
+}
+
+fn d_pression(t: &mut Toile) {
+    let (c, l, aoa) = (v(410.0, 215.0), 360.0, 5.0);
+    let g = |x: f32| (-((x - c.x) / (l * 0.40)).powi(2)).exp();
+    for (yb, a) in [(175.0f32, 26.0f32), (150.0, 18.0), (125.0, 11.0)] {
+        let mut prev = v(40.0, yb);
+        for i in 1..=74 {
+            let x = 40.0 + i as f32 * 10.0;
+            let p = v(x, yb - a * g(x));
+            ligne(t, prev, p, 2.0, BLEU);
+            prev = p;
+        }
+    }
+    for (yb, a) in [(265.0f32, 6.0f32), (305.0, 3.0), (345.0, 1.5)] {
+        let mut prev = v(40.0, yb);
+        for i in 1..=74 {
+            let x = 40.0 + i as f32 * 10.0;
+            let p = v(x, yb + a * g(x));
+            ligne(t, prev, p, 2.0, [0.35, 0.50, 0.75]);
+            prev = p;
+        }
+    }
+    forme(t, &profil_pts(c, l, aoa, 0.03), PALE, 2.5, ENCRE);
+    for x in [300.0f32, 360.0, 420.0, 480.0, 540.0] {
+        ligne(t, v(x - 9.0, 168.0), v(x + 9.0, 168.0), 4.0, BLEU);
+        ligne(t, v(x - 9.0, 248.0), v(x + 9.0, 248.0), 4.0, ROUGE);
+        ligne(t, v(x, 239.0), v(x, 257.0), 4.0, ROUGE);
+    }
+    fleche(t, c - v(0.0, 20.0), c - v(0.0, 150.0), 5.0, VERT);
+}
+
+fn d_resultante(t: &mut Toile, decompose: bool) {
+    let (c, l, aoa) = (v(380.0, 235.0), 380.0, 6.0);
+    for y in [170.0f32, 235.0, 300.0] {
+        fleche(t, v(30.0, y), v(130.0, y), 3.0, BLEU);
+    }
+    forme(t, &profil_pts(c, l, aoa, 0.03), PALE, 2.5, ENCRE);
+    for y0 in [215.0f32, 245.0, 275.0] {
+        fleche(t, v(590.0, y0), v(700.0, y0 + 45.0), 3.0, BLEU);
+    }
+    let o = v(342.0, 198.0);
+    let tip = o + v(55.0, -150.0);
+    if decompose {
+        tiret(t, v(o.x, tip.y), tip, 1.5, GRIS);
+        tiret(t, v(tip.x, o.y), tip, 1.5, GRIS);
+        fleche(t, o, v(o.x, tip.y), 4.0, VERT);
+        fleche(t, o, v(tip.x, o.y), 4.0, ROUGE);
+    }
+    fleche(t, o, tip, 5.0, BLEU);
+}
+
+fn d_tourbillons(t: &mut Toile, tm: f32) {
+    let c = v(410.0, 200.0);
+    let u = 62.0;
+    avion_arriere(t, c, u, 0.0, 0.0, false);
+    for x in [300.0f32, 360.0, 460.0, 520.0] {
+        ligne(t, v(x - 9.0, 160.0), v(x + 9.0, 160.0), 4.0, BLEU);
+        ligne(t, v(x - 9.0, 240.0), v(x + 9.0, 240.0), 4.0, ROUGE);
+        ligne(t, v(x, 231.0), v(x, 249.0), 4.0, ROUGE);
+    }
+    for s in [-1.0f32, 1.0] {
+        let tip = c + v(s * 2.8 * u, -0.15 * u);
+        let mut prev = tip;
+        for i in 1..=60 {
+            let f = i as f32 / 60.0;
+            let r = 6.0 + 60.0 * f;
+            let ang = -s * (f * 9.0 + tm * 4.0);
+            let p = tip + v(r * ang.cos(), r * ang.sin());
+            ligne(t, prev, p, 2.0, BLEU);
+            prev = p;
+        }
+    }
+}
+
+fn d_effet_sol(t: &mut Toile, tm: f32) {
+    tiret(t, v(410.0, 60.0), v(410.0, 380.0), 1.0, PALE);
+    ligne(t, v(30.0, 360.0), v(390.0, 360.0), 3.0, HERBE);
+    ligne(t, v(430.0, 350.0), v(790.0, 350.0), 3.0, HERBE);
+    // En altitude : tourbillons ronds, libres.
+    let c1 = v(210.0, 150.0);
+    avion_arriere(t, c1, 34.0, 0.0, 0.0, false);
+    for s in [-1.0f32, 1.0] {
+        let tip = c1 + v(s * 2.8 * 34.0, -5.0);
+        ellipse(t, tip, 34.0, 34.0, 2.0, BLEU);
+        let a = -s * tm * 4.0;
+        t.disque(tip + v(34.0 * a.cos(), 34.0 * a.sin()), 5.0, BLEU, 1.0);
+    }
+    // Près du sol : tourbillons écrasés.
+    let c2 = v(610.0, 300.0);
+    avion_arriere(t, c2, 34.0, 0.0, 0.0, false);
+    for s in [-1.0f32, 1.0] {
+        let tip = c2 + v(s * (2.8 * 34.0 + 10.0), 8.0);
+        ellipse(t, tip, 30.0, 14.0, 2.0, BLEU);
+        let a = -s * tm * 4.0;
+        t.disque(tip + v(30.0 * a.cos(), 14.0 * a.sin()), 5.0, BLEU, 1.0);
+    }
+    double_fleche(t, v(760.0, 296.0), v(760.0, 348.0), 2.0, GRIS);
+}
+
+fn d_sillage(t: &mut Toile, tm: f32) {
+    let gros = Rep { c: v(640.0, 140.0), u: 26.0, a: -0.08 };
+    tiret(t, v(40.0, 92.0), v(640.0, 140.0), 1.5, GRIS);
+    let derive = (tm * 8.0) % 16.0;
+    for k in 1..=7 {
+        let x = 600.0 - k as f32 * 70.0;
+        let y = 140.0 + (x - 640.0) * 0.08 + 18.0 + k as f32 * 16.0 + derive;
+        let r = 10.0 + k as f32 * 1.5;
+        t.cercle(v(x, y), r, 2.0, BLEU, 1.0, false);
+        let a = tm * 3.0 + k as f32;
+        ligne(t, v(x - r * a.cos(), y - r * a.sin()), v(x + r * a.cos(), y + r * a.sin()), 1.5, BLEU);
+    }
+    avion_profil(t, &gros, &[], 0.0, 0.0, Train::Aucun);
+    let petit = Rep { c: v(150.0, 70.0), u: 11.0, a: -0.08 };
+    avion_profil(t, &petit, &[], 0.0, 0.0, Train::Aucun);
+    tiret(t, v(205.0, 75.0), v(400.0, 92.0), 2.0, VERT);
+    fleche(t, v(380.0, 90.0), v(410.0, 93.0), 2.0, VERT);
+}
+
+// ---------------------------------------------------------------------------
+// Instruments.
+// ---------------------------------------------------------------------------
+
+fn lunette(t: &mut Toile, c: Vec2, r: f32) {
+    t.disque(c, r + 5.0, LUNETTE, 1.0);
+    t.disque(c, r, NOIR, 1.0);
+}
+fn graduer(t: &mut Toile, c: Vec2, r: f32, a0: f32, a1: f32, n: usize, chaque: usize) {
+    for i in 0..=n {
+        let a = a0 + (a1 - a0) * i as f32 / n as f32;
+        let long = i % chaque == 0;
+        let l = if long { r * 0.18 } else { r * 0.09 };
+        ligne(t, sur(c, r - 2.0, a), sur(c, r - l, a), if long { 2.2 } else { 1.2 }, BLANC);
+    }
+}
+fn aiguille(t: &mut Toile, c: Vec2, r: f32, deg: f32, ep: f32, col: C) {
+    ligne(t, c, sur(c, r, deg), ep, col);
+    ligne(t, c, sur(c, r * 0.18, deg + 180.0), ep, col);
+    t.disque(c, ep * 1.4, [0.3, 0.3, 0.32], 1.0);
+}
+
+fn f_anemo(t: &mut Toile, c: Vec2, r: f32, kt: f32) {
+    lunette(t, c, r);
+    let ang = |k: f32| 90.0 - k / 200.0 * 330.0;
+    arc(t, c, r * 0.78, ang(40.0), ang(85.0), r * 0.07, BLANC);
+    arc(t, c, r * 0.89, ang(48.0), ang(129.0), r * 0.08, VERT);
+    arc(t, c, r * 0.89, ang(129.0), ang(163.0), r * 0.08, JAUNE);
+    ligne(t, sur(c, r * 0.97, ang(163.0)), sur(c, r * 0.76, ang(163.0)), r * 0.05, ROUGE);
+    graduer(t, c, r, ang(0.0), ang(200.0), 20, 2);
+    aiguille(t, c, r * 0.85, ang(kt), r * 0.05, BLANC);
+}
+
+fn f_alti(t: &mut Toile, c: Vec2, r: f32, ft: f32) {
+    lunette(t, c, r);
+    graduer(t, c, r, 90.0, -270.0, 50, 5);
+    rect(t, c.x + r * 0.35, c.y - r * 0.1, c.x + r * 0.7, c.y + r * 0.1, CLAIR, 1.0, GRIS);
+    aiguille(t, c, r * 0.55, 90.0 - (ft % 10000.0) / 10000.0 * 360.0, r * 0.08, BLANC);
+    aiguille(t, c, r * 0.88, 90.0 - (ft % 1000.0) / 1000.0 * 360.0, r * 0.04, BLANC);
+}
+
+fn f_vario(t: &mut Toile, c: Vec2, r: f32, fpm: f32) {
+    lunette(t, c, r);
+    graduer(t, c, r, 10.0, 350.0, 34, 2);
+    ligne(t, sur(c, r - 2.0, 180.0), sur(c, r * 0.72, 180.0), 3.5, BLANC);
+    aiguille(t, c, r * 0.85, 180.0 - fpm.clamp(-2000.0, 2000.0) / 2000.0 * 170.0, r * 0.05, BLANC);
+}
+
+/// Horizon artificiel : `bank` en degrés (> 0 : virage à droite), `pitch` en
+/// degrés (> 0 : nez haut).
+fn f_horizon(t: &mut Toile, c: Vec2, r: f32, bank: f32, pitch: f32) {
+    lunette(t, c, r);
+    t.disque(c, r, CIEL, 1.0);
+    let d = (pitch * r * 0.02).clamp(-r * 0.9, r * 0.9);
+    let phi = bank - 90.0;
+    let alpha = (d / r).acos().to_degrees();
+    let pts: Vec<Vec2> = (0..=32).map(|i| sur(c, r, phi - alpha + 2.0 * alpha * i as f32 / 32.0)).collect();
+    forme(t, &pts, TERRE, 0.0, ENCRE);
+    ligne(t, pts[0], pts[32], 2.0, BLANC);
+    ligne(t, c + v(-r * 0.55, 0.0), c + v(-r * 0.15, 0.0), r * 0.06, ORANGE);
+    ligne(t, c + v(r * 0.15, 0.0), c + v(r * 0.55, 0.0), r * 0.06, ORANGE);
+    t.disque(c, r * 0.05, ORANGE, 1.0);
+    ligne(t, sur(c, r * 0.97, 90.0), sur(c, r * 0.80, 90.0), 3.0, BLANC);
+}
+
+fn f_cap(t: &mut Toile, c: Vec2, r: f32, hdg: f32) {
+    lunette(t, c, r);
+    for i in 0..72 {
+        let h = i as f32 * 5.0;
+        let a = 90.0 - (h - hdg);
+        let l = if i % 6 == 0 { r * 0.2 } else if i % 2 == 0 { r * 0.12 } else { r * 0.06 };
+        ligne(t, sur(c, r - 2.0, a), sur(c, r - l, a), if i % 6 == 0 { 2.2 } else { 1.2 }, BLANC);
+        if i == 0 {
+            t.disque(sur(c, r * 0.68, a), r * 0.07, ROUGE, 1.0);
+        }
+    }
+    ligne(t, sur(c, r + 4.0, 90.0), sur(c, r * 0.75, 90.0), 3.0, ORANGE);
+    ligne(t, c + v(0.0, -r * 0.3), c + v(0.0, r * 0.3), 3.0, ORANGE);
+    ligne(t, c + v(-r * 0.25, -r * 0.05), c + v(r * 0.25, -r * 0.05), 3.0, ORANGE);
+}
+
+/// Indicateur de virage et bille : `taux` (−1 → 1), `bille` (−1 → 1).
+fn f_bille(t: &mut Toile, c: Vec2, r: f32, taux: f32, bille: f32) {
+    lunette(t, c, r);
+    for a in [180.0f32, 200.0, 0.0, 340.0] {
+        ligne(t, sur(c, r * 0.97, a), sur(c, r * 0.80, a), 2.5, BLANC);
+    }
+    let rep = Rep { c, u: r, a: -(taux * 20.0).to_radians() };
+    ligne(t, rep.p(-0.6, 0.0), rep.p(0.6, 0.0), r * 0.06, BLANC);
+    ligne(t, rep.p(0.0, 0.0), rep.p(0.0, 0.18), r * 0.05, BLANC);
+    t.disque(c, r * 0.08, BLANC, 1.0);
+    rect(t, c.x - r * 0.5, c.y + r * 0.34, c.x + r * 0.5, c.y + r * 0.56, [0.85, 0.87, 0.80], 0.0, ENCRE);
+    for s in [-1.0f32, 1.0] {
+        ligne(t, v(c.x + s * r * 0.12, c.y + r * 0.32), v(c.x + s * r * 0.12, c.y + r * 0.58), 1.5, NOIR);
+    }
+    t.disque(v(c.x + bille.clamp(-1.0, 1.0) * r * 0.38, c.y + r * 0.45), r * 0.1, NOIR, 1.0);
+}
+
+/// Compas magnétique : fenêtre et rose qui défile ; `demi` : demi-largeur.
+fn f_compas(t: &mut Toile, c: Vec2, demi: f32, hdg: f32) {
+    rect(t, c.x - demi - 8.0, c.y - demi * 0.5 - 8.0, c.x + demi + 8.0, c.y + demi * 0.5 + 8.0, LUNETTE, 0.0, ENCRE);
+    rect(t, c.x - demi, c.y - demi * 0.5, c.x + demi, c.y + demi * 0.5, NOIR, 0.0, ENCRE);
+    let ppd = demi / 35.0;
+    let base = (hdg / 5.0).floor() * 5.0;
+    for k in -8..=8 {
+        let h = base + k as f32 * 5.0;
+        let x = c.x + (h - hdg) * ppd;
+        if (x - c.x).abs() > demi - 4.0 {
+            continue;
+        }
+        let hm = (h.round() as i32).rem_euclid(360);
+        let (lg, ep) = if hm % 90 == 0 {
+            (demi * 0.5, 3.0)
+        } else if hm % 30 == 0 {
+            (demi * 0.32, 2.0)
+        } else if hm % 10 == 0 {
+            (demi * 0.2, 1.5)
+        } else {
+            (demi * 0.1, 1.2)
+        };
+        let col = if hm == 0 { ROUGE } else { BLANC };
+        ligne(t, v(x, c.y + demi * 0.5 - 2.0), v(x, c.y + demi * 0.5 - 2.0 - lg), ep, col);
+    }
+    ligne(t, v(c.x, c.y - demi * 0.5), v(c.x, c.y + demi * 0.5), 2.5, ORANGE);
+}
+
+fn f_amp(t: &mut Toile, c: Vec2, r: f32, val: f32) {
+    lunette(t, c, r);
+    graduer(t, c, r, 150.0, 30.0, 12, 6);
+    aiguille(t, c, r * 0.85, 90.0 - val.clamp(-1.0, 1.0) * 60.0, r * 0.06, BLANC);
+}
+
+/// Jauge à arc vert : `frac` 0 → 1.
+fn f_jauge(t: &mut Toile, c: Vec2, r: f32, frac: f32) {
+    lunette(t, c, r);
+    let ang = |f: f32| 210.0 - f * 240.0;
+    arc(t, c, r * 0.86, ang(0.3), ang(0.75), r * 0.1, VERT);
+    ligne(t, sur(c, r * 0.97, ang(0.9)), sur(c, r * 0.74, ang(0.9)), r * 0.06, ROUGE);
+    graduer(t, c, r, ang(0.0), ang(1.0), 8, 2);
+    aiguille(t, c, r * 0.8, ang(frac), r * 0.06, BLANC);
+}
+
+fn f_tachy(t: &mut Toile, c: Vec2, r: f32, rpm: f32) {
+    lunette(t, c, r);
+    let ang = |n: f32| 225.0 - n / 3500.0 * 270.0;
+    arc(t, c, r * 0.88, ang(2100.0), ang(2700.0), r * 0.09, VERT);
+    ligne(t, sur(c, r * 0.97, ang(2700.0)), sur(c, r * 0.74, ang(2700.0)), r * 0.05, ROUGE);
+    graduer(t, c, r, ang(0.0), ang(3500.0), 35, 5);
+    aiguille(t, c, r * 0.85, ang(rpm), r * 0.05, BLANC);
+}
+
+fn d_tableau(t: &mut Toile, mini: bool) {
+    rect(t, 145.0, 40.0, 805.0, 400.0, [0.02, 0.022, 0.028], 2.0, ENCRE);
+    let r = 58.0;
+    let pos = [v(230.0, 120.0), v(410.0, 120.0), v(590.0, 120.0), v(230.0, 290.0), v(410.0, 290.0), v(590.0, 290.0)];
+    f_anemo(t, pos[0], r, 95.0);
+    f_horizon(t, pos[1], r, 0.0, 0.0);
+    f_alti(t, pos[2], r, 2500.0);
+    f_bille(t, pos[3], r, 0.0, 0.0);
+    f_cap(t, pos[4], r, 30.0);
+    f_vario(t, pos[5], r, 0.0);
+    let compas = v(745.0, 120.0);
+    f_compas(t, compas, 50.0, 30.0);
+    if mini {
+        for i in [1usize, 3, 4, 5] {
+            t.disque(pos[i], r + 8.0, [0.02, 0.022, 0.028], 0.75);
+        }
+        for i in [0usize, 2] {
+            t.cercle(pos[i], r + 11.0, 3.0, ORANGE, 1.0, false);
+        }
+        halo(t, compas.x - 64.0, compas.y - 39.0, compas.x + 64.0, compas.y + 39.0);
+    }
+}
+
+fn d_pitot(t: &mut Toile) {
+    // Aile (au-dessus) avec le tube Pitot, peau du fuselage (en bas) avec la prise statique.
+    rect(t, 60.0, 82.0, 360.0, 96.0, PALE, 2.0, ENCRE);
+    polyligne(t, &[v(140.0, 96.0), v(140.0, 122.0), v(70.0, 122.0)], 6.0, ENCRE);
+    fleche(t, v(8.0, 122.0), v(60.0, 122.0), 3.0, BLEU);
+    rect(t, 40.0, 300.0, 360.0, 312.0, PALE, 2.0, ENCRE);
+    t.disque(v(200.0, 300.0), 6.0, BLANC, 1.0);
+    t.cercle(v(200.0, 300.0), 6.0, 2.0, ENCRE, 1.0, false);
+    // Instruments.
+    let (ia, il, iv) = (v(530.0, 110.0), v(530.0, 220.0), v(530.0, 330.0));
+    f_anemo(t, ia, 46.0, 100.0);
+    f_alti(t, il, 46.0, 1500.0);
+    f_vario(t, iv, 46.0, 300.0);
+    // Pression totale (bleu) : Pitot → anémomètre.
+    polyligne(t, &[v(140.0, 122.0), v(140.0, 140.0), v(300.0, 140.0), v(300.0, 100.0), v(478.0, 100.0)], 5.0, BLEU);
+    // Pression statique (vert) : prise → les trois instruments.
+    polyligne(t, &[v(200.0, 294.0), v(200.0, 270.0), v(440.0, 270.0)], 5.0, VERT);
+    ligne(t, v(440.0, 120.0), v(440.0, 330.0), 5.0, VERT);
+    for y in [120.0f32, 220.0, 330.0] {
+        ligne(t, v(440.0, y), v(478.0, y), 5.0, VERT);
+    }
+}
+
+fn d_instrument(t: &mut Toile, tm: f32, i: Instr) {
+    match i {
+        Instr::Anemo => f_anemo(t, v(410.0, 205.0), 165.0, 95.0 + 30.0 * (tm * 0.6).sin()),
+        Instr::Arcs => {
+            f_anemo(t, v(250.0, 210.0), 165.0, 110.0);
+            for (k, col) in [BLANC, VERT, JAUNE, ROUGE].into_iter().enumerate() {
+                let y = 120.0 + k as f32 * 60.0;
+                rect(t, 468.0, y - 6.0, 502.0, y + 6.0, col, 1.5, ENCRE);
+            }
+        }
+        Instr::Alti => {
+            f_alti(t, v(270.0, 205.0), 165.0, 1500.0 + 900.0 * (tm * 0.25).sin());
+            for row in 0..9 {
+                let y = 380.0 - row as f32 * 40.0;
+                let pas = 14.0 + row as f32 * 7.0;
+                let mut x = 560.0;
+                while x < 760.0 {
+                    t.disque(v(x, y), 3.0, BLEU, 1.0);
+                    x += pas;
+                }
+            }
+            fleche(t, v(792.0, 380.0), v(792.0, 70.0), 3.0, ENCRE);
+        }
+        Instr::Vario => f_vario(t, v(410.0, 210.0), 165.0, 900.0 * (tm * 0.5).sin()),
+        Instr::Compas => f_compas(t, v(410.0, 200.0), 230.0, 90.0 + 22.0 * (tm * 1.7).sin() + 8.0 * (tm * 3.1).sin()),
+        Instr::HorizonCap => {
+            f_horizon(t, v(240.0, 200.0), 150.0, 25.0 * (tm * 0.6).sin(), 6.0 * (tm * 0.4).sin());
+            f_cap(t, v(580.0, 200.0), 150.0, 40.0 + tm * 4.0);
+        }
+        Instr::Bille => f_bille(t, v(410.0, 205.0), 165.0, (tm * 0.5).sin(), 0.8 * (tm * 0.9 + 1.0).sin()),
+    }
+}
+
+fn d_calages(t: &mut Toile) {
+    rect(t, 0.0, 360.0, 170.0, 420.0, EAU, 0.0, ENCRE);
+    forme(t, &[v(170.0, 360.0), v(230.0, 300.0), v(820.0, 300.0), v(820.0, 420.0), v(170.0, 420.0)], [0.55, 0.42, 0.25], 2.0, TERRE);
+    ligne(t, v(600.0, 300.0), v(760.0, 300.0), 6.0, GRIS);
+    tiret(t, v(170.0, 360.0), v(820.0, 360.0), 1.5, EAU);
+    tiret(t, v(0.0, 395.0), v(820.0, 395.0), 2.0, ORANGE);
+    avion_profil(t, &Rep { c: v(420.0, 80.0), u: 15.0, a: 0.0 }, &[], 0.0, 0.0, Train::Aucun);
+    tiret(t, v(280.0, 96.0), v(560.0, 96.0), 1.0, GRIS);
+    double_fleche(t, v(300.0, 98.0), v(300.0, 300.0), 2.5, BLEU);
+    double_fleche(t, v(420.0, 98.0), v(420.0, 360.0), 2.5, VERT);
+    double_fleche(t, v(540.0, 98.0), v(540.0, 395.0), 2.5, ORANGE);
+}
+
+fn d_gyro(t: &mut Toile, tm: f32) {
+    let c = v(330.0, 210.0);
+    let bascule = 0.6 * (tm * 0.7).sin();
+    ellipse(t, c, 170.0, (170.0 * (bascule + 0.5).cos().abs()).max(25.0), 4.0, GRIS);
+    let pts: Vec<Vec2> = (0..48)
+        .map(|i| {
+            let a = i as f32 / 48.0 * std::f32::consts::TAU;
+            c + v(120.0 * a.cos(), 40.0 * a.sin())
+        })
+        .collect();
+    forme(t, &pts, PALE, 3.0, ENCRE);
+    for k in 0..8 {
+        let a = tm * 6.0 + k as f32 * std::f32::consts::FRAC_PI_4;
+        if a.sin() > 0.0 {
+            t.disque(c + v(120.0 * a.cos(), 40.0 * a.sin()), 6.0, ORANGE, 1.0);
+        }
+    }
+    fleche(t, c + v(0.0, 150.0), c - v(0.0, 170.0), 4.0, ROUGE);
+}
+
+fn d_efis(t: &mut Toile, tm: f32) {
+    let c = v(410.0, 185.0);
+    let b = (12.0 * (tm * 0.5).sin()).to_radians();
+    let (dir, nrm) = (v(b.cos(), -b.sin()), v(b.sin(), b.cos()));
+    rect(t, 220.0, 40.0, 600.0, 330.0, CIEL, 0.0, ENCRE);
+    forme(t, &[c - dir * 500.0, c + dir * 500.0, c + dir * 500.0 + nrm * 500.0, c - dir * 500.0 + nrm * 500.0], TERRE, 0.0, ENCRE);
+    ligne(t, c - dir * 400.0, c + dir * 400.0, 2.5, BLANC);
+    for k in [-2.0f32, -1.0, 1.0, 2.0] {
+        let m = c - nrm * k * 32.0;
+        ligne(t, m - dir * 30.0, m + dir * 30.0, 1.5, BLANC);
+    }
+    // Cache : cadre de l'écran autour de l'horizon.
+    rect(t, 100.0, 25.0, 220.0, 395.0, NOIR, 0.0, ENCRE);
+    rect(t, 600.0, 25.0, 720.0, 395.0, NOIR, 0.0, ENCRE);
+    rect(t, 220.0, 25.0, 600.0, 40.0, NOIR, 0.0, ENCRE);
+    rect(t, 220.0, 330.0, 600.0, 395.0, NOIR, 0.0, ENCRE);
+    polyligne(t, &[v(100.0, 25.0), v(720.0, 25.0), v(720.0, 395.0), v(100.0, 395.0), v(100.0, 25.0)], 3.0, GRIS);
+    ligne(t, c + v(-80.0, 0.0), c + v(-25.0, 0.0), 5.0, ORANGE);
+    ligne(t, c + v(25.0, 0.0), c + v(80.0, 0.0), 5.0, ORANGE);
+    t.disque(c, 5.0, ORANGE, 1.0);
+    // Bandes de vitesse et d'altitude qui défilent.
+    for (x0, x1, vitesse) in [(130.0f32, 205.0f32, 6.0f32), (615.0, 690.0, -10.0)] {
+        rect(t, x0, 50.0, x1, 320.0, [0.06, 0.065, 0.08], 1.0, GRIS);
+        let off = (tm * vitesse).rem_euclid(30.0);
+        let mut y = 50.0 + off;
+        while y < 320.0 {
+            ligne(t, v(x1 - 14.0, y), v(x1, y), 1.5, BLANC);
+            y += 30.0;
+        }
+        rect(t, x0 - 6.0, 170.0, x1 + 6.0, 200.0, NOIR, 2.0, BLANC);
+    }
+    // Arc de cap.
+    let cc = v(410.0, 470.0);
+    arc(t, cc, 110.0, 50.0, 130.0, 2.0, BLANC);
+    for k in 0..9 {
+        let a = 50.0 + k as f32 * 10.0 + (tm * 3.0) % 10.0;
+        ligne(t, sur(cc, 110.0, a), sur(cc, 98.0, a), 1.5, BLANC);
+    }
+    ligne(t, sur(cc, 122.0, 90.0), sur(cc, 100.0, 90.0), 3.0, ORANGE);
+}
+
+// ---------------------------------------------------------------------------
+// Circuit électrique.
+// ---------------------------------------------------------------------------
+
+fn d_electrique(t: &mut Toile, tm: f32, f: Elec) {
+    let panne = f == Elec::Panne;
+    // Moteur, courroie, alternateur.
+    rect(t, 40.0, 50.0, 150.0, 130.0, GRIS, 2.0, ENCRE);
+    ligne(t, v(150.0, 72.0), v(222.0, 60.0), 2.5, ENCRE);
+    ligne(t, v(150.0, 108.0), v(222.0, 120.0), 2.5, ENCRE);
+    let alt = v(225.0, 90.0);
+    t.disque(alt, 32.0, PALE, 1.0);
+    t.cercle(alt, 32.0, 2.0, ENCRE, 1.0, false);
+    let mut prev = alt + v(-16.0, 0.0);
+    for i in 1..=16 {
+        let x = -16.0 + 2.0 * i as f32;
+        let p = alt + v(x, -7.0 * (x * 0.4).sin());
+        ligne(t, prev, p, 2.0, ENCRE);
+        prev = p;
+    }
+    if panne {
+        ligne(t, alt + v(-26.0, -26.0), alt + v(26.0, 26.0), 5.0, ROUGE);
+        ligne(t, alt + v(-26.0, 26.0), alt + v(26.0, -26.0), 5.0, ROUGE);
+    }
+    // Batterie.
+    rect(t, 180.0, 262.0, 270.0, 322.0, PALE, 2.0, ENCRE);
+    rect(t, 192.0, 252.0, 208.0, 262.0, ENCRE, 0.0, ENCRE);
+    rect(t, 242.0, 252.0, 258.0, 262.0, ENCRE, 0.0, ENCRE);
+    ligne(t, v(194.0, 285.0), v(206.0, 285.0), 2.5, ROUGE);
+    ligne(t, v(200.0, 279.0), v(200.0, 291.0), 2.5, ROUGE);
+    ligne(t, v(244.0, 285.0), v(256.0, 285.0), 2.5, ENCRE);
+    // Master.
+    rect(t, 320.0, 172.0, 360.0, 208.0, CLAIR, 2.0, ENCRE);
+    ligne(t, v(328.0, 198.0), v(352.0, 180.0), 4.0, ENCRE);
+    // Fils.
+    let f_alt = [alt + v(32.0, 0.0), v(300.0, 90.0), v(300.0, 182.0), v(320.0, 182.0)];
+    let f_bat = [v(250.0, 252.0), v(250.0, 230.0), v(300.0, 230.0), v(300.0, 198.0), v(320.0, 198.0)];
+    let f_bus = [v(360.0, 190.0), v(400.0, 190.0)];
+    polyligne(t, &f_alt, 3.0, ENCRE);
+    polyligne(t, &f_bat, 3.0, ENCRE);
+    polyligne(t, &f_bus, 3.0, ENCRE);
+    ligne(t, v(400.0, 190.0), v(780.0, 190.0), 9.0, METAL);
+    // Consommateurs, chacun derrière son disjoncteur.
+    let xs = [450.0f32, 540.0, 632.0, 726.0];
+    let alimente = |i: usize| !panne || i == 0 || i == 2;
+    for (i, &x) in xs.iter().enumerate() {
+        ligne(t, v(x, 190.0), v(x, 221.0), 3.0, ENCRE);
+        ligne(t, v(x, 239.0), v(x, 290.0), 3.0, ENCRE);
+        t.disque(v(x, 230.0), 9.0, if alimente(i) { ENCRE } else { BLANC }, 1.0);
+        t.cercle(v(x, 230.0), 9.0, 2.0, ENCRE, 1.0, false);
+    }
+    rect(t, 420.0, 290.0, 480.0, 330.0, NOIR, 2.0, ENCRE);
+    rect(t, 428.0, 300.0, 472.0, 312.0, [0.10, 0.60, 0.15], 0.0, ENCRE);
+    t.disque(v(540.0, 310.0), 18.0, JAUNE, 1.0);
+    t.cercle(v(540.0, 310.0), 18.0, 2.0, ENCRE, 1.0, false);
+    lunette(t, v(632.0, 312.0), 20.0);
+    aiguille(t, v(632.0, 312.0), 16.0, 60.0, 2.0, BLANC);
+    rect(t, 696.0, 298.0, 756.0, 326.0, PALE, 2.0, ENCRE);
+    ligne(t, v(736.0, 312.0), v(760.0, 326.0), 4.0, GRIS);
+    if panne {
+        for i in [1usize, 3] {
+            t.disque(v(xs[i], 312.0), 36.0, FOND, 0.75);
+        }
+    }
+    // Ampèremètre.
+    let (ca, ra) = if f == Elec::Mesure { (v(105.0, 290.0), 62.0) } else { (v(105.0, 300.0), 42.0) };
+    f_amp(t, ca, ra, if panne { -0.6 } else { 0.4 });
+    // Courant qui circule.
+    if !panne {
+        courant(t, &f_alt, tm, ORANGE);
+    }
+    let bat: Vec<Vec2> = if panne { f_bat.to_vec() } else { f_bat.iter().rev().copied().collect() };
+    courant(t, &bat, tm, ORANGE);
+    courant(t, &f_bus, tm, ORANGE);
+    courant(t, &[v(400.0, 190.0), v(780.0, 190.0)], tm, ORANGE);
+    for (i, &x) in xs.iter().enumerate() {
+        if alimente(i) {
+            courant(t, &[v(x, 190.0), v(x, 290.0)], tm, ORANGE);
+        }
+    }
+    match f {
+        Elec::Alternateur => halo(t, 30.0, 40.0, 265.0, 130.0),
+        Elec::Batterie => halo(t, 170.0, 245.0, 280.0, 332.0),
+        Elec::Consommateurs => halo(t, 410.0, 280.0, 770.0, 340.0),
+        Elec::Distribution => {
+            halo(t, 312.0, 164.0, 368.0, 216.0);
+            halo(t, 396.0, 176.0, 786.0, 248.0);
+        }
+        Elec::Mesure => halo(t, ca.x - ra - 12.0, ca.y - ra - 12.0, ca.x + ra + 12.0, ca.y + ra + 12.0),
+        Elec::Tout | Elec::Panne => {}
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Groupe motopropulseur.
+// ---------------------------------------------------------------------------
+
+fn d_moteur4t(t: &mut Toile, tm: f32) {
+    let f = (tm / 8.0).fract() * 4.0;
+    let k = (f.floor() as usize).min(3);
+    let s = f - k as f32;
+    let sm = s * s * (3.0 - 2.0 * s);
+    let (yh, yb) = (120.0, 250.0);
+    let yp = if k % 2 == 0 { yh + (yb - yh) * sm } else { yb - (yb - yh) * sm };
+    let (x0, x1) = (300.0, 460.0);
+    let gaz = match k {
+        0 => [0.45, 0.65, 0.95],
+        1 => [0.25, 0.45, 0.85],
+        2 => [1.0, 0.55, 0.15],
+        _ => [0.42, 0.42, 0.45],
+    };
+    rect(t, x0 + 3.0, 63.0, x1 - 3.0, yp, gaz, 0.0, ENCRE);
+    ligne(t, v(x0, 60.0), v(x0, 320.0), 6.0, ENCRE);
+    ligne(t, v(x1, 60.0), v(x1, 320.0), 6.0, ENCRE);
+    ligne(t, v(x0, 60.0), v(x1, 60.0), 6.0, ENCRE);
+    rect(t, x0 + 4.0, yp, x1 - 4.0, yp + 50.0, METAL, 2.0, ENCRE);
+    let cv = v(380.0, 380.0);
+    let th = std::f32::consts::PI * (k as f32 + sm);
+    let pin = cv + v(35.0 * th.sin(), -35.0 * th.cos());
+    t.cercle(cv, 35.0, 2.0, GRIS, 1.0, false);
+    ligne(t, v(380.0, yp + 25.0), pin, 8.0, METAL);
+    t.disque(pin, 8.0, ENCRE, 1.0);
+    // Soupapes (admission à gauche, échappement à droite) et conduits.
+    for (x, ouverte) in [(330.0f32, k == 0), (430.0, k == 3)] {
+        let y = if ouverte { 74.0 } else { 60.0 };
+        ligne(t, v(x, 30.0), v(x, y), 3.0, ENCRE);
+        ligne(t, v(x - 14.0, y), v(x + 14.0, y), 5.0, ENCRE);
+    }
+    if k == 0 {
+        fleche(t, v(240.0, 40.0), v(320.0, 70.0), 3.0, BLEU);
+    }
+    if k == 3 {
+        fleche(t, v(440.0, 70.0), v(520.0, 40.0), 3.0, GRIS);
+    }
+    ligne(t, v(380.0, 34.0), v(380.0, 62.0), 5.0, ENCRE);
+    if k == 2 && s < 0.25 {
+        etincelle(t, v(380.0, 70.0), 14.0);
+    }
+    fleche(t, v(505.0, 100.0 + k as f32 * 60.0), v(544.0, 100.0 + k as f32 * 60.0), 4.0, ORANGE);
+}
+
+fn d_helice(t: &mut Toile, tm: f32) {
+    tiret(t, v(410.0, 30.0), v(410.0, 390.0), 1.0, PALE);
+    let c = v(220.0, 210.0);
+    t.cercle(c, 150.0, 1.5, PALE, 1.0, true);
+    let th = tm * 5.0;
+    for k in 0..2 {
+        let a = th + k as f32 * std::f32::consts::PI;
+        let dir = v(a.cos(), a.sin());
+        let perp = v(-dir.y, dir.x);
+        forme(t, &[c + perp * 10.0, c + dir * 150.0 + perp * 6.0, c + dir * 150.0 - perp * 6.0, c - perp * 10.0], PALE, 2.0, ENCRE);
+    }
+    t.disque(c, 18.0, GRIS, 1.0);
+    for (y, pas) in [(140.0f32, 12.0f32), (300.0, 38.0)] {
+        let cs = v(600.0, y);
+        tiret(t, v(470.0, y), v(760.0, y), 1.5, GRIS);
+        forme(t, &profil_pts(cs, 150.0, pas, 0.03), PALE, 2.0, ENCRE);
+        fleche(t, v(740.0, y + 22.0), v(670.0, y + 22.0), 2.5, BLEU);
+        fleche(t, cs - v(0.0, 8.0), cs - v(0.0, 62.0), 4.0, VERT);
+    }
+}
+
+fn d_carburant(t: &mut Toile, tm: f32) {
+    let r = Rep { c: v(300.0, 215.0), u: 36.0, a: 0.0 };
+    avion_dessus(t, &r, &[]);
+    for s in [-1.0f32, 1.0] {
+        forme(t, &r.ps(&[(1.0 * s, 2.25), (4.2 * s, 2.25), (4.2 * s, 1.55), (1.0 * s, 1.55)]), ESSENCE, 2.0, BLEU);
+    }
+    let (sel, pompe, mot) = (r.p(0.0, 1.2), r.p(0.0, 2.9), r.p(0.0, 3.8));
+    let lignes = [vec![r.p(-1.2, 1.9), r.p(-0.3, 1.2), sel], vec![r.p(1.2, 1.9), r.p(0.3, 1.2), sel], vec![sel, pompe, mot]];
+    for l in &lignes {
+        polyligne(t, l, 4.0, BLEU);
+    }
+    for l in &lignes {
+        courant(t, l, tm, BLANC);
+    }
+    t.disque(sel, 9.0, ORANGE, 1.0);
+    t.disque(pompe, 8.0, ENCRE, 1.0);
+    t.disque(mot, 8.0, GRIS, 1.0);
+    tiret(t, v(540.0, 30.0), v(540.0, 390.0), 1.0, PALE);
+    f_jauge(t, v(660.0, 120.0), 60.0, 0.7);
+    let cs = v(660.0, 300.0);
+    t.disque(cs, 55.0, CLAIR, 1.0);
+    t.cercle(cs, 55.0, 2.0, ENCRE, 1.0, false);
+    for a in [90.0f32, 180.0, 0.0, 270.0] {
+        ligne(t, sur(cs, 55.0, a), sur(cs, 66.0, a), 3.0, ENCRE);
+    }
+    ligne(t, cs + v(0.0, 18.0), cs - v(0.0, 48.0), 12.0, ENCRE);
+}
+
+fn d_purge(t: &mut Toile, tm: f32) {
+    rect(t, 150.0, 90.0, 560.0, 300.0, CLAIR, 3.0, ENCRE);
+    rect(t, 153.0, 150.0, 557.0, 297.0, ESSENCE, 0.0, ENCRE);
+    rect(t, 153.0, 278.0, 557.0, 297.0, EAU, 0.0, ENCRE);
+    for i in 0..6 {
+        t.disque(v(200.0 + i as f32 * 60.0, 270.0), 6.0, EAU, 1.0);
+    }
+    rect(t, 360.0, 300.0, 400.0, 322.0, METAL, 2.0, ENCRE);
+    let f = (tm * 0.8).fract();
+    t.disque(v(380.0, 330.0 + f * 40.0), 6.0, EAU, 1.0);
+    forme(t, &[v(330.0, 370.0), v(430.0, 370.0), v(420.0, 415.0), v(340.0, 415.0)], CLAIR, 2.0, GRIS);
+    rect(t, 337.0, 385.0, 423.0, 400.0, ESSENCE, 0.0, ENCRE);
+    rect(t, 340.0, 400.0, 420.0, 413.0, EAU, 0.0, ENCRE);
+}
+
+fn d_allumage(t: &mut Toile, tm: f32) {
+    let xs = [260.0f32, 370.0, 480.0, 590.0];
+    rect(t, 60.0, 70.0, 170.0, 120.0, METAL, 2.0, ENCRE);
+    rect(t, 60.0, 300.0, 170.0, 350.0, METAL, 2.0, ENCRE);
+    for x in xs {
+        polyligne(t, &[v(170.0, 95.0), v(x, 95.0), v(x, 141.0)], 2.0, BLEU);
+        polyligne(t, &[v(170.0, 325.0), v(x, 325.0), v(x, 279.0)], 2.0, VERT);
+    }
+    for x in xs {
+        rect(t, x - 40.0, 150.0, x + 40.0, 270.0, PALE, 2.0, ENCRE);
+        t.disque(v(x, 150.0), 9.0, ENCRE, 1.0);
+        t.disque(v(x, 270.0), 9.0, ENCRE, 1.0);
+    }
+    let ordre = [0usize, 2, 3, 1];
+    let i = ordre[(tm * 2.5) as usize % 4];
+    if (tm * 2.5).fract() < 0.4 {
+        rect(t, xs[i] - 37.0, 160.0, xs[i] + 37.0, 260.0, [1.0, 0.70, 0.30], 0.0, ENCRE);
+        etincelle(t, v(xs[i], 150.0), 18.0);
+        etincelle(t, v(xs[i], 270.0), 18.0);
+    }
+}
+
+fn d_carburateur(t: &mut Toile, tm: f32, givre: bool) {
+    let haut = [v(80.0, 120.0), v(290.0, 120.0), v(410.0, 170.0), v(530.0, 120.0), v(740.0, 120.0)];
+    let bas = [v(80.0, 300.0), v(290.0, 300.0), v(410.0, 250.0), v(530.0, 300.0), v(740.0, 300.0)];
+    let mut dedans = haut.to_vec();
+    dedans.extend(bas.iter().rev());
+    forme(t, &dedans, CLAIR, 0.0, ENCRE);
+    polyligne(t, &haut, 6.0, ENCRE);
+    polyligne(t, &bas, 6.0, ENCRE);
+    for j in 0..3 {
+        let y = 165.0 + j as f32 * 45.0;
+        let off = (tm * 60.0 + j as f32 * 30.0) % 120.0;
+        fleche(t, v(90.0 + off, y), v(140.0 + off, y), 3.0, BLEU);
+    }
+    rect(t, 360.0, 330.0, 460.0, 395.0, CLAIR, 2.0, ENCRE);
+    rect(t, 363.0, 355.0, 457.0, 392.0, ESSENCE, 0.0, ENCRE);
+    ligne(t, v(410.0, 355.0), v(410.0, 252.0), 4.0, ENCRE);
+    for k in 0..10 {
+        let x = 418.0 + k as f32 * 9.0 + 4.0 * (tm * 7.0 + k as f32).sin();
+        t.disque(v(x, 240.0 - (k % 3) as f32 * 9.0), 3.0, ESSENCE, 1.0);
+    }
+    let cp = v(620.0, 210.0);
+    let a = 55f32.to_radians();
+    let d = v(a.cos(), -a.sin()) * 85.0;
+    ligne(t, cp - d, cp + d, 6.0, ENCRE);
+    t.disque(cp, 6.0, ENCRE, 1.0);
+    fleche(t, v(680.0, 210.0), v(790.0, 210.0), 4.0, GRIS);
+    if givre {
+        for seg in [haut, bas] {
+            for k in 0..10 {
+                if let Some((p, _)) = le_long(&seg[1..4], 20.0 + k as f32 * 24.0) {
+                    // Givre collé à la paroi, côté intérieur du conduit.
+                    let q = p + v(0.0, if seg[0].y < 200.0 { 8.0 } else { -8.0 });
+                    t.disque(q, 7.0, [0.85, 0.93, 1.0], 1.0);
+                    t.cercle(q, 7.0, 1.5, CIEL, 1.0, false);
+                }
+            }
+        }
+        for k in -2..=2 {
+            let q = cp + d * (k as f32 * 0.35) + v(6.0, 6.0);
+            t.disque(q, 6.0, [0.85, 0.93, 1.0], 1.0);
+            t.cercle(q, 6.0, 1.5, CIEL, 1.0, false);
+        }
+        fleche(t, v(150.0, 405.0), v(150.0, 310.0), 5.0, ORANGE);
+    } else {
+        ligne(t, v(470.0, 370.0), v(540.0, 370.0), 3.0, ROUGE);
+        t.disque(v(545.0, 370.0), 10.0, ROUGE, 1.0);
+    }
+}
+
+fn d_refroidissement(t: &mut Toile, tm: f32) {
+    rect(t, 150.0, 80.0, 250.0, 340.0, PALE, 2.0, ENCRE);
+    for k in 0..10 {
+        let y = 95.0 + k as f32 * 24.0;
+        rect(t, 110.0, y, 290.0, y + 8.0, METAL, 1.0, ENCRE);
+    }
+    for k in [0usize, 3, 6, 9] {
+        let y = 107.0 + k as f32 * 24.0;
+        let off = (tm * 70.0 + k as f32 * 10.0) % 60.0;
+        fleche(t, v(30.0 + off, y), v(70.0 + off, y), 3.0, BLEU);
+        fleche(t, v(300.0 + off, y), v(340.0 + off, y), 3.0, ORANGE);
+    }
+    // Circuit d'huile.
+    rect(t, 460.0, 100.0, 640.0, 220.0, PALE, 2.0, ENCRE);
+    rect(t, 460.0, 320.0, 640.0, 380.0, CLAIR, 2.0, ENCRE);
+    rect(t, 463.0, 345.0, 637.0, 377.0, HUILE, 0.0, ENCRE);
+    rect(t, 700.0, 150.0, 780.0, 230.0, METAL, 2.0, ENCRE);
+    let mut y = 160.0;
+    while y < 228.0 {
+        ligne(t, v(702.0, y), v(778.0, y), 1.5, ENCRE);
+        y += 10.0;
+    }
+    t.disque(v(740.0, 350.0), 18.0, GRIS, 1.0);
+    t.cercle(v(740.0, 350.0), 18.0, 2.0, ENCRE, 1.0, false);
+    let aller = [v(640.0, 350.0), v(722.0, 350.0)];
+    let monte = [v(740.0, 332.0), v(740.0, 230.0)];
+    let radiateur = [v(740.0, 150.0), v(740.0, 130.0), v(640.0, 130.0)];
+    let retour = [v(490.0, 220.0), v(490.0, 320.0)];
+    for l in [&aller[..], &monte[..], &radiateur[..], &retour[..]] {
+        polyligne(t, l, 5.0, HUILE);
+        courant(t, l, tm, ENCRE);
+    }
+}
+
+fn d_param_moteur(t: &mut Toile) {
+    f_tachy(t, v(250.0, 200.0), 150.0, 2400.0);
+    f_jauge(t, v(600.0, 120.0), 72.0, 0.55);
+    f_jauge(t, v(600.0, 300.0), 72.0, 0.5);
+}
+
+// ---------------------------------------------------------------------------
+// Phase 2 — Pilotage de base.
+// ---------------------------------------------------------------------------
+
+const HERBE_FOND: C = [0.70, 0.82, 0.62];
+const BITUME: C = [0.20, 0.21, 0.24];
+const TAXI: C = [0.35, 0.36, 0.38];
+
+/// Petit avion vu de côté, sans train ; `a` : assiette (radians, > 0 nez haut).
+fn petit_avion(t: &mut Toile, c: Vec2, u: f32, a: f32) {
+    avion_profil(t, &Rep { c, u, a }, &[], 0.0, 0.0, Train::Aucun);
+}
+/// Avion vu de dessus, nez dans la direction `dir` (à l'écran).
+fn avion_cap(t: &mut Toile, c: Vec2, u: f32, dir: Vec2, hl: &[P]) {
+    let a = (-dir.x).atan2(-dir.y);
+    avion_dessus(t, &Rep { c, u, a }, hl);
+}
+/// Courbe de Bézier quadratique, en pointillé ou en trait plein.
+fn bezier(t: &mut Toile, p0: Vec2, c: Vec2, p1: Vec2, ep: f32, col: C, pointille: bool) {
+    let mut prev = p0;
+    for i in 1..=20 {
+        let s = i as f32 / 20.0;
+        let q = p0 * (1.0 - s) * (1.0 - s) + c * 2.0 * s * (1.0 - s) + p1 * s * s;
+        if pointille {
+            tiret(t, prev, q, ep, col);
+        } else {
+            ligne(t, prev, q, ep, col);
+        }
+        prev = q;
+    }
+}
+/// Nuage (amas de bulles bordées de gris).
+fn nuage(t: &mut Toile, c: Vec2, s: f32) {
+    let bulles = [(-1.0f32, 0.2f32, 0.7f32), (0.0, -0.2, 0.9), (1.0, 0.2, 0.7), (0.5, 0.35, 0.6), (-0.5, 0.35, 0.6)];
+    for (dx, dy, r) in bulles {
+        t.disque(c + v(dx, dy) * s, r * s, [0.62, 0.65, 0.70], 1.0);
+    }
+    for (dx, dy, r) in bulles {
+        t.disque(c + v(dx, dy) * s, r * s - 3.0, BLANC, 1.0);
+    }
+}
+
+fn d_trajectoires(t: &mut Toile) {
+    ligne(t, v(20.0, 380.0), v(800.0, 380.0), 3.0, HERBE);
+    let ch = [v(40.0, 380.0), v(330.0, 160.0), v(530.0, 160.0), v(780.0, 380.0)];
+    for s in ch.windows(2) {
+        tiret(t, s[0], s[1], 2.0, BLEU);
+    }
+    for s in ch.windows(2) {
+        let m = (s[0] + s[1]) * 0.5;
+        let d = (s[1] - s[0]).normalize_or_zero();
+        petit_avion(t, m - v(0.0, 4.0), 14.0, (-d.y).atan2(d.x));
+    }
+}
+
+fn d_assiette(t: &mut Toile) {
+    let c = v(250.0, 250.0);
+    tiret(t, v(40.0, 250.0), v(790.0, 250.0), 1.5, GRIS);
+    let (aa, ap) = (15f32, 7f32);
+    tiret(t, c, sur(c, 380.0, aa), 2.0, ORANGE);
+    fleche(t, c, sur(c, 400.0, ap), 3.0, BLEU);
+    arc(t, c, 290.0, 0.0, aa, 3.0, ORANGE);
+    arc(t, c, 230.0, 0.0, ap, 3.0, BLEU);
+    arc(t, c, 350.0, ap, aa, 3.0, VERT);
+    petit_avion(t, c, 32.0, aa.to_radians());
+}
+
+fn d_incidence_vitesse(t: &mut Toile) {
+    tiret(t, v(410.0, 40.0), v(410.0, 380.0), 1.0, PALE);
+    for (x, a, l) in [(210.0f32, 0.03f32, 160.0f32), (610.0, 0.24, 60.0)] {
+        tiret(t, v(x - 170.0, 220.0), v(x + 170.0, 220.0), 1.0, GRIS);
+        petit_avion(t, v(x, 210.0), 24.0, a);
+        fleche(t, v(x - l / 2.0, 300.0), v(x + l / 2.0, 300.0), 5.0, BLEU);
+    }
+}
+
+fn d_vol(t: &mut Toile, tm: f32, ph: PhaseVol) {
+    let (assiette, pente, puissance, fpm): (f32, f32, f32, f32) = match ph {
+        PhaseVol::Palier => (0.03, 0.0, 0.65, 0.0),
+        PhaseVol::Montee => (0.20, 0.12, 1.0, 700.0),
+        PhaseVol::Descente => (-0.10, -0.09, 0.3, -500.0),
+    };
+    // Le sol défile : l'avion avance.
+    ligne(t, v(20.0, 385.0), v(540.0, 385.0), 3.0, HERBE);
+    let mut x = 20.0 - (tm * 60.0) % 40.0;
+    while x < 540.0 {
+        ligne(t, v(x.max(20.0), 393.0), v((x + 14.0).clamp(20.0, 540.0), 393.0), 3.0, HERBE);
+        x += 40.0;
+    }
+    let c = v(300.0, 210.0);
+    let d = v(pente.cos(), -pente.sin());
+    tiret(t, c - d * 250.0, c + d * 230.0, 1.5, BLEU);
+    fleche(t, c + d * 170.0, c + d * 235.0, 3.0, BLEU);
+    petit_avion(t, c, 38.0, assiette);
+    rect(t, 565.0, 110.0, 595.0, 300.0, CLAIR, 2.0, ENCRE);
+    rect(t, 567.0, 298.0 - 186.0 * puissance, 593.0, 298.0, ORANGE, 0.0, ENCRE);
+    let ft = match ph {
+        PhaseVol::Palier => 2500.0,
+        PhaseVol::Montee => 2000.0 + (tm * 70.0) % 1000.0,
+        PhaseVol::Descente => 3000.0 - (tm * 50.0) % 1000.0,
+    };
+    f_alti(t, v(705.0, 110.0), 52.0, ft);
+    f_vario(t, v(705.0, 275.0), 52.0, fpm);
+}
+
+fn d_finesse(t: &mut Toile) {
+    ligne(t, v(20.0, 370.0), v(800.0, 370.0), 3.0, HERBE);
+    let (p0, p1) = (v(150.0, 100.0), v(720.0, 370.0));
+    tiret(t, p0, p1, 2.0, BLEU);
+    petit_avion(t, p0, 16.0, -((p1.y - p0.y) / (p1.x - p0.x)).atan());
+    double_fleche(t, v(150.0, 122.0), v(150.0, 368.0), 2.0, ORANGE);
+    double_fleche(t, v(152.0, 390.0), v(718.0, 390.0), 2.0, VERT);
+}
+
+fn d_virage_dessus(t: &mut Toile, tm: f32) {
+    let (c, r) = (v(410.0, 220.0), 150.0);
+    t.cercle(c, r, 2.0, BLEU, 1.0, true);
+    ligne(t, c - v(8.0, 0.0), c + v(8.0, 0.0), 2.0, ENCRE);
+    ligne(t, c - v(0.0, 8.0), c + v(0.0, 8.0), 2.0, ENCRE);
+    // Virage à droite : le point tourne dans le sens horaire à l'écran.
+    let th = tm * 0.6;
+    let p = c + v(th.cos(), th.sin()) * r;
+    tiret(t, c, p, 1.2, GRIS);
+    avion_cap(t, p, 13.0, v(-th.sin(), th.cos()), &[]);
+}
+
+fn d_rayon(t: &mut Toile) {
+    let depart = v(260.0, 330.0);
+    for (r, col) in [(80.0f32, ORANGE), (190.0, BLEU)] {
+        arc(t, depart + v(r, 0.0), r, 180.0, 0.0, 3.0, col);
+    }
+    avion_cap(t, depart, 11.0, v(0.0, -1.0), &[]);
+}
+
+fn d_decrochage_virage(t: &mut Toile) {
+    let (x0, y0) = (110.0, 330.0);
+    let px = |deg: f32| x0 + deg * 8.0;
+    let py = |val: f32| y0 - (val - 1.0) * 225.0;
+    let vs = |deg: f32| 1.0 / deg.to_radians().cos().sqrt();
+    fleche(t, v(x0, y0 + 30.0), v(x0, 50.0), 2.0, ENCRE);
+    fleche(t, v(x0, y0 + 30.0), v(740.0, y0 + 30.0), 2.0, ENCRE);
+    tiret(t, v(x0, y0), v(720.0, y0), 1.0, GRIS);
+    let mut prev = v(px(0.0), py(1.0));
+    for i in 1..=75 {
+        let p = v(px(i as f32), py(vs(i as f32)));
+        ligne(t, prev, p, 3.5, ROUGE);
+        prev = p;
+    }
+    for d in [30.0f32, 45.0, 60.0] {
+        tiret(t, v(px(d), y0 + 30.0), v(px(d), py(vs(d))), 1.2, GRIS);
+        t.disque(v(px(d), py(vs(d))), 6.0, ROUGE, 1.0);
+    }
+}
+
+fn d_bille3(t: &mut Toile) {
+    // Trois virages à droite : bille au centre, à l'extérieur (gauche), à l'intérieur (droite).
+    for (x, b) in [(150.0f32, 0.0f32), (410.0, -0.8), (670.0, 0.8)] {
+        f_bille(t, v(x, 190.0), 100.0, 0.5, b);
+    }
+}
+
+fn d_roulis_induit(t: &mut Toile) {
+    let r = Rep { c: v(410.0, 245.0), u: 34.0, a: -0.2 };
+    avion_dessus(t, &r, &[P::Dir]);
+    fleche(t, r.p(-4.6, 2.6), r.p(-4.6, 5.0), 5.0, VERT);
+    fleche(t, r.p(4.6, 2.6), r.p(4.6, 3.4), 5.0, VERT);
+    arc(t, r.c, 175.0, 100.0, 70.0, 3.0, BLEU);
+    fleche(t, sur(r.c, 175.0, 78.0), sur(r.c, 175.0, 66.0), 3.0, BLEU);
+}
+
+fn d_stabilite(t: &mut Toile) {
+    tiret(t, v(410.0, 40.0), v(410.0, 380.0), 1.0, PALE);
+    // Girouette : l'avion a le nez décalé à gauche, le vent arrive de face.
+    let r = Rep { c: v(205.0, 225.0), u: 26.0, a: 0.25 };
+    for x in [140.0f32, 205.0, 270.0] {
+        fleche(t, v(x, 50.0), v(x, 88.0), 2.5, BLEU);
+    }
+    avion_dessus(t, &r, &[P::EmpV, P::Dir]);
+    let q = r.p(0.0, -3.9);
+    fleche(t, q, q - v(45.0, 0.0), 4.0, ORANGE);
+    arc(t, r.c, 130.0, 105.0, 80.0, 3.0, VERT);
+    fleche(t, sur(r.c, 130.0, 86.0), sur(r.c, 130.0, 76.0), 3.0, VERT);
+    // Effet dièdre : vue arrière, ailes en V, l'avion penché à gauche revient.
+    let c2 = v(615.0, 230.0);
+    let b = 0.25;
+    for s in [-1.0f32, 1.0] {
+        ligne(t, pr(c2, b, 0.0, 0.0), pr(c2, b, s * 150.0, 18.0), 7.0, ENCRE);
+    }
+    ligne(t, pr(c2, b, 0.0, 0.0), pr(c2, b, 0.0, 45.0), 5.0, ENCRE);
+    t.disque(c2, 16.0, PALE, 1.0);
+    t.cercle(c2, 16.0, 2.0, ENCRE, 1.0, false);
+    arc(t, c2, 110.0, 230.0, 200.0, 3.0, VERT);
+    fleche(t, sur(c2, 110.0, 206.0), sur(c2, 110.0, 196.0), 3.0, VERT);
+}
+
+fn d_effets_moteur(t: &mut Toile, tm: f32) {
+    let r = Rep { c: v(360.0, 230.0), u: 34.0, a: 0.0 };
+    avion_dessus(t, &r, &[P::EmpV, P::Dir, P::Helice]);
+    // Souffle hélicoïdal : une spirale qui s'enroule autour du fuselage vers l'arrière.
+    let mut prev: Option<Vec2> = None;
+    for i in 0..=120 {
+        let y = 4.3 - i as f32 * 0.068;
+        let ph = i as f32 * 0.35 - tm * 6.0;
+        let p = r.p(0.95 * ph.sin(), y);
+        if let Some(q) = prev {
+            ligne(t, q, p, if ph.cos() > 0.0 { 2.5 } else { 1.0 }, BLEU);
+        }
+        prev = Some(p);
+    }
+    let q = r.p(-0.5, -3.4);
+    fleche(t, q - v(40.0, 0.0), q, 4.0, ORANGE);
+    arc(t, r.c, 175.0, 80.0, 105.0, 3.0, ROUGE);
+    fleche(t, sur(r.c, 175.0, 98.0), sur(r.c, 175.0, 110.0), 3.0, ROUGE);
+}
+
+fn d_decollage(t: &mut Toile) {
+    rect(t, 20.0, 330.0, 800.0, 342.0, BITUME, 0.0, ENCRE);
+    tiret(t, v(20.0, 336.0), v(800.0, 336.0), 1.5, BLANC);
+    let ch = [v(150.0, 300.0), v(420.0, 296.0), v(660.0, 190.0)];
+    tiret(t, ch[0], ch[1], 1.5, GRIS);
+    tiret(t, ch[1], ch[2], 1.5, GRIS);
+    avion_profil(t, &Rep { c: v(150.0, 301.0), u: 20.0, a: 0.0 }, &[], 0.0, 0.0, Train::Tricycle);
+    avion_profil(t, &Rep { c: v(420.0, 303.0), u: 20.0, a: 0.15 }, &[P::Prof], 0.3, 0.0, Train::Tricycle);
+    avion_profil(t, &Rep { c: v(660.0, 190.0), u: 20.0, a: 0.2 }, &[], 0.0, 0.0, Train::Tricycle);
+}
+
+fn piste_verticale(t: &mut Toile) {
+    rect(t, 0.0, 0.0, 820.0, 420.0, HERBE_FOND, 0.0, ENCRE);
+    rect(t, 360.0, 10.0, 460.0, 410.0, BITUME, 0.0, ENCRE);
+    tiret(t, v(410.0, 20.0), v(410.0, 340.0), 2.0, BLANC);
+    for k in 0..6 {
+        let x = 368.0 + k as f32 * 15.0;
+        if (x + 4.0 - 410.0).abs() > 6.0 {
+            rect(t, x, 378.0, x + 8.0, 402.0, BLANC, 0.0, ENCRE);
+        }
+    }
+}
+
+fn d_piste_dessus(t: &mut Toile, tm: f32, s: ScenePiste) {
+    piste_verticale(t);
+    match s {
+        ScenePiste::Alignement => {
+            avion_cap(t, v(410.0, 300.0), 11.0, v(0.0, -1.0), &[]);
+            f_cap(t, v(650.0, 200.0), 60.0, 40.0);
+        }
+        ScenePiste::Axe => {
+            let p = v(410.0 + 5.0 * (tm * 1.3).sin(), 250.0);
+            avion_cap(t, p, 11.0, v(0.0, -1.0), &[P::Dir]);
+            tiret(t, p - v(0.0, 50.0), v(410.0, 25.0), 1.5, JAUNE);
+            fleche(t, p - v(0.0, 45.0), p + v(-40.0, -45.0), 3.0, ORANGE);
+            fleche(t, p + v(0.0, 50.0), p + v(40.0, 50.0), 3.0, BLEU);
+        }
+        ScenePiste::VentTravers => {
+            for y in [120.0f32, 200.0, 280.0] {
+                fleche(t, v(90.0, y), v(200.0, y), 3.0, BLEU);
+            }
+            // En finale dans l'axe : en crabe (nez dans le vent), puis décrabe.
+            let y = 430.0 - (tm / 6.0).fract() * 190.0;
+            let k = ((y - 290.0) / 50.0).clamp(0.0, 1.0);
+            avion_dessus(t, &Rep { c: v(410.0, y), u: 11.0, a: 0.3 * k }, &[]);
+        }
+    }
+}
+
+fn d_distance_decollage(t: &mut Toile) {
+    let barres = [(250.0f32, GRIS), (330.0, ORANGE), (390.0, ROUGE), (320.0, ORANGE), (410.0, ROUGE), (180.0, VERT)];
+    for (i, (l, c)) in barres.iter().enumerate() {
+        let y = 60.0 + i as f32 * 55.0;
+        rect(t, 200.0, y - 14.0, 200.0 + l, y + 14.0, *c, 1.5, ENCRE);
+    }
+    tiret(t, v(450.0, 35.0), v(450.0, 365.0), 1.5, GRIS);
+}
+
+/// Approche : sol, piste à droite, plan (pente exagérée pour être lisible).
+const APP_SOL: f32 = 390.0;
+fn plan_y(x: f32) -> f32 {
+    APP_SOL - 2.0 - (660.0 - x) * 0.3516
+}
+fn sol_piste(t: &mut Toile) {
+    ligne(t, v(20.0, APP_SOL), v(800.0, APP_SOL), 3.0, HERBE);
+    rect(t, 600.0, APP_SOL - 4.0, 800.0, APP_SOL + 4.0, BITUME, 0.0, ENCRE);
+}
+
+fn d_approche(t: &mut Toile, tm: f32) {
+    sol_piste(t);
+    let a = v(660.0, APP_SOL - 2.0);
+    tiret(t, v(40.0, plan_y(40.0)), a, 2.0, BLEU);
+    arc(t, a, 110.0, 180.0 - 19.4, 180.0, 2.5, ORANGE);
+    ligne(t, a - v(8.0, 8.0), a + v(8.0, 8.0), 3.0, ORANGE);
+    ligne(t, a + v(-8.0, 8.0), a + v(8.0, -8.0), 3.0, ORANGE);
+    let x = 60.0 + (tm / 8.0).fract() * 520.0;
+    petit_avion(t, v(x, plan_y(x) - 4.0), 13.0, -0.12);
+}
+
+fn d_plan_correction(t: &mut Toile) {
+    sol_piste(t);
+    tiret(t, v(40.0, plan_y(40.0)), v(660.0, APP_SOL - 2.0), 2.0, BLEU);
+    let (xh, xm, xb) = (250.0, 400.0, 470.0);
+    petit_avion(t, v(xh, plan_y(xh) - 55.0), 12.0, -0.1);
+    fleche(t, v(xh + 30.0, plan_y(xh) - 40.0), v(xh + 30.0, plan_y(xh) - 8.0), 3.0, ORANGE);
+    petit_avion(t, v(xm, plan_y(xm) - 4.0), 12.0, -0.1);
+    petit_avion(t, v(xb, plan_y(xb) + 40.0), 12.0, -0.1);
+    fleche(t, v(xb + 30.0, plan_y(xb) + 28.0), v(xb + 30.0, plan_y(xb) + 4.0), 3.0, VERT);
+}
+
+fn d_arrondi(t: &mut Toile) {
+    sol_piste(t);
+    let (p0, p1) = (v(40.0, 150.0), v(430.0, 300.0));
+    tiret(t, p0, p1, 2.0, BLEU);
+    bezier(t, p1, v(560.0, 352.0), v(640.0, APP_SOL - 12.0), 2.0, BLEU, true);
+    for (x, y, a) in [(220.0f32, 216.0f32, -0.08f32), (520.0, 330.0, 0.05), (640.0, APP_SOL - 14.0, 0.14)] {
+        petit_avion(t, v(x, y), 13.0, a);
+    }
+}
+
+fn d_remise_gaz(t: &mut Toile) {
+    sol_piste(t);
+    let p = v(430.0, 300.0);
+    tiret(t, v(40.0, 140.0), p, 2.0, BLEU);
+    bezier(t, p, v(520.0, 330.0), v(780.0, 110.0), 3.0, VERT, false);
+    petit_avion(t, v(600.0, 240.0), 13.0, 0.3);
+    for (y, l) in [(262.0f32, 90.0f32), (300.0, 60.0), (340.0, 30.0)] {
+        fleche(t, v(720.0, y), v(720.0 - l, y), 3.0, GRIS);
+    }
+}
+
+fn d_aerodrome(t: &mut Toile) {
+    rect(t, 0.0, 0.0, 820.0, 420.0, HERBE_FOND, 0.0, ENCRE);
+    rect(t, 70.0, 140.0, 750.0, 185.0, BITUME, 0.0, ENCRE);
+    tiret(t, v(100.0, 162.0), v(720.0, 162.0), 2.0, BLANC);
+    rect(t, 150.0, 225.0, 650.0, 243.0, TAXI, 0.0, ENCRE);
+    for x in [170.0f32, 410.0, 630.0] {
+        rect(t, x - 9.0, 185.0, x + 9.0, 225.0, TAXI, 0.0, ENCRE);
+    }
+    rect(t, 560.0, 243.0, 600.0, 270.0, TAXI, 0.0, ENCRE);
+    rect(t, 480.0, 270.0, 700.0, 350.0, [0.55, 0.56, 0.58], 1.5, ENCRE);
+    for x in [520.0f32, 580.0, 640.0] {
+        avion_cap(t, v(x, 310.0), 5.0, v(0.0, -1.0), &[]);
+    }
+    rect(t, 300.0, 275.0, 420.0, 340.0, [0.80, 0.80, 0.82], 2.0, ENCRE);
+    rect(t, 712.0, 285.0, 742.0, 345.0, CLAIR, 2.0, ENCRE);
+    rect(t, 704.0, 268.0, 750.0, 288.0, CIEL, 2.0, ENCRE);
+    ligne(t, v(110.0, 330.0), v(110.0, 280.0), 3.0, ENCRE);
+    forme(t, &[v(110.0, 280.0), v(150.0, 288.0), v(150.0, 296.0), v(110.0, 300.0)], ORANGE, 1.5, ENCRE);
+}
+
+fn d_tour(t: &mut Toile, tm: f32) {
+    tiret(t, v(410.0, 40.0), v(410.0, 380.0), 1.0, PALE);
+    ligne(t, v(20.0, 340.0), v(400.0, 340.0), 3.0, HERBE);
+    ligne(t, v(420.0, 340.0), v(800.0, 340.0), 3.0, HERBE);
+    rect(t, 190.0, 200.0, 230.0, 340.0, CLAIR, 2.0, ENCRE);
+    rect(t, 170.0, 160.0, 250.0, 200.0, CIEL, 2.0, ENCRE);
+    let ondes = (tm * 40.0) % 40.0;
+    for k in 0..3 {
+        arc(t, v(210.0, 150.0), 20.0 + ondes + k as f32 * 40.0, 30.0, 150.0, 2.0, BLEU);
+    }
+    petit_avion(t, v(320.0, 80.0), 12.0, 0.0);
+    for (p, dec) in [(v(520.0, 120.0), 0.0f32), (v(690.0, 240.0), 20.0)] {
+        petit_avion(t, p, 12.0, 0.0);
+        for k in 0..2 {
+            t.cercle(p, 25.0 + (ondes + dec) % 40.0 + k as f32 * 40.0, 1.5, ORANGE, 1.0, true);
+        }
+    }
+}
+
+fn d_piste_qfu(t: &mut Toile) {
+    rect(t, 0.0, 0.0, 820.0, 420.0, HERBE_FOND, 0.0, ENCRE);
+    // Piste orientée au 040° (nord en haut) : 40° à droite de la verticale.
+    let c = v(380.0, 230.0);
+    let a = 50f32.to_radians();
+    let d = v(a.cos(), -a.sin());
+    let n = v(-d.y, d.x);
+    forme(t, &[c - d * 200.0 - n * 22.0, c + d * 200.0 - n * 22.0, c + d * 200.0 + n * 22.0, c - d * 200.0 + n * 22.0], BITUME, 0.0, ENCRE);
+    tiret(t, c - d * 150.0, c + d * 150.0, 2.0, BLANC);
+    fleche(t, c - d * 150.0 + n * 60.0, c + d * 20.0 + n * 60.0, 4.0, BLEU);
+    // Manche à air : le vent vient du 040, elle pointe vers le 220.
+    let m = v(650.0, 300.0);
+    ligne(t, m + v(0.0, 40.0), m, 3.0, ENCRE);
+    forme(t, &[m + n * 10.0, m - d * 60.0 + n * 4.0, m - d * 60.0 - n * 4.0, m - n * 10.0], ORANGE, 1.5, ENCRE);
+    fleche(t, v(740.0, 140.0), v(740.0, 80.0), 3.0, ENCRE);
+}
+
+fn fond_circuit(t: &mut Toile) {
+    let (rx, lx, yh, yb) = (525.0, 246.0, 55.0, 365.0);
+    rect(t, 0.0, 0.0, 820.0, 420.0, HERBE_FOND, 0.0, ENCRE);
+    rect(t, rx - 20.0, 126.0, rx + 20.0, 302.0, BITUME, 0.0, ENCRE);
+    tiret(t, v(rx, 294.0), v(rx, 134.0), 1.6, BLANC);
+    let wp = [v(rx, yb), v(rx, yh), v(lx, yh), v(lx, yb), v(rx, yb)];
+    for s in wp.windows(2) {
+        tiret(t, s[0], s[1], 2.2, [0.25, 0.42, 0.78]);
+    }
+}
+
+fn d_integration(t: &mut Toile, tm: f32) {
+    fond_circuit(t);
+    let arrivee = [v(40.0, 60.0), v(246.0, 200.0), v(246.0, 365.0)];
+    tiret(t, arrivee[0], arrivee[1], 2.0, ORANGE);
+    if let Some((p, u)) = le_long(&arrivee, (tm / 9.0).fract() * longueur(&arrivee)) {
+        avion_cap(t, p, 7.0, u, &[P::Fuselage]);
+    }
+    avion_cap(t, v(385.0, 365.0), 7.0, v(1.0, 0.0), &[]);
+}
+
+fn d_papi(t: &mut Toile) {
+    rect(t, 60.0, 40.0, 190.0, 390.0, BITUME, 0.0, ENCRE);
+    tiret(t, v(125.0, 50.0), v(125.0, 380.0), 2.0, BLANC);
+    // Les feux les plus proches de la piste passent au rouge en premier.
+    for (i, rouges) in [0usize, 2, 4].into_iter().enumerate() {
+        let y = 100.0 + i as f32 * 110.0;
+        for k in 0..4 {
+            let c = v(260.0 + k as f32 * 50.0, y);
+            t.disque(c, 16.0, if k < rouges { ROUGE } else { BLANC }, 1.0);
+            t.cercle(c, 16.0, 2.0, GRIS, 1.0, false);
+        }
+    }
+}
+
+fn d_carte_vac(t: &mut Toile) {
+    rect(t, 50.0, 15.0, 770.0, 405.0, [0.97, 0.95, 0.88], 2.0, ENCRE);
+    for k in 0..4 {
+        let y0 = 300.0 + k as f32 * 18.0;
+        let mut prev = v(60.0, y0);
+        for i in 1..=40 {
+            let x = 60.0 + i as f32 * 8.0;
+            let p = v(x, y0 + 8.0 * (x * 0.03 + k as f32).sin());
+            ligne(t, prev, p, 1.2, [0.55, 0.40, 0.20]);
+            prev = p;
+        }
+    }
+    rect(t, 60.0, 25.0, 250.0, 95.0, BLANC, 1.5, ENCRE);
+    for (k, y) in [40.0f32, 55.0, 70.0, 85.0].into_iter().enumerate() {
+        ligne(t, v(70.0, y), v(220.0 - k as f32 * 25.0, y), 2.0, GRIS);
+    }
+    polyligne(t, &[v(330.0, 230.0), v(330.0, 130.0), v(610.0, 130.0), v(610.0, 230.0), v(330.0, 230.0)], 2.0, BLEU);
+    ligne(t, v(370.0, 230.0), v(570.0, 230.0), 10.0, ENCRE);
+    for c in [v(470.0, 60.0), v(470.0, 350.0), v(160.0, 210.0)] {
+        t.triangle(c, 10.0, ENCRE, true);
+    }
+    ligne(t, v(680.0, 310.0), v(680.0, 280.0), 3.0, ROUGE);
+    t.triangle(v(680.0, 276.0), 7.0, ROUGE, true);
+    for c in [v(240.0, 330.0), v(650.0, 110.0)] {
+        rect(t, c.x - 8.0, c.y - 8.0, c.x + 8.0, c.y + 8.0, GRIS, 0.0, ENCRE);
+    }
+}
+
+fn d_espaces(t: &mut Toile) {
+    rect(t, 0.0, 20.0, 820.0, 60.0, [0.70, 0.72, 0.78], 0.0, ENCRE);
+    rect(t, 0.0, 60.0, 820.0, 150.0, [0.82, 0.78, 0.95], 0.0, ENCRE);
+    let tma = [v(170.0, 150.0), v(650.0, 150.0), v(650.0, 205.0), v(520.0, 205.0), v(520.0, 265.0), v(300.0, 265.0), v(300.0, 205.0), v(170.0, 205.0)];
+    forme(t, &tma, [0.55, 0.72, 0.95], 2.0, BLEU);
+    rect(t, 340.0, 265.0, 480.0, 380.0, [0.40, 0.60, 0.92], 2.0, BLEU);
+    rect(t, 0.0, 380.0, 820.0, 420.0, [0.55, 0.42, 0.25], 0.0, ENCRE);
+    rect(t, 385.0, 376.0, 435.0, 382.0, BITUME, 0.0, ENCRE);
+    petit_avion(t, v(110.0, 320.0), 10.0, 0.0);
+}
+
+fn d_vmc(t: &mut Toile) {
+    let p = v(380.0, 240.0);
+    nuage(t, v(380.0, 70.0), 50.0);
+    nuage(t, v(720.0, 240.0), 50.0);
+    tiret(t, v(20.0, 380.0), v(800.0, 380.0), 2.0, HERBE);
+    petit_avion(t, p, 18.0, 0.0);
+    double_fleche(t, p - v(0.0, 32.0), v(380.0, 122.0), 2.5, BLEU);
+    double_fleche(t, p + v(85.0, 0.0), v(640.0, 240.0), 2.5, BLEU);
+}
+
+fn d_services(t: &mut Toile) {
+    // Contrôle : la tour et un écran radar.
+    rect(t, 120.0, 190.0, 160.0, 320.0, CLAIR, 2.0, ENCRE);
+    rect(t, 100.0, 150.0, 180.0, 190.0, CIEL, 2.0, ENCRE);
+    let radar = v(225.0, 105.0);
+    t.disque(radar, 38.0, NOIR, 1.0);
+    t.cercle(radar, 38.0, 2.0, VERT, 1.0, false);
+    ligne(t, radar, sur(radar, 36.0, 50.0), 2.0, VERT);
+    t.disque(radar + v(18.0, -12.0), 4.0, VERT, 1.0);
+    // Information : une antenne qui renseigne.
+    ligne(t, v(410.0, 320.0), v(410.0, 140.0), 4.0, ENCRE);
+    ligne(t, v(380.0, 320.0), v(410.0, 200.0), 2.0, ENCRE);
+    ligne(t, v(440.0, 320.0), v(410.0, 200.0), 2.0, ENCRE);
+    for k in 1..=3 {
+        arc(t, v(410.0, 140.0), k as f32 * 22.0, 20.0, 160.0, 2.0, BLEU);
+    }
+    t.disque(v(480.0, 120.0), 22.0, BLEU, 1.0);
+    ligne(t, v(480.0, 113.0), v(480.0, 132.0), 4.0, BLANC);
+    t.disque(v(480.0, 104.0), 3.0, BLANC, 1.0);
+    // Alerte : une bouée de sauvetage.
+    let b = v(680.0, 220.0);
+    t.disque(b, 70.0, ROUGE, 1.0);
+    t.disque(b, 38.0, FOND, 1.0);
+    for k in 0..4 {
+        let a = 45.0 + k as f32 * 90.0;
+        forme(t, &[sur(b, 40.0, a - 12.0), sur(b, 68.0, a - 12.0), sur(b, 68.0, a + 12.0), sur(b, 40.0, a + 12.0)], BLANC, 0.0, ENCRE);
+    }
+}
+
+fn d_survol(t: &mut Toile) {
+    ligne(t, v(20.0, 370.0), v(800.0, 370.0), 3.0, HERBE);
+    for (i, h) in [70.0f32, 110.0, 90.0, 140.0, 80.0, 120.0, 95.0].into_iter().enumerate() {
+        let x = 70.0 + i as f32 * 38.0;
+        rect(t, x, 370.0 - h, x + 32.0, 370.0, [0.55, 0.56, 0.60], 1.5, ENCRE);
+    }
+    for x in [500.0f32, 560.0, 650.0, 740.0] {
+        ligne(t, v(x, 370.0), v(x, 352.0), 3.0, TERRE);
+        t.disque(v(x, 345.0), 12.0, HERBE, 1.0);
+    }
+    petit_avion(t, v(190.0, 80.0), 14.0, 0.0);
+    petit_avion(t, v(620.0, 210.0), 14.0, 0.0);
+    double_fleche(t, v(190.0, 100.0), v(190.0, 228.0), 2.5, ORANGE);
+    double_fleche(t, v(620.0, 230.0), v(620.0, 368.0), 2.5, BLEU);
+}
+
+fn d_priorites(t: &mut Toile, tm: f32) {
+    // Deux avions de face : chacun dégage vers sa droite.
+    let a = [v(60.0, 200.0), v(300.0, 200.0), v(520.0, 300.0), v(760.0, 300.0)];
+    let b = [v(760.0, 220.0), v(520.0, 220.0), v(300.0, 120.0), v(60.0, 120.0)];
+    for ch in [&a[..], &b[..]] {
+        for s in ch.windows(2) {
+            tiret(t, s[0], s[1], 1.5, GRIS);
+        }
+    }
+    let f = (tm / 7.0).fract();
+    for (ch, piece_vue) in [(&a[..], P::Fuselage), (&b[..], P::Aile)] {
+        if let Some((p, u)) = le_long(ch, f * longueur(ch)) {
+            avion_cap(t, p, 9.0, u, &[piece_vue]);
+        }
+    }
+}

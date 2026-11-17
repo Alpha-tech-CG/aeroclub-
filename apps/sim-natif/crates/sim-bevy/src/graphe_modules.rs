@@ -30,6 +30,8 @@ pub(crate) struct GrapheModules {
     pub(crate) image: Handle<Image>,
     /// Nombre de modules dessinés (0 = pas encore).
     pub(crate) n: usize,
+    /// Modules terminés dessinés sur la route (parcours guidé).
+    pub(crate) fait: usize,
 }
 
 fn lin(c: [f32; 3]) -> [f32; 3] {
@@ -66,8 +68,9 @@ pub(crate) fn foyer_frac() -> Vec2 {
     FOYER / Vec2::new(W as f32, H as f32)
 }
 
-/// Dessine le fond du graphe pour `n` modules.
-pub(crate) fn dessiner(n: usize) -> Image {
+/// Dessine le fond du graphe pour `n` modules, dont les `fait` premiers sont
+/// terminés : la route du parcours les relie en or, le reste en pointillé.
+pub(crate) fn dessiner(n: usize, fait: usize) -> Image {
     let mut t = Toile::new(W, H);
     t.tout(lin(FOND));
     let or = lin([0.83, 0.69, 0.22]);
@@ -109,6 +112,17 @@ pub(crate) fn dessiner(n: usize) -> Image {
         }
         let aphelie = PERI * (1.0 + e) / (1.0 - e);
         t.disque(Vec2::new(FOYER.x - aphelie, FOYER.y), 3.2, or, 0.8);
+    }
+
+    // La route du parcours guidé, d'un module au suivant.
+    for k in 0..n.saturating_sub(1) {
+        let (a, b) = (position(k, n), position(k + 1, n));
+        if k + 1 <= fait {
+            t.trait_(a, b, 10.0, or, 0.18, None);
+            t.trait_(a, b, 4.0, or, 1.0, None);
+        } else {
+            t.trait_(a, b, 2.5, lin([0.75, 0.80, 0.90]), 0.55, Some((10.0, 8.0)));
+        }
     }
 
     // Parabole (e = 1) et hyperbole (e = 1,3), avec un halo, et les asymptotes.

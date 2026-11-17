@@ -43,6 +43,8 @@ pub(crate) enum Act {
     OuvrirLecon(usize),
     /// Graphe des modules : afficher les leçons du module `k`.
     ChoisirModule(usize),
+    /// Clic sur une leçon encore verrouillée par le parcours guidé.
+    LeconVerrouillee(usize),
     RetourCours,
     /// Entrer dans la salle de classe 3D pour assister à la leçon `i`.
     AssisterCours(usize),
@@ -166,6 +168,8 @@ struct Ecrans {
     atlas_ad: Option<String>,
     /// Module choisi dans le graphe des cours (sinon : le module en cours).
     module: Option<usize>,
+    /// Message du parcours guidé (leçon verrouillée…).
+    message: Option<String>,
     /// Incrémenté à chaque changement : déclenche la reconstruction de la page.
     rev: u32,
 }
@@ -223,7 +227,7 @@ impl Plugin for ScreensPlugin {
         let graphe = app.world_mut().resource_mut::<Assets<Image>>().add(Image::default());
         app.init_resource::<Ecrans>()
             .init_resource::<crate::carte_nav::Cartes>()
-            .insert_resource(crate::graphe_modules::GrapheModules { image: graphe, n: 0 })
+            .insert_resource(crate::graphe_modules::GrapheModules { image: graphe, n: 0, fait: usize::MAX })
             .add_event::<Act>();
         for s in ETATS {
             app.add_systems(OnEnter(s), entrer);
@@ -245,6 +249,7 @@ fn entrer(
     mut open: ResMut<OpenLesson>,
     backend: Res<net::Backend>,
     session: Res<net::Session>,
+    career: Res<Career>,
     mut dev_lu: Local<bool>,
 ) {
     let s = *state.get();
@@ -262,11 +267,15 @@ fn entrer(
         AppState::Formation => {
             ecrans.cours = VueCours::Liste;
             ecrans.quiz = None;
+            ecrans.message = None;
             // Leçon (ou quiz) demandée depuis le tableau de bord ou la recherche.
             if let Some((code, quiz)) = open.0.take() {
                 let lessons = pages::formation_lessons(&backend);
                 if let Some(i) = lessons.iter().position(|l| l.code == code) {
-                    if quiz && pages::quiz_len(&code) > 0 {
+                    let pc = parcours(&career, &lessons);
+                    if !pc.ouverte(i) {
+                        ecrans.message = Some(message_verrou(&pc, &lessons));
+                    } else if quiz && pages::quiz_len(&code) > 0 {
                         ecrans.cours = VueCours::Quiz(i);
                         ecrans.quiz = Some(QuizEnCours { reponses: vec![None; pages::quiz_len(&code)], score: None });
                     } else {
@@ -340,8 +349,21 @@ fn traiter_actes(
 ) {
     for a in events.read() {
         let lessons = pages::formation_lessons(&backend);
+        let pc = parcours(&career, &lessons);
+        ecrans.message = None;
+        // Leçon, quiz ou salle d'une leçon verrouillée : on explique quoi finir d'abord.
+        let verrou = match *a {
+            Act::OuvrirLecon(i) | Act::OuvrirQuiz(i) | Act::AssisterCours(i) | Act::LeconVerrouillee(i) => !pc.ouverte(i),
+            _ => false,
+        };
+        if verrou {
+            ecrans.message = Some(message_verrou(&pc, &lessons));
+            ecrans.cours = VueCours::Liste;
+            ecrans.rev += 1;
+            continue;
+        }
         match *a {
-            Act::OuvrirLecon(i) => ecrans.cours = VueCours::Lecon(i),
+            Act::OuvrirLecon(i) | Act::LeconVerrouillee(i) => ecrans.cours = VueCours::Lecon(i),
             Act::ChoisirModule(k) => ecrans.module = Some(k),
             Act::RetourCours => ecrans.cours = VueCours::Liste,
             Act::AssisterCours(i) => {
@@ -779,6 +801,54 @@ fn modules_du_programme(lessons: &[net::LessonDto]) -> Vec<String> {
     modules
 }
 
+/// Parcours guidé : les leçons s'ouvrent dans l'ordre du programme ; la
+/// suivante s'ouvre quand le quiz de la précédente est réussi (70 %). Une
+/// leçon sans quiz ne bloque pas. Dev : `ACADEMIE_PARCOURS_LIBRE=1` ouvre tout.
+pub(crate) struct Parcours {
+    ouvertes: Vec<bool>,
+    /// Prochaine leçon à valider (aucune : programme terminé).
+    pub(crate) suivante: Option<usize>,
+}
+
+impl Parcours {
+    pub(crate) fn ouverte(&self, i: usize) -> bool {
+        self.ouvertes.get(i).copied().unwrap_or(false)
+    }
+}
+
+pub(crate) fn parcours(career: &Career, lessons: &[net::LessonDto]) -> Parcours {
+    let libre = std::env::var("ACADEMIE_PARCOURS_LIBRE").is_ok();
+    let mut suivante = None;
+    let ouvertes = lessons
+        .iter()
+        .enumerate()
+        .map(|(i, l)| {
+            let ouverte = libre || suivante.is_none();
+            let validee = pages::quiz_len(&l.code) == 0 || career.quiz_passed(&l.code);
+            if !validee && suivante.is_none() {
+                suivante = Some(i);
+            }
+            ouverte
+        })
+        .collect();
+    Parcours { ouvertes, suivante }
+}
+
+fn message_verrou(pc: &Parcours, lessons: &[net::LessonDto]) -> String {
+    match pc.suivante.and_then(|i| lessons.get(i)) {
+        Some(l) => format!("Parcours guidé : termine d'abord « {} » (quiz réussi à 70 %) pour débloquer la suite.", l.title),
+        None => "Cette leçon n'est pas encore ouverte.".to_string(),
+    }
+}
+
+/// Module de la prochaine leçon (tous terminés : le nombre de modules).
+fn module_en_cours(pc: &Parcours, lessons: &[net::LessonDto], modules: &[String]) -> usize {
+    pc.suivante
+        .and_then(|i| lessons.get(i))
+        .and_then(|l| modules.iter().position(|m| *m == l.module))
+        .unwrap_or(modules.len())
+}
+
 /// Avancement d'un module : (quiz validés, quiz du module).
 fn avancement(career: &Career, lessons: &[net::LessonDto], module: &str) -> (usize, usize) {
     let quiz: Vec<_> = lessons.iter().filter(|l| l.module == module && pages::quiz_len(&l.code) > 0).collect();
@@ -796,10 +866,46 @@ fn page_cours(c: &mut ChildBuilder, f: &Fonts, art: &DashArt, d: &Donnees) {
     let modules = modules_du_programme(&lessons);
     let n = modules.len();
     let etats: Vec<(usize, usize)> = modules.iter().map(|m| avancement(&d.career, &lessons, m)).collect();
-    let fini = |k: usize| etats[k].1 > 0 && etats[k].0 == etats[k].1;
-    // Module en cours = le premier qui n'est pas terminé.
-    let en_cours = (0..n).find(|&k| !fini(k)).unwrap_or(n.saturating_sub(1));
-    let choisi = d.ecrans_etat.module.filter(|&k| k < n).unwrap_or(en_cours);
+    let pc = parcours(&d.career, &lessons);
+    // Module en cours = celui de la prochaine leçon du parcours.
+    let en_cours = module_en_cours(&pc, &lessons, &modules);
+    let fini = |k: usize| k < en_cours;
+    let ouvert = |k: usize| lessons.iter().position(|l| l.module == modules[k]).is_some_and(|i| pc.ouverte(i));
+    let choisi = d.ecrans_etat.module.filter(|&k| k < n).unwrap_or(en_cours.min(n.saturating_sub(1)));
+
+    // Message du parcours (leçon verrouillée…).
+    if let Some(m) = &d.ecrans_etat.message {
+        c.spawn((
+            Node { padding: UiRect::axes(Val::Px(18.0), Val::Px(12.0)), border: UiRect::all(Val::Px(1.0)), ..default() },
+            BackgroundColor(AMBER_BG),
+            BorderColor(AMBER),
+            BorderRadius::all(Val::Px(12.0)),
+        ))
+        .with_children(|k| text(k, m, f.b(16.0), AMBER));
+    }
+
+    // Reprendre là où l'on en est.
+    c.spawn(card(UiRect::all(Val::Px(20.0)))).with_children(|k| {
+        ligne(k, |r| {
+            match pc.suivante.and_then(|i| lessons.get(i).map(|l| (i, l))) {
+                Some((i, l)) => {
+                    r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(6.0), ..default() }).with_children(|col| {
+                        ligne(col, |t| {
+                            etat(t, f, "PROCHAINE ÉTAPE", Ton::Attention);
+                            text(t, &format!("{} · leçon {} / {}", pages::module_label(&l.module), i + 1, lessons.len()), f.r(14.0), MUTED);
+                        });
+                        text(col, &l.title, f.b(22.0), WHITE);
+                    });
+                    espace(r);
+                    bouton(r, f, "Reprendre  →", act(Act::OuvrirLecon(i)), true);
+                }
+                None => {
+                    etat(r, f, "PROGRAMME TERMINÉ", Ton::Ok);
+                    text(r, "Tous les quiz sont validés : bravo, tu as parcouru toute la théorie.", f.b(17.0), WHITE);
+                }
+            }
+        });
+    });
     let valides: usize = etats.iter().map(|e| e.0).sum();
     let total: usize = etats.iter().map(|e| e.1).sum();
     let fond = Color::srgb(FOND[0], FOND[1], FOND[2]);
@@ -843,10 +949,13 @@ fn page_cours(c: &mut ChildBuilder, f: &Fonts, art: &DashArt, d: &Donnees) {
                 let p = position(k, n);
                 let (x, y) = (100.0 * p.x / W as f32, 100.0 * p.y / H as f32);
                 let (ok, tot) = etats[k];
+                let verrouille = !ouvert(k);
                 let (fond_n, bord, taille) = if fini(k) {
                     (GOLD, GOLD, 34.0)
                 } else if k == en_cours {
                     (fond, GOLD, 38.0)
+                } else if verrouille {
+                    (Color::srgb(0.05, 0.07, 0.13), Color::srgb(0.28, 0.32, 0.42), 30.0)
                 } else {
                     (a_venir, bord_a_venir, 32.0)
                 };
@@ -872,7 +981,21 @@ fn page_cours(c: &mut ChildBuilder, f: &Fonts, art: &DashArt, d: &Donnees) {
                     act(Act::ChoisirModule(k)),
                     NoeudModule(k),
                 ))
-                .with_children(|b| text(b, &format!("{}", k + 1), f.b(if k == choisi { 17.0 } else { 14.0 }), if fini(k) { INK } else { WHITE }));
+                .with_children(|b| {
+                    let coul = if fini(k) { INK } else if verrouille { FAINT } else { WHITE };
+                    text(b, &format!("{}", k + 1), f.b(if k == choisi { 17.0 } else { 14.0 }), coul);
+                });
+                // L'avion de l'élève, posé sur le module en cours.
+                if k == en_cours {
+                    g.spawn(Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Percent(x),
+                        top: Val::Percent(y),
+                        margin: UiRect { left: Val::Px(16.0), top: Val::Px(-46.0), ..default() },
+                        ..default()
+                    })
+                    .with_children(|a| dashboard::icon(a, art.img("icon_plane"), 30.0, GOLD));
+                }
                 // Étiquette au survol, du côté opposé au foyer.
                 let dehors = (p - foyer_px).normalize_or(Vec2::NEG_X);
                 let mut e = Node {
@@ -902,13 +1025,25 @@ fn page_cours(c: &mut ChildBuilder, f: &Fonts, art: &DashArt, d: &Donnees) {
                 .with_children(|t| {
                     let couleur = if k == choisi { GOLD } else { Color::srgb(0.80, 0.84, 0.92) };
                     text(t, pages::module_label(m), f.b(15.0), couleur);
-                    text(t, &if tot == 0 { "lecture".to_string() } else { format!("{ok}/{tot} quiz") }, f.m(12.0), FAINT);
+                    let detail = if verrouille {
+                        "verrouillé".to_string()
+                    } else if tot == 0 {
+                        "lecture".to_string()
+                    } else {
+                        format!("{ok}/{tot} quiz")
+                    };
+                    text(t, &detail, f.m(12.0), FAINT);
                 });
             }
         });
         // Légende.
         ligne(k, |r| {
-            for (coul, bord, lib) in [(GOLD, GOLD, "Terminé"), (fond, GOLD, "En cours"), (a_venir, bord_a_venir, "À venir")] {
+            for (coul, bord, lib) in [
+                (GOLD, GOLD, "Terminé"),
+                (fond, GOLD, "En cours"),
+                (a_venir, bord_a_venir, "Ouvert"),
+                (Color::srgb(0.05, 0.07, 0.13), Color::srgb(0.28, 0.32, 0.42), "Verrouillé"),
+            ] {
                 r.spawn((
                     Node { width: Val::Px(16.0), height: Val::Px(16.0), border: UiRect::all(Val::Px(3.0)), ..default() },
                     BackgroundColor(coul),
@@ -935,18 +1070,30 @@ fn page_cours(c: &mut ChildBuilder, f: &Fonts, art: &DashArt, d: &Donnees) {
     c.spawn(Node { flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(18.0), row_gap: Val::Px(18.0), align_items: AlignItems::FlexStart, ..default() })
         .with_children(|grille| {
             for (i, l) in liste {
-                let (lib, ton) = etat_lecon(&d.career, &l.code);
+                let (lib, ton) = if pc.ouverte(i) { etat_lecon(&d.career, &l.code) } else { ("Verrouillée".into(), Ton::Neutre) };
+                let (action, bordure) = if !pc.ouverte(i) {
+                    (act(Act::LeconVerrouillee(i)), Color::srgb(0.16, 0.20, 0.30))
+                } else if pc.suivante == Some(i) {
+                    (act(Act::OuvrirLecon(i)), GOLD)
+                } else {
+                    (act(Act::OuvrirLecon(i)), LINE)
+                };
+                let titre_coul = if pc.ouverte(i) { WHITE } else { FAINT };
                 grille
                     .spawn(Node { width: Val::Percent(31.5), min_width: Val::Px(320.0), flex_grow: 1.0, flex_direction: FlexDirection::Column, ..default() })
                     .with_children(|col| {
-                        carte_cliquable(col, act(Act::OuvrirLecon(i)), LINE, |k| {
+                        carte_cliquable(col, action, bordure, |k| {
                             ligne(k, |r| {
                                 dashboard::icon(r, art.img("icon_book"), 16.0, MUTED);
                                 badge(r, f, &lesson_badge(&lessons, i));
                                 espace(r);
-                                etat(r, f, &lib, ton);
+                                if pc.suivante == Some(i) {
+                                    etat(r, f, "PROCHAINE ÉTAPE", Ton::Attention);
+                                } else {
+                                    etat(r, f, &lib, ton);
+                                }
                             });
-                            text(k, &l.title, f.b(18.0), WHITE);
+                            text(k, &l.title, f.b(18.0), titre_coul);
                             let resume = l.summary.as_deref().or(l.content.as_deref()).unwrap_or("");
                             text(k, &court(resume, 120), f.r(14.0), MUTED);
                         });
@@ -1033,7 +1180,11 @@ fn page_lecon(c: &mut ChildBuilder, f: &Fonts, art: &DashArt, d: &Donnees, i: us
         }
         espace(r);
         if i + 1 < lessons.len() {
-            bouton(r, f, "Leçon suivante", act(Act::OuvrirLecon(i + 1)), false);
+            if parcours(&d.career, &lessons).ouverte(i + 1) {
+                bouton(r, f, "Leçon suivante", act(Act::OuvrirLecon(i + 1)), false);
+            } else {
+                text(r, "Réussis le quiz pour débloquer la leçon suivante", f.r(15.0), MUTED);
+            }
         }
     });
 }
@@ -1070,6 +1221,13 @@ fn page_quiz(c: &mut ChildBuilder, f: &Fonts, d: &Donnees, i: usize, quiz: Optio
             text(r, &format!("{score} %"), f.b(46.0), fg);
             let msg = if score >= 70 { "Réussi — leçon validée".to_string() } else { "Échoué — seuil de réussite 70 %".to_string() };
             text(r, &msg, f.b(16.0), SOFT);
+            if score >= 70 {
+                let pc = parcours(&d.career, &lessons);
+                match pc.suivante {
+                    Some(s) => bouton(r, f, &format!("Leçon suivante : {}  →", lessons[s].title), act(Act::OuvrirLecon(s)), true),
+                    None => text(r, "Programme terminé : toute la théorie est validée !", f.b(16.0), GREEN),
+                }
+            }
         });
     }
 
@@ -1869,14 +2027,19 @@ fn preparer_graphe(
     backend: Res<net::Backend>,
     mut graphe: ResMut<crate::graphe_modules::GrapheModules>,
     mut images: ResMut<Assets<Image>>,
+    career: Res<Career>,
 ) {
     if *state.get() != AppState::Formation {
         return;
     }
-    let n = modules_du_programme(&pages::formation_lessons(&backend)).len();
-    if n != graphe.n {
+    let lessons = pages::formation_lessons(&backend);
+    let modules = modules_du_programme(&lessons);
+    let n = modules.len();
+    let fait = module_en_cours(&parcours(&career, &lessons), &lessons, &modules);
+    if (n, fait) != (graphe.n, graphe.fait) {
         graphe.n = n;
-        images.insert(&graphe.image, crate::graphe_modules::dessiner(n));
+        graphe.fait = fait;
+        images.insert(&graphe.image, crate::graphe_modules::dessiner(n, fait));
     }
 }
 
@@ -2218,4 +2381,53 @@ fn atlas_ui(k: &mut ChildBuilder, f: &Fonts, cartes: &crate::carte_nav::Cartes, 
             );
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parcours_guide_dans_l_ordre() {
+        let lessons = pages::fallback_lessons();
+        // Le programme commence par la cellule et finit par les facteurs humains.
+        assert_eq!(lessons.first().map(|l| l.code.as_str()), Some("cell-structure"));
+        assert_eq!(lessons.last().map(|l| l.code.as_str()), Some("fh-performances"));
+        // Chaque module est d'un seul tenant (sinon le parcours ferait des allers-retours).
+        let modules = modules_du_programme(&lessons);
+        let mut vus: Vec<&str> = Vec::new();
+        for l in &lessons {
+            if vus.last() != Some(&l.module.as_str()) {
+                assert!(!vus.contains(&l.module.as_str()), "module {} coupé en deux", l.module);
+                vus.push(&l.module);
+            }
+        }
+        assert_eq!(vus.len(), modules.len());
+
+        // Rien de validé : seule la première leçon est ouverte.
+        let mut career = Career::default();
+        let pc = parcours(&career, &lessons);
+        assert_eq!(pc.suivante, Some(0));
+        assert!(pc.ouverte(0) && !pc.ouverte(1));
+        assert_eq!(module_en_cours(&pc, &lessons, &modules), 0);
+
+        // Quiz réussi (sans passer par `record_quiz`, qui écrirait la sauvegarde).
+        career.quiz_best.push((lessons[0].code.clone(), 80));
+        let pc = parcours(&career, &lessons);
+        assert!(pc.ouverte(1) && !pc.ouverte(2));
+        assert_eq!(pc.suivante, Some(1));
+        // Un quiz raté (< 70 %) ne débloque rien.
+        career.quiz_best.push((lessons[1].code.clone(), 60));
+        assert!(!parcours(&career, &lessons).ouverte(2));
+
+        // Tout validé : programme terminé.
+        career.quiz_best.clear();
+        for l in &lessons {
+            career.quiz_best.push((l.code.clone(), 100));
+        }
+        let pc = parcours(&career, &lessons);
+        assert_eq!(pc.suivante, None);
+        assert!(pc.ouverte(lessons.len() - 1));
+        assert_eq!(module_en_cours(&pc, &lessons, &modules), modules.len());
+    }
 }

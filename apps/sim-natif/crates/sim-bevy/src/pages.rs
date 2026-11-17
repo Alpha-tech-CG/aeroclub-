@@ -652,7 +652,7 @@ pub(crate) fn quiz_for(code: &str) -> Vec<LocalQuestion> {
 }
 
 /// Leçons locales de secours quand le serveur est injoignable.
-fn fallback_lessons() -> Vec<net::LessonDto> {
+pub(crate) fn fallback_lessons() -> Vec<net::LessonDto> {
     let l = |code: &str, module: &str, title: &str, content: &str, scn: Option<&str>| net::LessonDto {
         code: code.to_string(),
         module: module.to_string(),
@@ -661,6 +661,7 @@ fn fallback_lessons() -> Vec<net::LessonDto> {
         content: Some(content.to_string()),
         scenario_code: scn.map(|s| s.to_string()),
     };
+    // Dans l'ordre du programme (parcours guidé) : phases 1 à 7 du Manuel du pilote.
     vec![
         l("cell-structure", "CELLULE", "La cellule : structure de l'avion",
           "La cellule est la structure de l'avion. La voilure (l'aile) crée la portance et porte l'avion ; le fuselage relie l'ensemble et transmet les efforts ; les empennages horizontal et vertical stabilisent l'avion en tangage et en lacet et portent les gouvernes ; le train d'atterrissage (tricycle ou classique), avec ses freins, son amortissement et ses pneus, supporte l'avion au sol. Le poste de pilotage regroupe les commandes et le tableau de bord.",
@@ -676,6 +677,12 @@ fn fallback_lessons() -> Vec<net::LessonDto> {
           Some("FIRST_SOLO")),
         l("inst-bord", "INSTRUMENTS", "Les instruments de bord",
           "Les instruments renseignent sur la vitesse, l'altitude, le cap et l'attitude. Le circuit anémométrique (tube Pitot = pression totale, prise statique = pression au repos) alimente l'anémomètre, qui mesure la vitesse-air (arcs de couleurs : vert normal, blanc volets, jaune prudence, trait rouge Vne). L'altimètre est un baromètre converti en altitude selon son calage (QFE = hauteur, QNH = altitude réelle, 1013 = niveaux de vol). Le variomètre donne la vitesse verticale. Le compas magnétique donne un cap de base. Les gyroscopes (fixité dans l'espace) offrent conservateur de cap, horizon artificiel et indicateur de virage ; la bille indique la symétrie du vol. Les EFIS regroupent le tout sur écrans.",
+          None),
+        l("sys-electrique", "SYSTEMES", "Le circuit électrique",
+          "Le circuit électrique produit, stocke et distribue le courant du bord. L'alternateur, entraîné par le moteur, produit en vol et recharge la batterie ; la batterie lance le moteur et sert de réserve de secours (capacité limitée). Les consommateurs (radio, transpondeur, instruments, feux, volets électriques, réchauffage Pitot) tirent sur une barre de distribution (bus) mise sous tension par le master et protégée par des disjoncteurs/fusibles. Un ampèremètre/voltmètre surveille la charge ; en cas de panne d'alternateur, on déleste, on garde le vital et on se pose — le moteur continue grâce à son allumage indépendant.",
+          None),
+        l("sys-moteur", "SYSTEMES", "Le groupe motopropulseur",
+          "Le moteur à pistons travaille en quatre temps (admission, compression, combustion-détente, échappement) et l'hélice (pas fixe ou variable) transforme la puissance en traction. Le circuit carburant (réservoirs, sélecteur, pompe, jauge) alimente le moteur : bon type (souvent AVGAS 100LL), purge de l'eau, suivi de la quantité. L'allumage repose sur deux magnétos indépendantes de la batterie et deux bougies par cylindre. La richesse (mixture) s'ajuste en altitude ; le réchauffage carburateur prévient le givrage. On surveille régime, pression et température d'huile.",
           None),
         l("pil-trajectoires", "PILOTAGE", "Palier, montée et descente",
           "Les trajectoires dans le plan vertical. On distingue assiette (nez/horizon, visible), incidence (aile/vent relatif, invisible mais source de portance) et trajectoire. À chaque incidence correspond une vitesse : pour débuter, l'assiette (profondeur) règle la vitesse et la puissance règle la trajectoire. Palier (tenir l'altitude), montée (puissance de montée, assiette à cabrer, Vy), descente (puissance réduite, vitesse tenue). Moteur réduit/en panne : vol plané à la vitesse de finesse maximale.",
@@ -698,6 +705,9 @@ fn fallback_lessons() -> Vec<net::LessonDto> {
         l("pil-espace", "PILOTAGE", "L'espace aérien et les règles de l'air",
           "Le VFR (vol à vue) n'est possible qu'en conditions VMC (visibilité et éloignement des nuages). L'espace est découpé en classes (A à G) qui fixent l'admission du VFR, la nécessité d'une clairance et les services rendus. Trois services : contrôle (sépare, donne des clairances), information de vol (renseigne), alerte (déclenche les secours). On respecte des hauteurs minimales de survol (plus hautes au-dessus des villes). La prévention des collisions repose sur « voir et éviter » et des règles de priorité (de face, chacun dégage par la droite).",
           None),
+        l("comm-radio", "COMMUNICATIONS", "Radiotéléphonie",
+          "La radiotéléphonie permet au pilote et aux organismes au sol de se comprendre vite et sans ambiguïté : on écoute avant d'émettre, on parle clair et bref, et on collationne les messages importants. Le cours couvre l'alphabet phonétique OACI, la prononciation des nombres, les mots et expressions standard, les indicatifs d'appel, les fréquences (sol, tour, approche, information), le collationnement, l'échelle de lisibilité, des exemples d'échanges au départ et à l'arrivée de Maya-Maya, puis les procédures de détresse (MAYDAY), d'urgence (PAN PAN) et de panne radio.",
+          None),
         l("nav-cartes", "NAVIGATION", "La carte et l'orientation",
           "On navigue en VFR surtout avec la carte au 1/500 000 (1 cm = 5 km), qui montre relief, terrains, espaces et obstacles. La position se repère en latitude/longitude. Il existe deux nords : le nord vrai (pôle géographique) et le nord magnétique (compas), séparés par la déclinaison ; le compas est aussi perturbé par l'avion (déviation) et s'agite en virage/accélération. Les distances se mesurent en milles nautiques (1 NM ≈ 1,852 km ≈ 1 minute de latitude), le temps en UTC.",
           None),
@@ -710,8 +720,14 @@ fn fallback_lessons() -> Vec<net::LessonDto> {
         l("nav-radio", "NAVIGATION", "Les aides radio à la navigation",
           "Le VOR émet des radiales (on en suit une pour rejoindre/quitter une station) ; le DME donne la distance (VOR+DME = position). Le radiocompas (ADF) pointe vers une balise NDB. Le GPS donne une position précise mais reste une aide (garder carte et repères, base à jour). Le transpondeur répond au radar avec un code et l'altitude : 7000 par défaut en VFR, et par cœur 7500 (détournement), 7600 (panne radio), 7700 (détresse). L'ILS (localizer + glide) est une aide de précision à l'atterrissage.",
           Some("ILS_APPROACH")),
+        l("proc-ils", "PROCEDURES", "Approche ILS",
+          "L'ILS guide vers la piste : le localizer donne l'alignement, le glide le plan de descente (environ 3°). On centre la croix de guidage ; les PAPI confirment le plan (deux blancs, deux rouges = sur le plan).",
+          Some("ILS_APPROACH")),
         l("meteo-atmosphere", "METEO", "L'atmosphère, pression et vent",
           "On vole dans la troposphère. Pression, température et densité sont liées : en montant la pression baisse, la température baisse, l'air se raréfie ; un air chaud/humide (peu dense) dégrade les performances. L'atmosphère type ISA pose 1013 hPa et 15 °C au niveau de la mer, avec −2 °C/1000 ft. La pression se cartographie par isobares ; le vent va des hautes vers les basses pressions (isobares serrées = vent fort) et tourne autour des dépressions/anticyclones. Près du sol, le frottement le ralentit et le rend turbulent.",
+          None),
+        l("meteo-vent", "METEO", "Vent, QNH et vitesse-air",
+          "Les forces dépendent de la vitesse-air (par rapport à l'air), pas de la vitesse sol : un vent debout l'augmente, un vent arrière la diminue. L'altimètre se cale sur une pression (QNH) ; mal calé, il indique une altitude fausse (environ 27 ft par hPa).",
           None),
         l("meteo-nuages", "METEO", "Humidité, nuages et stabilité",
           "L'air contient de la vapeur d'eau (l'air chaud davantage) ; refroidi jusqu'à saturation, il la condense en gouttelettes : un nuage. L'air monte par convection (réchauffement du sol), soulèvement orographique (relief) ou frontal, et se refroidit. Air stable → couches, stratus, brume ; air instable → cumulus, averses, turbulence. Les cirrus (élevés) annoncent souvent une perturbation ; le cumulonimbus (Cb) concentre tous les dangers (orage, grêle, turbulence, givrage) et se contourne largement.",
@@ -757,21 +773,6 @@ fn fallback_lessons() -> Vec<net::LessonDto> {
           None),
         l("fh-performances", "HUMAIN", "Vigilance, stress et décision",
           "Bien piloter, c'est garder une représentation mentale à jour (position, trafic, météo, carburant, avion). L'attention est limitée : priorité piloter → naviguer → communiquer. La fatigue et le rythme circadien dégradent attention/jugement (mal reposé : on ne part pas ou on écourte). Le stress aide à petite dose, paralyse en excès (alerte → résistance → épuisement) ; on le gère par la préparation et des routines. L'erreur humaine est normale : on la détecte/rattrape par la méthode (check-lists, vérifications croisées). Décider en sécurité = marges, portes de sortie, et savoir renoncer (reporter, se dérouter, demi-tour).",
-          None),
-        l("meteo-vent", "METEO", "Vent, QNH et vitesse-air",
-          "Les forces dépendent de la vitesse-air (par rapport à l'air), pas de la vitesse sol : un vent debout l'augmente, un vent arrière la diminue. L'altimètre se cale sur une pression (QNH) ; mal calé, il indique une altitude fausse (environ 27 ft par hPa).",
-          None),
-        l("sys-electrique", "SYSTEMES", "Le circuit électrique",
-          "Le circuit électrique produit, stocke et distribue le courant du bord. L'alternateur, entraîné par le moteur, produit en vol et recharge la batterie ; la batterie lance le moteur et sert de réserve de secours (capacité limitée). Les consommateurs (radio, transpondeur, instruments, feux, volets électriques, réchauffage Pitot) tirent sur une barre de distribution (bus) mise sous tension par le master et protégée par des disjoncteurs/fusibles. Un ampèremètre/voltmètre surveille la charge ; en cas de panne d'alternateur, on déleste, on garde le vital et on se pose — le moteur continue grâce à son allumage indépendant.",
-          None),
-        l("sys-moteur", "SYSTEMES", "Le groupe motopropulseur",
-          "Le moteur à pistons travaille en quatre temps (admission, compression, combustion-détente, échappement) et l'hélice (pas fixe ou variable) transforme la puissance en traction. Le circuit carburant (réservoirs, sélecteur, pompe, jauge) alimente le moteur : bon type (souvent AVGAS 100LL), purge de l'eau, suivi de la quantité. L'allumage repose sur deux magnétos indépendantes de la batterie et deux bougies par cylindre. La richesse (mixture) s'ajuste en altitude ; le réchauffage carburateur prévient le givrage. On surveille régime, pression et température d'huile.",
-          None),
-        l("proc-ils", "PROCEDURES", "Approche ILS",
-          "L'ILS guide vers la piste : le localizer donne l'alignement, le glide le plan de descente (environ 3°). On centre la croix de guidage ; les PAPI confirment le plan (deux blancs, deux rouges = sur le plan).",
-          Some("ILS_APPROACH")),
-        l("comm-radio", "COMMUNICATIONS", "Radiotéléphonie",
-          "La radiotéléphonie permet au pilote et aux organismes au sol de se comprendre vite et sans ambiguïté : on écoute avant d'émettre, on parle clair et bref, et on collationne les messages importants. Le cours couvre l'alphabet phonétique OACI, la prononciation des nombres, les mots et expressions standard, les indicatifs d'appel, les fréquences (sol, tour, approche, information), le collationnement, l'échelle de lisibilité, des exemples d'échanges au départ et à l'arrivée de Maya-Maya, puis les procédures de détresse (MAYDAY), d'urgence (PAN PAN) et de panne radio.",
           None),
     ]
 }

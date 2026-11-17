@@ -390,6 +390,48 @@ pub(crate) fn quiz_for(code: &str) -> Vec<LocalQuestion> {
         correct,
     };
     match code {
+        "cell-structure" => vec![
+            q("Quelle partie de l'avion crée la portance ?", &["Le fuselage", "La voilure (l'aile)", "La dérive", "Le train"], 1),
+            q("À quoi sert l'empennage vertical (la dérive) ?", &["Porter l'avion", "Stabiliser en lacet et porter la direction", "Freiner au sol", "Stocker le carburant"], 1),
+            q("Le train tricycle se compose de :", &["Une roulette de queue", "Une roue avant et deux roues principales", "Deux roues seulement", "Quatre roues avant"], 1),
+            q("Le fuselage sert surtout à :", &["Créer la portance", "Relier l'ensemble et transmettre les efforts", "Produire l'électricité", "Refroidir le moteur"], 1),
+        ],
+        "cell-commandes" => vec![
+            q("La gouverne de profondeur commande :", &["Le roulis", "Le lacet", "Le tangage", "Les volets"], 2),
+            q("Les ailerons commandent :", &["Le tangage", "Le roulis", "Le lacet", "La richesse"], 1),
+            q("La gouverne de direction se commande :", &["Au manche", "Au palonnier (les pieds)", "À la manette des gaz", "Au trim"], 1),
+            q("Les volets sortis, à basse vitesse :", &["Diminuent la portance", "Augmentent la portance (et la traînée)", "Suppriment la traînée", "Coupent le moteur"], 1),
+            q("Le compensateur (trim) sert à :", &["Augmenter la puissance", "Annuler l'effort à tenir au manche", "Sortir le train", "Recaler le compas"], 1),
+        ],
+        "cell-contraintes" => vec![
+            q("Le facteur de charge est :", &["La vitesse maximale", "Le rapport portance / poids", "La masse de carburant", "Le régime moteur"], 1),
+            q("En vol en palier rectiligne, le facteur de charge vaut :", &["0 g", "1 g", "2 g", "3,8 g"], 1),
+            q("En dessous de la vitesse de manœuvre Va :", &["L'avion casse avant de décrocher", "L'avion décroche avant d'atteindre le facteur limite", "Le moteur s'arrête", "L'altimètre se fige"], 1),
+            q("Vne est la vitesse :", &["De décrochage", "de manœuvre", "à ne jamais dépasser", "de montée"], 2),
+            q("En air turbulent, on adopte plutôt :", &["Vne", "Une vitesse proche de Va", "La vitesse maximale", "La vitesse de décrochage"], 1),
+        ],
+        "inst-bord" => vec![
+            q("L'anémomètre indique la vitesse :", &["Par rapport au sol", "Par rapport à l'air", "Du vent seul", "Verticale"], 1),
+            q("Le tube Pitot capte :", &["La pression statique", "La pression totale", "La température", "L'altitude"], 1),
+            q("Avec le calage QNH, l'altimètre affiche :", &["Zéro au sol de l'aérodrome", "L'altitude réelle", "La hauteur sol", "Le niveau de vol"], 1),
+            q("Le trait rouge de l'anémomètre marque :", &["La vitesse de décrochage", "Vne, à ne jamais dépasser", "La vitesse de croisière", "Le domaine volets"], 1),
+            q("« Bille au centre » signifie :", &["Vol symétrique", "Décrochage imminent", "Panne gyroscopique", "Virage maximal"], 0),
+            q("Le conservateur de cap, par rapport au compas :", &["Est plus agité", "Est stable mais dérive et se recale sur le compas", "Mesure l'altitude", "Donne la vitesse"], 1),
+        ],
+        "sys-electrique" => vec![
+            q("En vol, le courant est produit surtout par :", &["La batterie", "L'alternateur", "Le compas", "Le Pitot"], 1),
+            q("La batterie sert notamment à :", &["Créer la portance", "Lancer le moteur et servir de secours", "Refroidir le moteur", "Mesurer la vitesse"], 1),
+            q("Le master (interrupteur général) sert à :", &["Mettre le réseau électrique sous tension", "Sortir les volets", "Purger le carburant", "Régler le trim"], 0),
+            q("En cas de panne d'alternateur, on :", &["Augmente tous les consommateurs", "Déleste, garde le vital et se pose", "Coupe le moteur", "Ignore la panne"], 1),
+        ],
+        "sys-moteur" => vec![
+            q("Le temps moteur du cycle quatre temps est :", &["L'admission", "La compression", "La combustion-détente", "L'échappement"], 2),
+            q("L'hélice sert à :", &["Refroidir la cabine", "Transformer la puissance en traction", "Produire l'électricité", "Freiner l'avion"], 1),
+            q("L'allumage par magnétos a l'avantage d'être :", &["Alimenté par la batterie", "Indépendant de la batterie", "Sans étincelle", "Réservé au sol"], 1),
+            q("En montant en altitude, on ajuste la richesse pour :", &["Enrichir le mélange", "Appauvrir le mélange trop riche", "Couper l'essence", "Augmenter l'huile"], 1),
+            q("Une baisse progressive de puissance par temps humide évoque :", &["Un givrage carburateur", "Une panne d'alternateur", "Un excès d'huile", "Un décrochage"], 0),
+            q("On surveille en permanence :", &["La couleur des ailes", "Régime, pression et température d'huile", "La fréquence radio", "Le calage altimétrique"], 1),
+        ],
         "aero-portance" => vec![
             q(
                 "Que se passe-t-il au-delà de l'incidence critique ?",
@@ -448,14 +490,29 @@ fn fallback_lessons() -> Vec<net::LessonDto> {
         scenario_code: scn.map(|s| s.to_string()),
     };
     vec![
+        l("cell-structure", "CELLULE", "La cellule : structure de l'avion",
+          "La cellule est la structure de l'avion. La voilure (l'aile) crée la portance et porte l'avion ; le fuselage relie l'ensemble et transmet les efforts ; les empennages horizontal et vertical stabilisent l'avion en tangage et en lacet et portent les gouvernes ; le train d'atterrissage (tricycle ou classique), avec ses freins, son amortissement et ses pneus, supporte l'avion au sol. Le poste de pilotage regroupe les commandes et le tableau de bord.",
+          None),
+        l("cell-commandes", "CELLULE", "Les commandes de vol",
+          "L'avion tourne autour de trois axes passant par le centre de gravité : tangage, roulis et lacet. La gouverne de profondeur commande le tangage (et gère l'incidence, donc la vitesse), les ailerons le roulis, la gouverne de direction le lacet (symétrie). Une gouverne agit en déviant l'air pour créer un moment. Les volets augmentent la portance à basse vitesse au prix de traînée ; le compensateur (trim) annule l'effort au manche ; manche et palonnier se coordonnent pour contrer le lacet inverse.",
+          None),
+        l("cell-contraintes", "CELLULE", "Les contraintes sur la cellule",
+          "Le facteur de charge (n = portance / poids) vaut 1 g en palier et augmente en manœuvre. Chaque avion est certifié dans une catégorie (normale ~+3,8 g, utilitaire, voltige) qui fixe les facteurs limites. Sous le facteur limite la structure reste élastique ; au-delà, déformation permanente puis rupture. Le domaine de vol (diagramme vitesse / facteur de charge) borne l'enveloppe : Vne à ne jamais dépasser, Va sous laquelle l'avion décroche avant de casser. La fatigue des matériaux impose visites et potentiels.",
+          None),
         l("aero-portance", "AERODYNAMIQUE", "Comment l'avion vole",
           "Dans l'ordre du Manuel du pilote : l'écoulement de l'air autour du profil, la relation entre vitesse et pression, la naissance de la portance et sa décomposition en portance et traînée, la traînée induite, l'effet de sol et la turbulence de sillage, puis le décrochage (incidence critique) et le lien entre facteur de charge et vitesse de décrochage.",
           Some("FIRST_SOLO")),
+        l("inst-bord", "INSTRUMENTS", "Les instruments de bord",
+          "Les instruments renseignent sur la vitesse, l'altitude, le cap et l'attitude. Le circuit anémométrique (tube Pitot = pression totale, prise statique = pression au repos) alimente l'anémomètre, qui mesure la vitesse-air (arcs de couleurs : vert normal, blanc volets, jaune prudence, trait rouge Vne). L'altimètre est un baromètre converti en altitude selon son calage (QFE = hauteur, QNH = altitude réelle, 1013 = niveaux de vol). Le variomètre donne la vitesse verticale. Le compas magnétique donne un cap de base. Les gyroscopes (fixité dans l'espace) offrent conservateur de cap, horizon artificiel et indicateur de virage ; la bille indique la symétrie du vol. Les EFIS regroupent le tout sur écrans.",
+          None),
         l("meteo-vent", "METEO", "Vent, QNH et vitesse-air",
           "Les forces dépendent de la vitesse-air (par rapport à l'air), pas de la vitesse sol : un vent debout l'augmente, un vent arrière la diminue. L'altimètre se cale sur une pression (QNH) ; mal calé, il indique une altitude fausse (environ 27 ft par hPa).",
           None),
-        l("sys-moteur", "SYSTEMES", "Moteur, hélice et carburant",
-          "L'hélice transforme la puissance en poussée, qui chute avec la vitesse. Le carburant se consomme selon le régime et allège l'avion ; réservoir vide, c'est la panne sèche. Une panne moteur impose un plané à la finesse maximale.",
+        l("sys-electrique", "SYSTEMES", "Le circuit électrique",
+          "Le circuit électrique produit, stocke et distribue le courant du bord. L'alternateur, entraîné par le moteur, produit en vol et recharge la batterie ; la batterie lance le moteur et sert de réserve de secours (capacité limitée). Les consommateurs (radio, transpondeur, instruments, feux, volets électriques, réchauffage Pitot) tirent sur une barre de distribution (bus) mise sous tension par le master et protégée par des disjoncteurs/fusibles. Un ampèremètre/voltmètre surveille la charge ; en cas de panne d'alternateur, on déleste, on garde le vital et on se pose — le moteur continue grâce à son allumage indépendant.",
+          None),
+        l("sys-moteur", "SYSTEMES", "Le groupe motopropulseur",
+          "Le moteur à pistons travaille en quatre temps (admission, compression, combustion-détente, échappement) et l'hélice (pas fixe ou variable) transforme la puissance en traction. Le circuit carburant (réservoirs, sélecteur, pompe, jauge) alimente le moteur : bon type (souvent AVGAS 100LL), purge de l'eau, suivi de la quantité. L'allumage repose sur deux magnétos indépendantes de la batterie et deux bougies par cylindre. La richesse (mixture) s'ajuste en altitude ; le réchauffage carburateur prévient le givrage. On surveille régime, pression et température d'huile.",
           None),
         l("proc-ils", "PROCEDURES", "Approche ILS",
           "L'ILS guide vers la piste : le localizer donne l'alignement, le glide le plan de descente (environ 3°). On centre la croix de guidage ; les PAPI confirment le plan (deux blancs, deux rouges = sur le plan).",
@@ -475,6 +532,8 @@ pub(crate) fn formation_lessons(backend: &net::Backend) -> Vec<net::LessonDto> {
 
 pub(crate) fn module_label(m: &str) -> &str {
     match m {
+        "CELLULE" => "Cellule et commandes",
+        "INSTRUMENTS" => "Instruments de bord",
         "AERODYNAMIQUE" => "Aérodynamique",
         "METEO" => "Météorologie",
         "NAVIGATION" => "Navigation",

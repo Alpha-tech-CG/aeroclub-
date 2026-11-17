@@ -157,6 +157,12 @@ fn slides_lecon(code: &str) -> Option<Vec<Slide>> {
     match code {
         "comm-radio" => Some(slides_radio()),
         "aero-portance" => Some(slides_portance()),
+        "cell-structure" => Some(slides_cellule()),
+        "cell-commandes" => Some(slides_commandes()),
+        "cell-contraintes" => Some(slides_contraintes()),
+        "inst-bord" => Some(slides_instruments()),
+        "sys-electrique" => Some(slides_electrique()),
+        "sys-moteur" => Some(slides_moteur()),
         _ => None,
     }
 }
@@ -341,6 +347,348 @@ fn slides_radio() -> Vec<Slide> {
             "À retenir",
             &["Écoute · clair · bref · collationne", "Mêmes mots standard pour tout le monde", "Passe le quiz pour valider", "Mets-le en pratique en vol à Maya-Maya"],
             "Pour résumer : écoute avant d'émettre, parle clair et bref, et collationne. Les mots standard évitent les malentendus. Passe le quiz, puis mets tout cela en pratique en vol. Bon vol !",
+        ),
+    ]
+}
+
+// ---------------------------------------------------------------------------
+// Phase 1 — Connaissance de l'avion (plan du Manuel du pilote).
+// Contenu original, réécrit ; faits standard uniquement, rien n'est recopié.
+// ---------------------------------------------------------------------------
+
+/// « La cellule » : la structure de l'avion (voilure, fuselage, empennages, train).
+fn slides_cellule() -> Vec<Slide> {
+    vec![
+        diapo(
+            "La cellule",
+            &["La structure qui porte tout l'avion", "Module : Connaissance de l'avion · Phase 1"],
+            "Bienvenue. La cellule, c'est le squelette et l'habillage de l'avion : l'aile, le fuselage, les empennages et le train. Voyons à quoi sert chaque partie.",
+        ),
+        diapo(
+            "La voilure : l'aile",
+            &["C'est elle qui porte l'avion en vol", "Longerons dans la longueur, nervures en travers, revêtement par-dessus", "On la décrit par l'envergure, la corde et la surface"],
+            "La voilure, c'est l'aile. C'est elle qui crée la portance et porte tout l'avion en vol. À l'intérieur, des longerons courent dans la longueur, des nervures lui donnent sa forme, et un revêtement recouvre le tout. On la décrit par son envergure, d'un bout à l'autre, sa corde, du bord d'attaque au bord de fuite, et sa surface.",
+        ),
+        diapo(
+            "Le fuselage",
+            &["Le corps de l'avion : il relie tout", "Il abrite la cabine, les bagages, souvent le moteur à l'avant", "Il transmet les efforts entre l'aile, le train et les empennages"],
+            "Le fuselage, c'est le corps de l'avion. Il relie l'aile, le train et les empennages, et transmet les efforts de l'un à l'autre. Il abrite la cabine, les bagages, et porte le plus souvent le moteur à l'avant.",
+        ),
+        diapo(
+            "Les empennages",
+            &["À l'arrière : ils stabilisent l'avion", "Empennage horizontal → stabilité en tangage, porte la profondeur", "Empennage vertical, la dérive → stabilité en lacet, porte la direction"],
+            "À l'arrière, les empennages stabilisent l'avion, comme les plumes d'une flèche. L'empennage horizontal assure la stabilité en tangage et porte la gouverne de profondeur. L'empennage vertical, la dérive, assure la stabilité en lacet et porte la gouverne de direction.",
+        ),
+        diapo(
+            "Le train d'atterrissage",
+            &["Il supporte l'avion au sol et encaisse l'atterrissage", "Train tricycle : une roue avant, deux principales — stable et facile", "Train classique : roulette de queue — plus délicat au sol"],
+            "Le train d'atterrissage supporte l'avion au sol et encaisse le contact à l'atterrissage. Le train tricycle, avec une roue avant et deux roues principales, est le plus répandu : stable et facile à diriger. Le train classique, avec une roulette de queue, demande plus d'attention au roulage.",
+        ),
+        diapo(
+            "Freins, amortisseurs, pneus",
+            &["Freins sur les roues principales, commandés au palonnier", "L'amortisseur encaisse les chocs (jambe, oléo-pneumatique)", "Les pneus : pression correcte, pas d'usure ni de coupure"],
+            "Les freins équipent les roues principales et se commandent en général en haut du palonnier. L'amortissement, par une jambe souple ou un amortisseur oléo-pneumatique, encaisse les chocs. Les pneus se vérifient à la visite prévol : bonne pression, pas d'usure excessive ni de coupure.",
+        ),
+        diapo(
+            "Le poste de pilotage",
+            &["Les commandes sous les mains et les pieds", "Le tableau de bord regroupe les instruments", "Tout doit être accessible et vérifié avant le vol"],
+            "Dans le poste de pilotage, les commandes sont sous les mains et les pieds : manche ou volant, palonnier, manette des gaz. Devant le pilote, le tableau de bord regroupe les instruments. Tout doit être accessible et contrôlé avant le vol.",
+        ),
+        diapo(
+            "À retenir",
+            &["Voilure : elle porte l'avion", "Fuselage : il relie et transmet les efforts", "Empennages : ils stabilisent · Train : il encaisse le sol", "Passe le quiz, puis repère ces pièces sur un vrai avion"],
+            "À retenir : la voilure porte l'avion, le fuselage relie l'ensemble et transmet les efforts, les empennages stabilisent, et le train encaisse le sol. Passe le quiz, puis va reconnaître ces pièces sur un vrai avion. Bon vol !",
+        ),
+    ]
+}
+
+/// « Les commandes de vol » : les trois axes, les gouvernes, volets et compensateur.
+fn slides_commandes() -> Vec<Slide> {
+    vec![
+        diapo(
+            "Les commandes de vol",
+            &["Piloter, c'est agir sur trois axes", "Module : Connaissance de l'avion · Phase 1"],
+            "Piloter, c'est faire tourner l'avion autour de trois axes. Voyons quelle commande agit sur quel axe, et comment une gouverne produit son effet.",
+        ),
+        diapo(
+            "Les trois axes",
+            &["Tangage : le nez monte ou descend", "Roulis : l'avion s'incline sur une aile", "Lacet : le nez part à gauche ou à droite", "Les trois axes se croisent au centre de gravité"],
+            "L'avion tourne autour de trois axes qui se croisent à son centre de gravité. Le tangage fait monter ou descendre le nez. Le roulis incline l'avion sur une aile. Le lacet fait partir le nez à gauche ou à droite.",
+        ),
+        diapo(
+            "La profondeur : le tangage",
+            &["Gouverne à l'arrière de l'empennage horizontal", "Manche en arrière : le nez monte · en avant : le nez descend", "C'est elle qui gère l'incidence, donc la vitesse"],
+            "La gouverne de profondeur, à l'arrière de l'empennage horizontal, commande le tangage. Manche tiré, le nez monte ; manche poussé, le nez descend. En réglant l'assiette, elle gère l'incidence de l'aile, et donc la vitesse.",
+        ),
+        diapo(
+            "Les ailerons : le roulis",
+            &["Un à chaque bout d'aile, ils bougent en sens opposés", "Manche à gauche : l'avion s'incline à gauche", "On incline l'avion pour tourner : le virage"],
+            "Les ailerons, un à chaque bout d'aile, se braquent en sens opposés : une aile gagne de la portance, l'autre en perd, et l'avion s'incline. Manche à gauche, il s'incline à gauche. C'est en inclinant l'avion qu'on le fait virer.",
+        ),
+        diapo(
+            "La direction : le lacet",
+            &["Gouverne sur la dérive, commandée au palonnier", "Pied droit : le nez part à droite", "Elle sert surtout à garder le vol symétrique"],
+            "La gouverne de direction, sur la dérive, se commande avec les pieds, au palonnier. Pied droit, le nez part à droite. En vol, elle ne sert pas à tourner, mais à garder le vol symétrique, en accompagnant les ailerons.",
+        ),
+        diapo(
+            "Comment une gouverne agit",
+            &["La braquer dévie l'air à l'arrière de la surface", "Cela crée une petite force… loin du centre de gravité", "Cette force fait pivoter l'avion autour de l'axe"],
+            "Une gouverne est une petite surface mobile au bord de fuite. La braquer dévie l'air et crée une force. Comme cette force agit loin du centre de gravité, elle fait pivoter l'avion autour de l'axe. Plus on braque et plus on va vite, plus l'effet est fort.",
+        ),
+        diapo(
+            "Les volets",
+            &["Ils s'abaissent au bord de fuite de l'aile", "Plus de portance à basse vitesse… et plus de traînée", "On les sort pour décoller court et pour l'approche"],
+            "Les volets s'abaissent au bord de fuite de l'aile. Ils augmentent la portance à basse vitesse, au prix de plus de traînée. On les utilise pour voler plus lentement en sécurité : à l'approche et à l'atterrissage, et parfois au décollage pour partir plus court.",
+        ),
+        diapo(
+            "Le compensateur (trim)",
+            &["Une petite languette sur la gouverne", "Il annule l'effort à tenir au manche", "Bien trimé, l'avion tient son assiette tout seul"],
+            "Le compensateur, ou trim, est une petite languette réglable sur la gouverne, le plus souvent la profondeur. Il maintient la gouverne à la bonne position sans effort du pilote. Bien réglé, l'avion garde son assiette tout seul, et les mains se reposent.",
+        ),
+        diapo(
+            "Un effet secondaire : le lacet inverse",
+            &["En roulis, l'aile qui monte traîne plus → le nez part de l'autre côté", "On corrige avec un peu de palonnier du bon côté", "D'où la règle : manche et palonnier ensemble"],
+            "Attention à un effet secondaire : quand on roule, l'aile qui monte subit plus de traînée, et le nez a tendance à partir du côté opposé au virage, c'est le lacet inverse. On le corrige avec un peu de palonnier du côté du virage. D'où la règle : manche et palonnier travaillent ensemble.",
+        ),
+        diapo(
+            "À retenir",
+            &["Profondeur → tangage · Ailerons → roulis · Direction → lacet", "Volets : plus lent en sécurité · Trim : plus d'effort inutile", "Manche et palonnier coordonnés = vol symétrique", "Passe le quiz, puis ressens chaque axe en vol"],
+            "À retenir : la profondeur gère le tangage, les ailerons le roulis, la direction le lacet. Les volets permettent de voler lentement en sécurité, le trim soulage l'effort. Et l'on coordonne toujours manche et palonnier pour un vol symétrique. Passe le quiz, puis ressens chaque axe en vol. Bon vol !",
+        ),
+    ]
+}
+
+/// « Les contraintes sur la cellule » : facteur de charge, catégories, domaine de vol.
+fn slides_contraintes() -> Vec<Slide> {
+    vec![
+        diapo(
+            "Les contraintes sur la cellule",
+            &["La structure est solide… mais a des limites", "Module : Connaissance de l'avion · Phase 1"],
+            "La cellule est robuste, mais pas incassable. Elle est conçue pour encaisser certains efforts, dans certaines limites. Voyons lesquelles, et comment rester à l'intérieur.",
+        ),
+        diapo(
+            "Le facteur de charge",
+            &["C'est le rapport entre la portance et le poids", "En palier, l'aile porte juste le poids : 1 g", "En virage ou en ressource, elle doit porter plus : 2 g, 3 g…"],
+            "Le facteur de charge, noté n, est le rapport entre la portance que fournit l'aile et le poids de l'avion. En vol en palier rectiligne, l'aile porte juste le poids : c'est un g. Dès qu'on manœuvre, virage serré ou ressource, elle doit porter davantage : deux g, trois g, et l'avion comme ses occupants pèsent d'autant plus lourd.",
+        ),
+        diapo(
+            "Les catégories de certification",
+            &["Chaque avion est certifié dans une catégorie", "Normale : voyage, facteurs limités (environ +3,8 g)", "Utilitaire : manœuvres plus franches · Voltige : grands facteurs"],
+            "Chaque avion est certifié dans une catégorie qui fixe les facteurs de charge admissibles. En catégorie normale, celle du voyage, la limite est de l'ordre de trois virgule huit g. La catégorie utilitaire autorise des manœuvres plus franches, et la catégorie voltige de bien plus grands facteurs. Le manuel de vol donne les valeurs exactes de votre avion.",
+        ),
+        diapo(
+            "Limite élastique et rupture",
+            &["Sous le facteur limite : la structure revient comme avant", "Au-delà : déformation permanente, puis rupture", "Une marge de sécurité sépare la limite de la rupture"],
+            "Tant qu'on reste sous le facteur de charge limite, la structure se déforme puis reprend sa forme : c'est le domaine élastique. Au-delà, elle garde une déformation permanente, et plus loin encore, elle casse. Une marge de sécurité sépare le facteur limite du facteur de rupture, mais elle n'est pas faite pour être consommée.",
+        ),
+        diapo(
+            "Le domaine de vol",
+            &["On le résume sur un diagramme vitesse / facteur de charge", "Il faut rester dans l'enveloppe : ni trop de g, ni trop vite", "Deux vitesses clés : Va (manœuvre) et Vne (à ne jamais dépasser)"],
+            "On résume ces limites sur un diagramme qui croise la vitesse et le facteur de charge : le domaine de vol. Rester dans l'enveloppe, c'est ne pas trop charger la structure et ne pas voler trop vite. Deux vitesses sont à connaître : la vitesse de manœuvre Va, et la vitesse à ne jamais dépasser Vne.",
+        ),
+        diapo(
+            "La vitesse de manœuvre Va",
+            &["En dessous de Va : braquage total sans danger", "L'avion décroche avant de dépasser le facteur limite", "C'est la vitesse de référence en air turbulent"],
+            "La vitesse de manœuvre Va est une protection précieuse. En dessous de Va, même en braquant à fond les commandes, l'aile décroche avant que la structure n'atteigne son facteur limite : le décrochage joue le rôle de fusible. C'est pourquoi on adopte Va, ou une vitesse proche, en air turbulent.",
+        ),
+        diapo(
+            "Vieillissement et fatigue",
+            &["Les efforts répétés fatiguent les matériaux avec le temps", "D'où les visites et les potentiels (heures de vol)", "Les atterrissages durs et les excès de g marquent la cellule"],
+            "Même sans jamais dépasser les limites, les efforts répétés fatiguent peu à peu les matériaux : c'est le vieillissement. D'où les visites régulières et les potentiels, exprimés en heures de vol. Les atterrissages durs et les excès de facteur de charge laissent des traces : il faut les signaler.",
+        ),
+        diapo(
+            "Les efforts selon la phase",
+            &["Au roulage : chocs du train sur un sol irrégulier", "En évolution et en turbulence : pics de facteur de charge", "En approche et à l'atterrissage : efforts sur le train"],
+            "Les efforts changent selon la phase de vol. Au roulage, le train encaisse les chocs d'un sol irrégulier. En évolution et surtout en turbulence, le facteur de charge peut grimper par à-coups. En approche et à l'atterrissage, le train et la cellule reçoivent le contact avec le sol.",
+        ),
+        diapo(
+            "À retenir",
+            &["Facteur de charge n = portance / poids ; il monte en manœuvre", "Chaque catégorie a ses limites : lis le manuel de vol", "Sous Va, l'avion décroche avant de casser", "Passe le quiz, puis pilote dans le domaine de vol"],
+            "À retenir : le facteur de charge mesure la contrainte sur l'aile, et il monte dès qu'on manœuvre. Chaque avion a ses limites, données par son manuel de vol. En dessous de la vitesse de manœuvre, l'avion décroche avant de casser. Passe le quiz, puis garde toujours l'avion dans son domaine de vol. Bon vol !",
+        ),
+    ]
+}
+
+/// « Les instruments de bord » : anémomètre, altimètre, vario, compas, gyroscopes.
+fn slides_instruments() -> Vec<Slide> {
+    vec![
+        diapo(
+            "Les instruments de bord",
+            &["Lire l'avion : vitesse, altitude, cap, attitude", "Module : Connaissance de l'avion · Phase 1"],
+            "Les instruments de bord nous disent ce que l'on ne voit pas toujours dehors : la vitesse, l'altitude, le cap et l'attitude de l'avion. Voyons les principaux, et sur quel principe ils fonctionnent.",
+        ),
+        diapo(
+            "L'équipement minimum VFR de jour",
+            &["Un anémomètre (vitesse) et un altimètre (altitude)", "Un compas magnétique pour le cap", "Plus le contrôle du moteur et du carburant"],
+            "Pour voler en conditions de vol à vue, de jour, un minimum d'instruments est exigé : au moins un anémomètre pour la vitesse, un altimètre pour l'altitude, et un compas magnétique pour le cap, sans oublier les instruments de surveillance du moteur et du carburant.",
+        ),
+        diapo(
+            "Le circuit anémométrique",
+            &["Deux prises de pression sur l'avion", "Le tube Pitot capte la pression totale (face au vent)", "La prise statique capte la pression de l'air au repos"],
+            "Plusieurs instruments se partagent deux prises de pression. Le tube Pitot, face au vent relatif, capte la pression totale. La prise statique, à l'abri du vent, capte la pression de l'air au repos. C'est la différence entre les deux qui donne la vitesse.",
+        ),
+        diapo(
+            "L'anémomètre",
+            &["Il mesure la différence pression totale moins statique", "Cette différence traduit la vitesse par rapport à l'air", "Toujours garder la prise Pitot propre et dégivrée"],
+            "L'anémomètre mesure l'écart entre pression totale et pression statique, c'est-à-dire la pression dynamique. Plus on va vite dans l'air, plus cet écart est grand. Il indique donc la vitesse par rapport à l'air, et non par rapport au sol. Une prise Pitot bouchée ou givrée fausse l'indication.",
+        ),
+        diapo(
+            "Les arcs de couleurs",
+            &["Arc vert : plage normale d'utilisation", "Arc blanc : volets sortis · arc jaune : prudence, air calme", "Trait rouge : Vne, vitesse à ne jamais dépasser"],
+            "Le cadran de l'anémomètre est codé par couleurs. L'arc vert est la plage normale d'utilisation. L'arc blanc correspond au domaine volets sortis. L'arc jaune, vers les grandes vitesses, n'est à fréquenter qu'en air calme. Et le trait rouge marque Vne, la vitesse à ne jamais dépasser.",
+        ),
+        diapo(
+            "L'altimètre",
+            &["C'est un baromètre : il mesure la pression statique", "La pression baisse quand on monte (environ 1 hPa / 28 ft)", "Il convertit cette pression en altitude"],
+            "L'altimètre est un baromètre : il mesure la pression statique. Comme la pression diminue avec l'altitude, à peu près d'un hectopascal tous les vingt-huit pieds, l'instrument traduit cette pression en une hauteur. Encore faut-il lui dire à quelle pression de référence partir : c'est le calage.",
+        ),
+        diapo(
+            "Les calages altimétriques",
+            &["QFE : zéro au niveau de l'aérodrome (hauteur)", "QNH : l'altimètre affiche l'altitude réelle (sol = altitude du terrain)", "1013 hPa (standard) : les niveaux de vol, pour se séparer en altitude"],
+            "On règle une petite fenêtre, la fenêtre de Kollsman. Avec le QFE, l'altimètre marque zéro au niveau de l'aérodrome : il donne une hauteur. Avec le QNH, il affiche l'altitude réelle, et au sol l'altitude du terrain. Avec le calage standard mille treize, tous les avions partent de la même référence pour respecter les niveaux de vol.",
+        ),
+        diapo(
+            "Le variomètre",
+            &["Il indique la vitesse verticale (montée ou descente)", "En pieds par minute, à partir de la variation de pression", "Il réagit avec un léger retard"],
+            "Le variomètre indique la vitesse verticale : à quelle allure on monte ou on descend, en pieds par minute. Il travaille sur la vitesse à laquelle la pression statique change. Attention, il réagit avec un petit retard : on anticipe donc avec l'assiette plutôt que de le chasser.",
+        ),
+        diapo(
+            "Le compas magnétique",
+            &["Il s'oriente sur le champ magnétique terrestre", "Simple et autonome, mais il s'agite en virage et en turbulence", "On lit un cap stable en vol rectiligne et en palier"],
+            "Le compas magnétique s'aligne sur le champ magnétique de la Terre. Il est simple et ne dépend d'aucune énergie, mais il est sensible : il s'agite en virage, en accélération et en turbulence. On ne lit un cap fiable qu'en vol rectiligne, stabilisé et en palier.",
+        ),
+        diapo(
+            "Les gyroscopes",
+            &["Une masse qui tourne vite garde son axe fixe dans l'espace", "On exploite cette fixité pour mesurer les mouvements", "Entraînés par dépression (venturi/pompe) ou électriquement"],
+            "Plusieurs instruments reposent sur le gyroscope : une masse qui tourne très vite conserve son axe fixe dans l'espace. En comparant l'avion à cet axe stable, on mesure ses mouvements. Ces gyroscopes sont entraînés soit par une dépression, soit électriquement ; il faut surveiller leur alimentation.",
+        ),
+        diapo(
+            "Conservateur de cap et horizon artificiel",
+            &["Le conservateur de cap : un cap stable, sans l'agitation du compas", "À recaler sur le compas régulièrement (il dérive lentement)", "L'horizon artificiel : l'assiette et l'inclinaison en un coup d'œil"],
+            "Le conservateur de cap donne un cap stable, débarrassé de l'agitation du compas, mais il dérive lentement : on le recale sur le compas de temps en temps. L'horizon artificiel montre, d'un seul coup d'œil, l'assiette en tangage et l'inclinaison de l'avion par rapport à l'horizon : c'est l'instrument clé quand on perd les références extérieures.",
+        ),
+        diapo(
+            "La bille et l'indicateur de virage",
+            &["L'aiguille (ou le symbole) montre le sens et le taux de virage", "La bille montre la symétrie : du souffle au pied du même côté", "« Bille au centre » : vol symétrique, le plus efficace et le plus sûr"],
+            "L'indicateur de virage montre dans quel sens et à quel taux l'avion tourne. En dessous, la bille indique la symétrie du vol. Si la bille part d'un côté, on appuie sur le palonnier du même côté pour la ramener au centre. Bille au centre, le vol est symétrique : c'est le plus efficace et le plus sûr, surtout à basse vitesse.",
+        ),
+        diapo(
+            "Les instruments intégrés (EFIS)",
+            &["Des écrans remplacent les cadrans : le « glass cockpit »", "Mêmes informations, regroupées et plus lisibles", "Mais toujours les mêmes principes derrière l'écran"],
+            "De plus en plus d'avions remplacent les cadrans par des écrans : c'est l'EFIS, ou glass cockpit. Les informations sont les mêmes, regroupées et souvent plus lisibles. Mais les principes ne changent pas : derrière l'écran, on retrouve les mêmes mesures de pression, de cap et d'attitude.",
+        ),
+        diapo(
+            "À retenir",
+            &["Anémomètre : vitesse-air · Altimètre : pression → altitude (calage !)", "Vario : vitesse verticale · Compas : cap de base", "Gyros : conservateur de cap, horizon, virage · bille = symétrie", "Passe le quiz, puis identifie chaque instrument au tableau de bord"],
+            "À retenir : l'anémomètre donne la vitesse-air, l'altimètre l'altitude selon son calage, le variomètre la vitesse verticale, le compas un cap de base. Les gyroscopes offrent un cap et une attitude stables, et la bille garde le vol symétrique. Passe le quiz, puis repère chaque instrument sur un vrai tableau de bord. Bon vol !",
+        ),
+    ]
+}
+
+/// « Le circuit électrique » : production, stockage, distribution, panne.
+fn slides_electrique() -> Vec<Slide> {
+    vec![
+        diapo(
+            "Le circuit électrique",
+            &["Produire, stocker et distribuer le courant du bord", "Module : Connaissance de l'avion · Phase 1"],
+            "Le circuit électrique alimente la radio, les instruments, les feux et bien d'autres équipements. Voyons qui produit le courant, qui le stocke, comment il est distribué, et que faire en cas de panne.",
+        ),
+        diapo(
+            "Les producteurs",
+            &["L'alternateur produit le courant… quand le moteur tourne", "Il recharge la batterie et alimente tout le bord en vol", "Entraîné par le moteur, il dépend donc de lui"],
+            "La source principale en vol est l'alternateur, entraîné par le moteur. Tant que le moteur tourne, il fournit le courant à tout le bord et recharge la batterie. Comme il dépend du moteur, moteur arrêté, il ne produit plus rien.",
+        ),
+        diapo(
+            "Le stockage : la batterie",
+            &["Elle lance le moteur et alimente avant que l'alternateur prenne le relais", "En vol, elle sert de réserve de secours", "Sa capacité est limitée : quelques dizaines de minutes seule"],
+            "La batterie stocke l'énergie. Elle sert à lancer le moteur et à alimenter le bord le temps que l'alternateur prenne le relais. En vol, elle devient une réserve de secours. Mais sa capacité est limitée : seule, elle ne tient que quelques dizaines de minutes.",
+        ),
+        diapo(
+            "Les consommateurs",
+            &["Radio, transpondeur, instruments électriques, feux", "Parfois les volets, la pompe, le réchauffage de Pitot", "Chaque appareil tire du courant sur le réseau"],
+            "Les consommateurs sont tous les équipements qui tirent du courant : la radio, le transpondeur, certains instruments, les feux de navigation et d'atterrissage, et selon l'avion les volets électriques, une pompe à carburant ou le réchauffage de la prise Pitot.",
+        ),
+        diapo(
+            "La distribution",
+            &["Une barre (bus) distribue le courant aux circuits", "Le master (interrupteur général) met le réseau sous tension", "Disjoncteurs et fusibles protègent chaque circuit"],
+            "Entre producteurs et consommateurs, une barre de distribution, le bus, répartit le courant. L'interrupteur général, le master, met le réseau sous tension. Et chaque circuit est protégé par un disjoncteur ou un fusible, qui coupe en cas de surintensité pour éviter l'échauffement.",
+        ),
+        diapo(
+            "Surveiller la charge",
+            &["Un ampèremètre ou un voltmètre montre l'état du réseau", "Alternateur en service : il charge la batterie", "Une indication anormale annonce souvent une panne d'alternateur"],
+            "Un ampèremètre ou un voltmètre permet de surveiller le réseau. Quand l'alternateur fonctionne, il recharge la batterie et alimente tout. Une indication anormale, décharge ou tension trop basse, annonce souvent une panne d'alternateur.",
+        ),
+        diapo(
+            "La panne d'alternateur",
+            &["On ne vit plus que sur la batterie : le temps est compté", "On déleste : on coupe tout ce qui n'est pas vital", "On garde l'essentiel (radio, transpondeur) et on se pose sans traîner"],
+            "En cas de panne d'alternateur, l'avion ne vit plus que sur la batterie, pour un temps limité. La bonne réaction est de délester : couper tout ce qui n'est pas indispensable, garder l'essentiel comme la radio et le transpondeur, et prévoir de se poser sans traîner. Le moteur, lui, continue de tourner grâce à son allumage indépendant.",
+        ),
+        diapo(
+            "À retenir",
+            &["Alternateur : produit en vol · Batterie : démarre et dépanne", "Master, bus, disjoncteurs : mettre sous tension et protéger", "Panne d'alternateur : délester, garder le vital, se poser", "Passe le quiz, puis repère ces éléments en cabine"],
+            "À retenir : l'alternateur produit le courant en vol, la batterie démarre le moteur et sert de secours. Le master met le réseau sous tension, les disjoncteurs protègent chaque circuit. En cas de panne d'alternateur, on déleste et on se pose. Passe le quiz, puis repère ces commandes en cabine. Bon vol !",
+        ),
+    ]
+}
+
+/// « Le groupe motopropulseur » : moteur 4 temps, hélice, carburant, allumage,
+/// carburation/richesse, givrage, refroidissement et surveillance.
+fn slides_moteur() -> Vec<Slide> {
+    vec![
+        diapo(
+            "Le groupe motopropulseur",
+            &["Transformer l'essence en poussée", "Module : Connaissance de l'avion · Phase 1"],
+            "Le groupe motopropulseur, c'est le moteur et l'hélice. Son rôle : transformer l'essence en poussée. Voyons comment il fonctionne et comment on le surveille.",
+        ),
+        diapo(
+            "Le moteur à pistons : quatre temps",
+            &["1. Admission : le mélange air-essence entre", "2. Compression · 3. Combustion-détente (le temps moteur)", "4. Échappement : les gaz brûlés sortent"],
+            "La plupart des avions légers ont un moteur à pistons qui travaille en quatre temps. Un : l'admission, le mélange air-essence entre dans le cylindre. Deux : la compression. Trois : la combustion, l'étincelle enflamme le mélange qui pousse le piston, c'est le temps moteur. Quatre : l'échappement, les gaz brûlés sont évacués.",
+        ),
+        diapo(
+            "L'hélice",
+            &["C'est une petite aile qui « visse » dans l'air → traction", "Calage fixe : simple, optimal à un seul régime", "Calage variable : on ajuste le pas, meilleur rendement partout"],
+            "L'hélice transforme la puissance du moteur en traction. Chaque pale est une petite aile qui visse dans l'air. À calage fixe, elle est simple mais n'est optimale qu'à un seul régime. À calage variable, le pilote ajuste le pas des pales, un peu comme les vitesses d'une voiture, pour un bon rendement au décollage comme en croisière.",
+        ),
+        diapo(
+            "Le circuit carburant",
+            &["Réservoirs (souvent dans les ailes) → sélecteur → moteur", "Une pompe assure l'arrivée ; une jauge indique la quantité", "On vérifie la quantité… et son unité (litres, gallons)"],
+            "Le carburant part des réservoirs, souvent logés dans les ailes, passe par un sélecteur qui choisit le réservoir, puis rejoint le moteur. Une pompe assure l'alimentation, une jauge indique la quantité. Avant le vol, on vérifie la quantité réellement à bord, sans se fier aveuglément à la jauge, et on fait attention à l'unité.",
+        ),
+        diapo(
+            "Carburant et avitaillement",
+            &["Le bon carburant pour le moteur (souvent AVGAS 100LL)", "À la purge : on chasse l'eau et les impuretés du fond", "On contrôle la couleur et l'absence d'eau avant de partir"],
+            "Il faut le bon carburant : beaucoup de moteurs à pistons utilisent l'essence aviation, l'AVGAS cent L L. De l'eau peut se déposer au fond des réservoirs, par condensation. C'est pourquoi on purge les points bas avant le vol, pour chasser l'eau et les impuretés, et l'on contrôle la couleur et la propreté du carburant.",
+        ),
+        diapo(
+            "L'allumage",
+            &["Deux magnétos, deux bougies par cylindre", "Les magnétos produisent l'étincelle, indépendamment de la batterie", "Double allumage : plus de sécurité et une meilleure combustion"],
+            "L'allumage enflamme le mélange au bon moment. Il repose sur deux magnétos, qui produisent chacune l'étincelle sans dépendre de la batterie : le moteur tourne donc même sans électricité du bord. Chaque cylindre a deux bougies. Ce double allumage apporte de la sécurité et une combustion plus complète. On le vérifie au point fixe.",
+        ),
+        diapo(
+            "La carburation et la richesse",
+            &["Le carburateur (ou l'injection) dose air et essence", "En altitude l'air se raréfie : le mélange s'enrichit tout seul", "On appauvrit alors avec la commande de richesse (mixture)"],
+            "Le carburateur, ou l'injection, dose le mélange d'air et d'essence. En montant, l'air se raréfie, et pour une même essence le mélange devient trop riche. On l'ajuste alors avec la commande de richesse, la mixture, pour garder un bon rendement et éviter l'encrassement. Au décollage à basse altitude, on vole en revanche plein riche.",
+        ),
+        diapo(
+            "Le givrage du carburateur",
+            &["La détente de l'air peut givrer le carburateur, même par temps doux", "Signe : la puissance baisse peu à peu sans raison", "Remède : tirer le réchauffage carburateur"],
+            "Un piège classique : le givrage du carburateur. En se détendant dans le carburateur, l'air se refroidit, et l'humidité peut y former de la glace, même par temps doux et humide, sans qu'il gèle dehors. Le signe est une baisse progressive de puissance. Le remède est le réchauffage carburateur, qu'on utilise en prévention, notamment moteur réduit.",
+        ),
+        diapo(
+            "Refroidissement et lubrification",
+            &["Refroidissement par l'air qui circule autour des cylindres", "L'huile lubrifie, refroidit et nettoie le moteur", "On surveille température et pression d'huile"],
+            "La combustion dégage beaucoup de chaleur. Le moteur est le plus souvent refroidi par l'air qui circule autour des cylindres ; une montée prolongée à basse vitesse le fait chauffer. L'huile, elle, lubrifie, participe au refroidissement et nettoie le moteur. Deux indications sont essentielles : la température et la pression d'huile.",
+        ),
+        diapo(
+            "Surveiller le moteur",
+            &["Le compte-tours (régime) : la puissance affichée", "Pression et température d'huile dans le vert", "Au moindre doute : un paramètre anormal ne s'ignore pas"],
+            "On surveille le moteur en permanence. Le compte-tours donne le régime, donc la puissance. La pression et la température d'huile doivent rester dans les plages vertes. Selon l'avion, on suit aussi la température des culasses ou des gaz d'échappement. Un paramètre qui sort du vert ne s'ignore jamais.",
+        ),
+        diapo(
+            "À retenir",
+            &["Moteur 4 temps · hélice = traction (pas fixe ou variable)", "Carburant : bon type, purge de l'eau, suivre la quantité", "Allumage double (magnétos) · richesse en altitude · réchauffage carbu", "Passe le quiz, puis suis ces paramètres en vol"],
+            "À retenir : le moteur à pistons travaille en quatre temps, l'hélice fournit la traction. On veille au carburant, au bon type et à la purge de l'eau. L'allumage par magnétos rend le moteur indépendant de la batterie. On ajuste la richesse en altitude et on surveille le givrage carburateur. Passe le quiz, puis suis ces paramètres en vol. Bon vol !",
         ),
     ]
 }

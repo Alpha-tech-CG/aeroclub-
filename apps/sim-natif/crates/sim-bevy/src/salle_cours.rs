@@ -56,6 +56,12 @@ struct Slide {
 enum Anim {
     /// Aile en coupe, filets d'air, incidence qui monte jusqu'au décrochage.
     Portance,
+    /// Les trois axes : tangage (vue de côté), roulis (vue arrière), lacet (vue de dessus).
+    Axes,
+    /// Virage : l'inclinaison bascule la portance ; composantes verticale et horizontale.
+    Virage,
+    /// Circuit de piste vu de dessus, un avion fait le tour.
+    Circuit,
 }
 
 #[derive(Resource, Default)]
@@ -437,10 +443,11 @@ fn slides_commandes() -> Vec<Slide> {
             &["Piloter, c'est agir sur trois axes", "Module : Connaissance de l'avion · Phase 1"],
             "Piloter, c'est faire tourner l'avion autour de trois axes. Voyons quelle commande agit sur quel axe, et comment une gouverne produit son effet.",
         ),
-        diapo(
+        diapo_anim(
             "Les trois axes",
             &["Tangage : le nez monte ou descend", "Roulis : l'avion s'incline sur une aile", "Lacet : le nez part à gauche ou à droite", "Les trois axes se croisent au centre de gravité"],
-            "L'avion tourne autour de trois axes qui se croisent à son centre de gravité. Le tangage fait monter ou descendre le nez. Le roulis incline l'avion sur une aile. Le lacet fait partir le nez à gauche ou à droite.",
+            "L'avion tourne autour de trois axes qui se croisent à son centre de gravité. À gauche, vu de côté, le tangage : la profondeur se braque et le nez monte ou descend. Au milieu, vu de l'arrière, le roulis : les ailerons se braquent en sens opposés et l'avion s'incline. À droite, vu de dessus, le lacet : la direction se braque et le nez part à gauche ou à droite.",
+            Anim::Axes,
         ),
         diapo(
             "La profondeur : le tangage",
@@ -784,10 +791,11 @@ fn slides_virage() -> Vec<Slide> {
             &["Tourner, c'est incliner l'avion", "Module : Pilotage de base · Phase 2"],
             "Pour changer de direction, on ne pousse pas simplement sur le palonnier : on incline l'avion. Voyons pourquoi, et ce que coûte un virage en portance et en vitesse.",
         ),
-        diapo(
+        diapo_anim(
             "Incliner pour tourner",
             &["Incliné, une partie de la portance tire vers l'intérieur", "Cette composante fait tourner la trajectoire", "Ailerons pour incliner, palonnier pour rester symétrique"],
-            "Quand l'avion est incliné, la portance n'est plus tout à fait verticale : une partie tire vers l'intérieur du virage et courbe la trajectoire. On incline aux ailerons et on accompagne au palonnier pour garder le vol symétrique, bille au centre.",
+            "Regardez l'avion de l'arrière. La portance, en bleu, reste perpendiculaire aux ailes. Quand l'avion s'incline, elle bascule : sa part horizontale, en orange, tire vers l'intérieur et courbe la trajectoire, tandis que sa part verticale, en vert, devient plus petite que le poids. On incline aux ailerons, et on accompagne au palonnier pour garder la bille au centre.",
+            Anim::Virage,
         ),
         diapo(
             "Tenir le virage",
@@ -973,10 +981,11 @@ fn slides_aerodrome() -> Vec<Slide> {
             &["La piste porte un numéro = son orientation magnétique (au 10°)", "On décolle et atterrit face au vent autant que possible", "Le QFU, c'est la piste en service"],
             "Chaque piste porte un numéro qui donne son orientation magnétique arrondie, par exemple zéro quatre pour quarante degrés. On décolle et on atterrit face au vent autant que possible. La piste en service du moment, c'est le QFU : on le détermine par l'ATIS, la radio ou la manche à air.",
         ),
-        diapo(
+        diapo_anim(
             "Le circuit de piste",
             &["Un rectangle à hauteur convenue autour de la piste", "Vent arrière (parallèle, sens inverse), étape de base, finale", "Sens le plus souvent à gauche, sauf indication contraire"],
-            "Le circuit de piste est un rectangle parcouru à une hauteur convenue autour de la piste. Après la montée, on rejoint la vent arrière, parallèle à la piste en sens inverse de l'atterrissage, puis on tourne en étape de base, puis en finale dans l'axe. Le tour se fait le plus souvent par la gauche, sauf consigne contraire au terrain.",
+            "Voici le circuit vu de dessus. On décolle face au vent, on monte dans l'axe, puis on tourne à gauche : c'est la branche vent traversier. On rejoint ensuite la vent arrière, parallèle à la piste en sens inverse de l'atterrissage, puis on tourne en étape de base, et enfin en finale, dans l'axe de la piste. Le tour se fait le plus souvent par la gauche, sauf consigne contraire au terrain.",
+            Anim::Circuit,
         ),
         diapo(
             "S'intégrer",
@@ -2337,6 +2346,9 @@ fn maj_tableau(
         if let Some(img) = images.get_mut(&cours.board) {
             img.data = match a {
                 Anim::Portance => dessiner_portance(time.elapsed_secs()),
+                Anim::Axes => dessiner_axes(time.elapsed_secs()),
+                Anim::Virage => dessiner_virage(time.elapsed_secs()),
+                Anim::Circuit => dessiner_circuit(time.elapsed_secs()),
             };
         }
     }
@@ -2428,6 +2440,209 @@ fn dessiner_portance(temps: f32) -> Vec<u8> {
     t.trait_(base, tip, 4.0, col, 1.0, None);
     t.trait_(tip, tip + Vec2::new(-8.0, 11.0), 4.0, col, 1.0, None);
     t.trait_(tip, tip + Vec2::new(8.0, 11.0), 4.0, col, 1.0, None);
+
+    t.octets()
+}
+
+/// Point (x vers la droite, y vers le HAUT) tourné de `ang` (sens trigo) autour de
+/// `c`, converti en coordonnées image (y vers le bas).
+fn pr(c: Vec2, ang: f32, x: f32, y: f32) -> Vec2 {
+    let (s, co) = ang.sin_cos();
+    Vec2::new(c.x + x * co - y * s, c.y - (x * s + y * co))
+}
+
+/// Flèche de `a` vers `b` (pointe en `b`).
+fn fleche(t: &mut Toile, a: Vec2, b: Vec2, ep: f32, col: [f32; 3]) {
+    t.trait_(a, b, ep, col, 1.0, None);
+    let d = b - a;
+    let len = d.length().max(1.0);
+    let u = d / len;
+    let n = Vec2::new(-u.y, u.x);
+    let k = 11.0_f32.min(len * 0.45);
+    let base = b - u * k;
+    t.trait_(b, base + n * (k * 0.6), ep, col, 1.0, None);
+    t.trait_(b, base - n * (k * 0.6), ep, col, 1.0, None);
+}
+
+/// Animation « les trois axes » : trois petits avions, chacun bouge autour d'un
+/// axe. Gauche : tangage (vue de côté, la profondeur se braque, le nez monte et
+/// descend). Milieu : roulis (vue arrière, les ailes s'inclinent). Droite : lacet
+/// (vue de dessus, la direction se braque, le nez part à gauche / à droite).
+fn dessiner_axes(temps: f32) -> Vec<u8> {
+    let mut t = Toile::new(BW, BH);
+    t.tout([0.97, 0.98, 1.0]);
+    let (w, h) = (BW as f32, BH as f32);
+    let u = w * 0.075;
+    let avion = [0.18, 0.20, 0.26];
+    let gouv = [0.88, 0.33, 0.10];
+    let mvt = [0.20, 0.45, 0.82];
+    let cy = h * 0.50;
+
+    // Séparateurs entre les trois vues.
+    for x in [w / 3.0, 2.0 * w / 3.0] {
+        t.trait_(Vec2::new(x, h * 0.10), Vec2::new(x, h * 0.90), 1.0, [0.75, 0.77, 0.82], 1.0, Some((6.0, 6.0)));
+    }
+
+    // --- Tangage : vue de côté, nez à droite ---
+    let c1 = Vec2::new(w * 0.15, cy);
+    let ph = (temps * 1.3).sin();
+    let p = 0.28 * ph;
+    let seg = |t: &mut Toile, c: Vec2, ang: f32, a: (f32, f32), b: (f32, f32), ep: f32, col: [f32; 3]| {
+        t.trait_(pr(c, ang, a.0 * u, a.1 * u), pr(c, ang, b.0 * u, b.1 * u), ep, col, 1.0, None);
+    };
+    seg(&mut t, c1, p, (-1.1, 0.0), (1.3, 0.0), 5.0, avion); // fuselage
+    seg(&mut t, c1, p, (-1.0, 0.0), (-1.15, 0.65), 4.0, avion); // dérive
+    seg(&mut t, c1, p, (0.45, 0.06), (-0.05, 0.06), 6.0, avion); // aile (vue de côté)
+    seg(&mut t, c1, p, (-1.1, 0.0), (-1.45, 0.35 * ph), 4.0, gouv); // profondeur braquée
+    let x1 = c1.x + u * 1.85;
+    fleche(&mut t, Vec2::new(x1, cy), Vec2::new(x1, cy - u * 0.9), 3.0, mvt);
+    fleche(&mut t, Vec2::new(x1, cy), Vec2::new(x1, cy + u * 0.9), 3.0, mvt);
+
+    // --- Roulis : vue arrière, les ailes s'inclinent ---
+    let c2 = Vec2::new(w * 0.50, cy);
+    let ph2 = (temps * 1.1).sin();
+    let b = -0.5 * ph2;
+    seg(&mut t, c2, b, (-1.35, 0.0), (1.35, 0.0), 5.0, avion); // ailes
+    seg(&mut t, c2, b, (0.0, 0.0), (0.0, 0.6), 4.0, avion); // dérive
+    seg(&mut t, c2, b, (-0.5, 0.0), (0.5, 0.0), 3.0, avion);
+    // Ailerons braqués en sens opposés.
+    // Aile qui monte : aileron vers le bas ; aile qui descend : aileron vers le haut.
+    seg(&mut t, c2, b, (-1.05, 0.0), (-1.3, -0.22 * ph2), 4.0, gouv);
+    seg(&mut t, c2, b, (1.05, 0.0), (1.3, 0.22 * ph2), 4.0, gouv);
+    t.disque(c2, u * 0.20, avion, 1.0);
+    let (xl, xr) = (c2.x - u * 1.6, c2.x + u * 1.6);
+    let dy = u * 0.8 * ph2;
+    fleche(&mut t, Vec2::new(xl, cy), Vec2::new(xl, cy - dy), 3.0, mvt);
+    fleche(&mut t, Vec2::new(xr, cy), Vec2::new(xr, cy + dy), 3.0, mvt);
+
+    // --- Lacet : vue de dessus, nez en haut ---
+    let c3 = Vec2::new(w * 0.83, cy + u * 0.1);
+    let ph3 = (temps * 1.2).sin();
+    let y = -0.30 * ph3;
+    seg(&mut t, c3, y, (0.0, -1.15), (0.0, 1.25), 5.0, avion); // fuselage
+    seg(&mut t, c3, y, (-1.25, 0.3), (1.25, 0.3), 6.0, avion); // ailes
+    seg(&mut t, c3, y, (-0.5, -0.95), (0.5, -0.95), 4.0, avion); // empennage
+    seg(&mut t, c3, y, (0.0, -1.15), (0.35 * ph3, -1.5), 4.0, gouv); // direction braquée
+    let yn = c3.y - u * 1.75;
+    fleche(&mut t, Vec2::new(c3.x, yn), Vec2::new(c3.x - u * 0.9, yn), 3.0, mvt);
+    fleche(&mut t, Vec2::new(c3.x, yn), Vec2::new(c3.x + u * 0.9, yn), 3.0, mvt);
+
+    t.octets()
+}
+
+/// Animation « virage » : vue arrière d'un avion qui s'incline (0° → 40°). La
+/// portance (bleu) reste perpendiculaire aux ailes ; sa part verticale (vert)
+/// diminue face au poids (gris) et sa part horizontale (orange) fait tourner.
+fn dessiner_virage(temps: f32) -> Vec<u8> {
+    let mut t = Toile::new(BW, BH);
+    t.tout([0.97, 0.98, 1.0]);
+    let (w, h) = (BW as f32, BH as f32);
+    let c = Vec2::new(w * 0.40, h * 0.55);
+    let bank = std::env::var("ACADEMIE_INCLINAISON").ok().and_then(|v| v.parse::<f32>().ok()).map(|d| d.to_radians()).unwrap_or(0.70 * (0.5 - 0.5 * (temps * 0.8).cos()));
+    let ang = -bank; // aile droite qui descend : virage à droite
+    let avion = [0.18, 0.20, 0.26];
+    let l = h * 0.36;
+
+    // Horizon de référence.
+    t.trait_(Vec2::new(w * 0.06, c.y), Vec2::new(w * 0.94, c.y), 1.0, [0.70, 0.72, 0.78], 1.0, Some((8.0, 6.0)));
+
+    // Composantes de la portance (rectangle en pointillés).
+    let tip = pr(c, ang, 0.0, l);
+    let pv = Vec2::new(c.x, tip.y);
+    let ph = Vec2::new(tip.x, c.y);
+    t.trait_(pv, tip, 1.2, [0.6, 0.6, 0.66], 1.0, Some((5.0, 4.0)));
+    t.trait_(ph, tip, 1.2, [0.6, 0.6, 0.66], 1.0, Some((5.0, 4.0)));
+    fleche(&mut t, c, pv, 4.0, [0.12, 0.62, 0.28]); // verticale : porte le poids
+    if (tip.x - c.x).abs() > 6.0 {
+        fleche(&mut t, c, ph, 4.0, [0.92, 0.50, 0.08]); // horizontale : fait tourner
+    }
+    fleche(&mut t, c, tip, 5.0, [0.18, 0.40, 0.85]); // portance totale
+    fleche(&mut t, c, Vec2::new(c.x, c.y + l), 4.0, [0.45, 0.46, 0.50]); // poids
+
+    // Avion vu de l'arrière.
+    let span = w * 0.17;
+    t.trait_(pr(c, ang, -span, 0.0), pr(c, ang, span, 0.0), 6.0, avion, 1.0, None);
+    t.trait_(pr(c, ang, 0.0, 0.0), pr(c, ang, 0.0, h * 0.09), 5.0, avion, 1.0, None);
+    t.trait_(pr(c, ang, -w * 0.06, h * 0.06), pr(c, ang, w * 0.06, h * 0.06), 4.0, avion, 1.0, None);
+    t.disque(c, w * 0.018, avion, 1.0);
+
+    // Trajectoire vue de dessus (en haut à droite) : elle se courbe avec l'inclinaison.
+    let o = Vec2::new(w * 0.70, h * 0.86);
+    let k = (bank / 0.70).clamp(0.0, 1.0); // 0 → 1
+    // Arc de longueur fixe, rayon d'autant plus petit que l'inclinaison est forte.
+    let longueur = h * 0.50;
+    let mut prev = o;
+    for i in 1..=24 {
+        let s = longueur * i as f32 / 24.0;
+        let p = if k < 0.03 {
+            Vec2::new(o.x, o.y - s)
+        } else {
+            let r = h * 0.30 / k;
+            let th = s / r;
+            Vec2::new(o.x + r * (1.0 - th.cos()), o.y - r * th.sin())
+        };
+        t.trait_(prev, p, 2.5, [0.18, 0.40, 0.85], 1.0, Some((7.0, 5.0)));
+        prev = p;
+    }
+    t.disque(o, 5.0, avion, 1.0);
+
+    t.octets()
+}
+
+/// Animation « circuit de piste » vu de dessus : piste, circuit rectangulaire en
+/// main gauche (montée, vent traversier, vent arrière, base, finale), un avion
+/// rouge en fait le tour ; flèche du vent en haut à gauche.
+fn dessiner_circuit(temps: f32) -> Vec<u8> {
+    let mut t = Toile::new(BW, BH);
+    t.tout([0.86, 0.91, 0.82]);
+    let (w, h) = (BW as f32, BH as f32);
+    let (rx, lx) = (w * 0.64, w * 0.30);
+    let (yh, yb) = (h * 0.13, h * 0.87);
+
+    // Piste (atterrissage vers le haut, face au vent) et son axe.
+    let (rh, rb, rw) = (h * 0.30, h * 0.72, w * 0.024);
+    t.remplir(&[vec![Vec2::new(rx - rw, rb), Vec2::new(rx + rw, rb), Vec2::new(rx + rw, rh), Vec2::new(rx - rw, rh)]], [0.30, 0.31, 0.34], 1.0);
+    t.trait_(Vec2::new(rx, rb - 8.0), Vec2::new(rx, rh + 8.0), 1.6, [0.96, 0.96, 0.96], 1.0, Some((10.0, 9.0)));
+    t.trait_(Vec2::new(rx - rw, rb - 4.0), Vec2::new(rx + rw, rb - 4.0), 2.0, [0.96, 0.96, 0.96], 1.0, None); // seuil
+
+    // Circuit (rectangle) parcouru : finale/montée → vent traversier → vent arrière → base.
+    let wp = [Vec2::new(rx, yb), Vec2::new(rx, yh), Vec2::new(lx, yh), Vec2::new(lx, yb), Vec2::new(rx, yb)];
+    for s in wp.windows(2) {
+        t.trait_(s[0], s[1], 2.2, [0.25, 0.42, 0.78], 1.0, Some((11.0, 8.0)));
+    }
+    // Petites flèches de sens au milieu de chaque branche.
+    for s in wp.windows(2) {
+        let m = (s[0] + s[1]) * 0.5;
+        let d = (s[1] - s[0]).normalize_or_zero();
+        fleche(&mut t, m - d * 14.0, m + d * 14.0, 2.5, [0.25, 0.42, 0.78]);
+    }
+
+    // Vent : il souffle du haut (on atterrit face à lui).
+    fleche(&mut t, Vec2::new(w * 0.10, h * 0.12), Vec2::new(w * 0.10, h * 0.32), 3.0, [0.40, 0.40, 0.46]);
+    t.cercle(Vec2::new(w * 0.10, h * 0.12), 6.0, 2.0, [0.40, 0.40, 0.46], 1.0, false);
+
+    // Avion : avance à vitesse constante le long du circuit.
+    let mut total = 0.0;
+    for s in wp.windows(2) {
+        total += (s[1] - s[0]).length();
+    }
+    let mut d = std::env::var("ACADEMIE_CIRCUIT").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or((temps / 14.0).fract()) * total;
+    let (mut pos, mut cap) = (wp[0], Vec2::NEG_Y);
+    for s in wp.windows(2) {
+        let len = (s[1] - s[0]).length();
+        if d <= len {
+            cap = (s[1] - s[0]).normalize_or_zero();
+            pos = s[0] + cap * d;
+            break;
+        }
+        d -= len;
+    }
+    let n = Vec2::new(-cap.y, cap.x);
+    let z = w * 0.016;
+    let (nez, queue) = (pos + cap * z * 1.6, pos - cap * z * 1.2);
+    t.trait_(queue, nez, 5.0, [0.80, 0.14, 0.10], 1.0, None); // fuselage
+    t.trait_(pos + n * z * 1.5, pos - n * z * 1.5, 5.0, [0.80, 0.14, 0.10], 1.0, None); // ailes
+    t.trait_(queue + n * z * 0.6, queue - n * z * 0.6, 4.0, [0.80, 0.14, 0.10], 1.0, None); // empennage
 
     t.octets()
 }

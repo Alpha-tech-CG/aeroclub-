@@ -162,6 +162,100 @@ pub(super) enum Anim {
     Survol,
     /// De face, chacun dégage par la droite.
     Priorites,
+    // --- Phase 3 : navigation. ---
+    /// Carte VFR stylisée ; `true` : avec la règle d'échelle.
+    CarteVfr(bool),
+    /// Latitude et longitude sur le globe.
+    Globe,
+    /// Nord vrai, nord magnétique, déclinaison.
+    Declinaison,
+    /// Mesurer une distance sur l'échelle des latitudes.
+    Distances,
+    /// Heure UTC et heure locale, coucher du soleil.
+    Utc,
+    /// Route, cap et dérive.
+    DeriveVent,
+    /// Vitesse indiquée, propre, sol.
+    Vitesses,
+    /// Vent de face, arrière, de travers.
+    EffetVent,
+    /// Triangle des vitesses.
+    TriangleVitesses,
+    /// Outils du navigateur.
+    Outils,
+    /// Suivre un repère continu (fleuve).
+    Cheminement,
+    /// Cap et vitesse tenus pendant un temps calculé.
+    Estime,
+    /// Bons et mauvais repères.
+    Reperes,
+    /// Altitude minimale de sécurité.
+    AltSecurite,
+    /// Mauvais temps devant : demi-tour.
+    DemiTour,
+    /// Station VOR, radiales, indicateur.
+    Vor,
+    /// Distance DME + radiale = position.
+    Dme,
+    /// Balise NDB et radiocompas.
+    Adf,
+    /// Satellites GPS.
+    Gps,
+    /// Radar, transpondeur, codes.
+    Transpondeur,
+    /// Plan de descente et indicateur ILS.
+    Ils,
+    // --- Phase 3 : météo. ---
+    /// Troposphère, tropopause, stratosphère.
+    Atmosphere,
+    /// Air froid dense, air chaud moins dense.
+    Densite,
+    /// Atmosphère type : 15 °C, −2 °C / 1000 ft.
+    Isa,
+    /// Carte de pression : dépression, anticyclone.
+    Isobares,
+    /// Le vent des hautes vers les basses pressions.
+    VentIsobares,
+    /// Vent freiné près du sol, rafales.
+    VentSurface,
+    /// Vapeur d'eau et saturation.
+    Humidite,
+    /// Bulle qui monte, se refroidit, forme un cumulus.
+    FormationNuage,
+    /// Convection, relief, front.
+    Soulevement,
+    /// Air stable, air instable.
+    StabiliteAir,
+    /// Les étages de nuages.
+    EtagesNuages,
+    /// Le cumulonimbus et ses dangers.
+    Cb,
+    /// Fronts sur une carte.
+    FrontCarte,
+    /// Deux masses d'air.
+    MassesAir,
+    /// Coupe d'un front chaud.
+    FrontChaud,
+    /// Coupe d'un front froid.
+    FrontFroid,
+    /// Givre qui se forme sur le bord d'attaque.
+    Givrage,
+    /// Turbulence de relief (rotors) et onde.
+    Turbulence,
+    /// Brouillard de rayonnement.
+    Brouillard,
+    /// Station météo d'aérodrome.
+    StationMeteo,
+    /// Un METAR décodé groupe par groupe.
+    Metar,
+    /// Un TAF sur une frise du temps.
+    Taf,
+    /// Cartes TEMSI et WINTEM.
+    Temsi,
+    /// Le dossier météo et la décision.
+    DossierMeteo,
+    /// Où trouver l'information météo.
+    SourcesMeteo,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -330,6 +424,15 @@ pub(super) fn illustrations(code: &str) -> Option<Vec<Anim>> {
         "pil-atterrissage" => vec![Approche, Approche, PlanCorrection, PisteDessus(ScenePiste::VentTravers), Arrondi, EffetSol, RemiseGaz, Approche],
         "pil-aerodrome" => vec![Aerodrome, Tour, PisteQfu, Circuit, Integration, Papi, CarteVac, Aerodrome],
         "pil-espace" => vec![Espaces, Vmc, Espaces, Services, Survol, Priorites, Espaces],
+        // --- Phase 3 ---
+        "nav-cartes" => vec![CarteVfr(false), CarteVfr(true), Globe, Declinaison, Instrument(Instr::Compas), Distances, Utc, CarteVfr(false)],
+        "nav-principes" => vec![DeriveVent, DeriveVent, Vitesses, EffetVent, DeriveVent, TriangleVitesses, TriangleVitesses],
+        "nav-methodes" => vec![Cheminement, Outils, Cheminement, Estime, Reperes, AltSecurite, DemiTour, Estime],
+        "nav-radio" => vec![Vor, Vor, Dme, Adf, Gps, Transpondeur, Ils, Dme],
+        "meteo-atmosphere" => vec![Atmosphere, Atmosphere, Densite, Isa, Isobares, VentIsobares, VentSurface, VentIsobares],
+        "meteo-nuages" => vec![EtagesNuages, Humidite, FormationNuage, Soulevement, StabiliteAir, EtagesNuages, Cb, Cb],
+        "meteo-fronts" => vec![FrontCarte, MassesAir, FrontChaud, FrontFroid, Givrage, Turbulence, Brouillard, FrontCarte],
+        "meteo-info" => vec![StationMeteo, StationMeteo, Metar, Taf, Temsi, DossierMeteo, SourcesMeteo, DossierMeteo],
         _ => return None,
     })
 }
@@ -382,6 +485,40 @@ pub(super) fn anime(a: Anim) -> bool {
             | Vmc
             | Services
             | Survol
+            | CarteVfr(_)
+            | Globe
+            | Declinaison
+            | Distances
+            | Utc
+            | DeriveVent
+            | Vitesses
+            | EffetVent
+            | TriangleVitesses
+            | Outils
+            | Reperes
+            | AltSecurite
+            | Dme
+            | Adf
+            | Gps
+            | Atmosphere
+            | Densite
+            | Isa
+            | Isobares
+            | VentSurface
+            | Humidite
+            | Soulevement
+            | StabiliteAir
+            | EtagesNuages
+            | FrontCarte
+            | MassesAir
+            | FrontChaud
+            | FrontFroid
+            | Brouillard
+            | Metar
+            | Taf
+            | Temsi
+            | DossierMeteo
+            | SourcesMeteo
     )
 }
 
@@ -473,6 +610,52 @@ pub(super) fn dessiner(a: Anim, tm: f32) -> Vec<u8> {
         Services => d_services(t),
         Survol => d_survol(t),
         Priorites => d_priorites(t, tm),
+        CarteVfr(e) => d_carte_vfr(t, e),
+        Globe => d_globe(t),
+        Declinaison => d_declinaison(t),
+        Distances => d_distances(t),
+        Utc => d_utc(t),
+        DeriveVent => d_derive(t),
+        Vitesses => d_vitesses(t),
+        EffetVent => d_effet_vent(t),
+        TriangleVitesses => d_triangle(t),
+        Outils => d_outils(t),
+        Cheminement => d_cheminement(t, tm),
+        Estime => d_estime(t, tm),
+        Reperes => d_reperes(t),
+        AltSecurite => d_alt_securite(t),
+        DemiTour => d_demi_tour(t, tm),
+        Vor => d_vor(t, tm),
+        Dme => d_dme(t),
+        Adf => d_adf(t),
+        Gps => d_gps(t),
+        Transpondeur => d_transpondeur(t, tm),
+        Ils => d_ils(t, tm),
+        Atmosphere => d_atmosphere(t),
+        Densite => d_densite(t),
+        Isa => d_isa(t),
+        Isobares => d_isobares(t, false, tm),
+        VentIsobares => d_isobares(t, true, tm),
+        VentSurface => d_vent_surface(t),
+        Humidite => d_humidite(t),
+        FormationNuage => d_formation_nuage(t, tm),
+        Soulevement => d_soulevement(t),
+        StabiliteAir => d_stabilite_air(t),
+        EtagesNuages => d_etages(t),
+        Cb => d_cb(t, tm),
+        FrontCarte => d_front_carte(t),
+        MassesAir => d_masses_air(t),
+        FrontChaud => d_front_chaud(t),
+        FrontFroid => d_front_froid(t),
+        Givrage => d_givrage(t, tm),
+        Turbulence => d_turbulence(t, tm),
+        Brouillard => d_brouillard(t),
+        StationMeteo => d_station(t, tm),
+        Metar => d_metar(t),
+        Taf => d_taf(t),
+        Temsi => d_temsi(t),
+        DossierMeteo => d_dossier(t),
+        SourcesMeteo => d_sources(t),
         Portance | Axes | Virage | Circuit => {}
     }
     t.octets()
@@ -1073,6 +1256,337 @@ pub(super) fn etiquettes(a: Anim) -> Vec<Etiq> {
         Priorites => vec![
             ec(410.0, 30.0, "DE FACE : CHACUN DÉGAGE PAR SA DROITE"),
             ec(410.0, 395.0, "VOIR ET ÉVITER : ON REGARDE DEHORS EN PERMANENCE"),
+        ],
+        // --- Phase 3 : navigation. ---
+        CarteVfr(echelle) => {
+            let mut e = vec![
+                ec(690.0, 120.0, "RELIEF"),
+                ec(130.0, 290.0, "FLEUVE").couleur(T_BLEU),
+                eg(200.0, 110.0, "ROUTE").couleur(T_ROUGE),
+                eg(20.0, 185.0, "FRONTIÈRE"),
+                ec(560.0, 300.0, "VILLE"),
+                ec(470.0, 148.0, "AÉRODROME").couleur(T_BLEU),
+                ec(470.0, 22.0, "LIMITE DE ZONE CONTRÔLÉE").couleur(T_BLEU),
+                ec(740.0, 318.0, "OBSTACLE"),
+            ];
+            if echelle {
+                e.push(ec(210.0, 395.0, "ÉCHELLE 1/500 000 : 1 cm = 5 km"));
+            }
+            e
+        }
+        Globe => vec![
+            ec(300.0, 22.0, "MÉRIDIEN D'ORIGINE : LONGITUDE 0°").couleur(T_VERT),
+            eg(480.0, 200.0, "ÉQUATEUR : LATITUDE 0°").couleur(T_ROUGE),
+            eg(490.0, 90.0, "LATITUDE : ANGLE AU NORD OU AU SUD").couleur(T_ORANGE),
+            eg(490.0, 130.0, "LONGITUDE : ANGLE À L'EST OU À L'OUEST").couleur(T_BLEU),
+            eg(490.0, 260.0, "CE POINT : 45° N · 30° E"),
+        ],
+        Declinaison => vec![
+            ec(280.0, 40.0, "NORD VRAI"),
+            eg(340.0, 75.0, "NORD MAGNÉTIQUE").couleur(T_ROUGE),
+            eg(320.0, 160.0, "DÉCLINAISON").couleur(T_ORANGE),
+            ec(280.0, 365.0, "LE COMPAS MONTRE LE NORD MAGNÉTIQUE"),
+            ec(625.0, 45.0, "SUR LA CARTE : NORD VRAI (MÉRIDIENS)"),
+            eg(585.0, 300.0, "ROUTE VRAIE 045°").couleur(T_BLEU),
+            ec(625.0, 395.0, "ON CORRIGE DE LA DÉCLINAISON POUR LE COMPAS"),
+        ],
+        Distances => vec![
+            eg(130.0, 210.0, "1′ DE LATITUDE = 1 NM").couleur(T_ORANGE),
+            ec(300.0, 345.0, "DÉPART"),
+            ec(620.0, 135.0, "ARRIVÉE"),
+            eg(490.0, 120.0, "COMPAS À POINTES"),
+            ec(470.0, 380.0, "ON REPORTE L'ÉCART SUR L'ÉCHELLE DES LATITUDES"),
+        ],
+        Utc => vec![
+            ec(180.0, 300.0, "12:00 UTC"),
+            ec(440.0, 300.0, "13:00 À BRAZZAVILLE (UTC+1)"),
+            ec(690.0, 320.0, "COUCHER DU SOLEIL").couleur(T_ORANGE),
+            ec(690.0, 345.0, "fin du vol VFR de jour"),
+            ec(310.0, 395.0, "EN AVIATION, ON PARLE EN HEURE UTC"),
+        ],
+        DeriveVent => vec![
+            ec(95.0, 70.0, "VENT"),
+            eg(392.0, 40.0, "ROUTE : CE QU'ON SUIT AU SOL").couleur(T_BLEU),
+            ed(320.0, 70.0, "CAP : OÙ POINTE LE NEZ").couleur(T_ORANGE),
+            ed(350.0, 120.0, "DÉRIVE").couleur(T_VERT),
+            eg(450.0, 300.0, "LE NEZ VISE UN PEU CONTRE LE VENT"),
+        ],
+        Vitesses => vec![
+            eg(360.0, 100.0, "VITESSE INDIQUÉE (Vi) : LUE À L'ANÉMOMÈTRE"),
+            eg(410.0, 210.0, "VITESSE PROPRE (Vp) : PAR RAPPORT À L'AIR").couleur(T_BLEU),
+            eg(460.0, 320.0, "VITESSE SOL (Vs) : PAR RAPPORT AU SOL").couleur(T_VERT),
+            ec(410.0, 395.0, "EN ALTITUDE, L'AIR EST MOINS DENSE : Vp > Vi"),
+        ],
+        EffetVent => vec![
+            ec(140.0, 380.0, "VENT DE FACE : Vs PLUS FAIBLE"),
+            ec(410.0, 380.0, "VENT ARRIÈRE : Vs PLUS GRANDE"),
+            ec(680.0, 380.0, "VENT DE TRAVERS : DÉRIVE"),
+        ],
+        TriangleVitesses => vec![
+            ed(150.0, 190.0, "CAP · Vp").couleur(T_ORANGE),
+            ec(155.0, 28.0, "VENT"),
+            eg(215.0, 190.0, "ROUTE · Vs").couleur(T_VERT),
+            eg(210.0, 240.0, "DÉRIVE").couleur(T_VERT),
+            ec(600.0, 340.0, "CALCULATEUR DE NAVIGATION"),
+            ec(600.0, 365.0, "(ou calcul mental)").couleur(T_GRIS),
+        ],
+        Outils => vec![
+            ec(110.0, 190.0, "MONTRE"),
+            ec(370.0, 135.0, "RÈGLE GRADUÉE"),
+            ec(660.0, 172.0, "RAPPORTEUR"),
+            ec(170.0, 400.0, "CALCULATEUR"),
+            ec(450.0, 205.0, "LOG DE NAVIGATION"),
+            ec(695.0, 225.0, "GPS (EN SECOURS)"),
+        ],
+        Cheminement => vec![
+            eg(560.0, 70.0, "FLEUVE : REPÈRE CONTINU").couleur(T_BLEU),
+            eg(20.0, 235.0, "AUTRE REPÈRE LINÉAIRE"),
+            ec(520.0, 275.0, "VILLE"),
+            ec(410.0, 405.0, "ON SUIT UN REPÈRE QU'ON NE PEUT PAS PERDRE"),
+        ],
+        Estime => vec![
+            ec(120.0, 395.0, "DÉPART"),
+            ec(700.0, 55.0, "ARRIVÉE"),
+            eg(230.0, 260.0, "CAP ET VITESSE TENUS").couleur(T_BLEU),
+            eg(580.0, 220.0, "LAC ATTENDU À L'HEURE PRÉVUE").couleur(T_VERT),
+            ed(805.0, 400.0, "LE CHRONO CONTRÔLE CHAQUE PASSAGE"),
+        ],
+        Reperes => vec![
+            ec(410.0, 30.0, "UN BON REPÈRE EST UNIQUE ET VISIBLE DE LOIN"),
+            ec(300.0, 140.0, "CONFLUENT : BON REPÈRE").couleur(T_VERT),
+            eg(670.0, 214.0, "CROISEMENT").couleur(T_VERT),
+            ec(465.0, 395.0, "VILLAGES QUI SE RESSEMBLENT : MAUVAIS REPÈRE").couleur(T_ROUGE),
+        ],
+        AltSecurite => vec![
+            eg(20.0, 75.0, "ALTITUDE MINIMALE DE SÉCURITÉ").couleur(T_ORANGE),
+            eg(612.0, 133.0, "MARGE").couleur(T_ORANGE),
+            eg(535.0, 195.0, "OBSTACLE LE PLUS HAUT").couleur(T_ROUGE),
+            ec(200.0, 395.0, "RELIEF"),
+        ],
+        DemiTour => vec![
+            ec(440.0, 100.0, "MAUVAIS TEMPS : PLAFOND BAS, PLUIE").couleur([1.0, 1.0, 1.0]),
+            eg(500.0, 330.0, "DEMI-TOUR AVANT D'Y ENTRER").couleur(T_BLEU),
+            ec(410.0, 400.0, "DÉCIDER TÔT, GARDER UNE PORTE DE SORTIE"),
+        ],
+        Vor => vec![
+            ec(280.0, 250.0, "STATION VOR").couleur(T_BLEU),
+            eg(375.0, 175.0, "RADIALE 060").couleur(T_ORANGE),
+            ec(640.0, 345.0, "AIGUILLE CENTRÉE :"),
+            ec(640.0, 370.0, "ON EST SUR LA RADIALE CHOISIE"),
+            ec(280.0, 405.0, "360 RADIALES, COMME LES RAYONS D'UNE ROUE").couleur(T_GRIS),
+        ],
+        Dme => vec![
+            eg(560.0, 120.0, "RADIALE + DISTANCE = POSITION"),
+            ec(685.0, 272.0, "AFFICHEUR DME"),
+            ec(685.0, 330.0, "12.0 NM").couleur([0.95, 0.75, 0.20]),
+            ec(300.0, 410.0, "CERCLES : MÊME DISTANCE DE LA STATION").couleur(T_BLEU),
+        ],
+        Adf => vec![
+            ec(120.0, 400.0, "BALISE NDB").couleur(T_BLEU),
+            eg(450.0, 150.0, "L'AVION"),
+            ec(680.0, 132.0, "RADIOCOMPAS (ADF)"),
+            ec(680.0, 400.0, "L'AIGUILLE MONTRE LA BALISE").couleur(T_ORANGE),
+        ],
+        Gps => vec![
+            ec(410.0, 22.0, "SATELLITES (AU MOINS 4)"),
+            ec(410.0, 345.0, "LE RÉCEPTEUR CALCULE SA POSITION"),
+            ec(125.0, 405.0, "LA CARTE RESTE À BORD").couleur(T_GRIS),
+            ed(805.0, 405.0, "GPS : UNE AIDE, PAS LE SEUL MOYEN"),
+        ],
+        Transpondeur => vec![
+            ec(120.0, 405.0, "RADAR SOL"),
+            eg(430.0, 150.0, "L'AVION RÉPOND AU RADAR").couleur(T_ORANGE),
+            ec(645.0, 230.0, "TRANSPONDEUR : CODE AFFICHÉ"),
+            ec(635.0, 290.0, "7000").couleur([0.95, 0.75, 0.20]),
+            ec(645.0, 360.0, "7500 · 7600 · 7700 : CODES D'URGENCE").couleur(T_ROUGE),
+        ],
+        Ils => vec![
+            ec(170.0, 230.0, "PLAN DE DESCENTE (3°)").couleur(T_ORANGE),
+            ec(360.0, 400.0, "PISTE"),
+            ec(640.0, 78.0, "INDICATEUR ILS"),
+            ec(640.0, 352.0, "AIGUILLE VERTICALE : AXE DE PISTE").couleur(T_BLEU),
+            ec(640.0, 378.0, "AIGUILLE HORIZONTALE : PLAN").couleur(T_ORANGE),
+        ],
+        // --- Phase 3 : météo. ---
+        Atmosphere => vec![
+            ec(410.0, 60.0, "STRATOSPHÈRE : AIR SEC, TRÈS FROID").couleur([1.0, 1.0, 1.0]),
+            eg(20.0, 132.0, "TROPOPAUSE (≈ 11 km)").couleur([1.0, 1.0, 1.0]),
+            ec(410.0, 190.0, "TROPOSPHÈRE : NUAGES, PLUIE, VENT… ET NOS VOLS"),
+        ],
+        Densite => vec![
+            ec(220.0, 40.0, "AIR FROID : DENSE").couleur(T_BLEU),
+            ec(600.0, 40.0, "AIR CHAUD : MOINS DENSE").couleur(T_ROUGE),
+            ec(410.0, 360.0, "AIR MOINS DENSE : MOINS DE PORTANCE ET DE PUISSANCE"),
+            ec(410.0, 390.0, "(chaleur, altitude : décollage plus long)").couleur(T_GRIS),
+        ],
+        Isa => vec![
+            eg(128.0, 25.0, "ALTITUDE"),
+            ec(760.0, 400.0, "TEMPÉRATURE"),
+            ec(600.0, 25.0, "0 °C").couleur(T_GRIS),
+            ed(705.0, 365.0, "15 °C ET 1013 hPa AU NIVEAU DE LA MER").couleur(T_ROUGE),
+            eg(450.0, 215.0, "−2 °C PAR 1 000 ft").couleur(T_ROUGE),
+            eg(160.0, 55.0, "TROPOPAUSE : −56,5 °C"),
+        ],
+        Isobares => vec![
+            ec(250.0, 205.0, "DÉPRESSION").couleur(T_ROUGE),
+            ec(620.0, 190.0, "ANTICYCLONE").couleur(T_BLEU),
+            ec(410.0, 400.0, "ISOBARES : LIGNES D'ÉGALE PRESSION").couleur(T_GRIS),
+        ],
+        VentIsobares => vec![
+            ec(250.0, 205.0, "DÉPRESSION").couleur(T_ROUGE),
+            ec(620.0, 190.0, "ANTICYCLONE").couleur(T_BLEU),
+            ec(250.0, 365.0, "IL TOURNE AUTOUR DE LA DÉPRESSION").couleur(T_BLEU),
+            ec(410.0, 400.0, "LE VENT VA DES HAUTES VERS LES BASSES PRESSIONS"),
+        ],
+        VentSurface => vec![
+            eg(205.0, 100.0, "EN ALTITUDE : VENT PLUS FORT").couleur(T_BLEU),
+            eg(450.0, 290.0, "PRÈS DU SOL : FREINÉ, TURBULENT").couleur(T_ORANGE),
+            ec(650.0, 400.0, "RAFALES : LA MANCHE À AIR S'AGITE"),
+        ],
+        Humidite => vec![
+            ec(195.0, 40.0, "AIR CHAUD : BEAUCOUP DE VAPEUR").couleur(T_ROUGE),
+            ec(625.0, 40.0, "AIR REFROIDI : SATURÉ").couleur(T_BLEU),
+            ec(410.0, 160.0, "ON REFROIDIT"),
+            ec(625.0, 320.0, "LA VAPEUR EN TROP SE CONDENSE").couleur(T_BLEU),
+            ec(410.0, 390.0, "PLUS L'AIR EST CHAUD, PLUS IL CONTIENT DE VAPEUR"),
+        ],
+        FormationNuage => vec![
+            ec(410.0, 40.0, "CUMULUS"),
+            eg(20.0, 152.0, "NIVEAU DE CONDENSATION : BASE DU NUAGE").couleur(T_BLEU),
+            eg(490.0, 280.0, "LA BULLE MONTE ET SE REFROIDIT"),
+            ec(410.0, 400.0, "LE SOL CHAUFFÉ PAR LE SOLEIL CHAUFFE L'AIR").couleur([1.0, 1.0, 1.0]),
+        ],
+        Soulevement => vec![
+            ec(410.0, 25.0, "L'AIR QUI MONTE SE REFROIDIT : DES NUAGES SE FORMENT"),
+            ec(136.0, 390.0, "CONVECTION"),
+            ec(410.0, 390.0, "RELIEF"),
+            ec(680.0, 390.0, "FRONT"),
+        ],
+        StabiliteAir => vec![
+            ec(205.0, 40.0, "AIR STABLE : L'AIR REDESCEND").couleur(T_BLEU),
+            ec(205.0, 100.0, "NUAGES EN COUCHES, AIR CALME"),
+            ec(205.0, 395.0, "BRUME, VISIBILITÉ RÉDUITE"),
+            ec(615.0, 40.0, "AIR INSTABLE : L'AIR MONTE").couleur(T_ROUGE),
+            ec(615.0, 395.0, "NUAGES BOURGEONNANTS, TURBULENCE"),
+        ],
+        EtagesNuages => vec![
+            ec(100.0, 25.0, "ALTITUDE"),
+            ec(390.0, 60.0, "ÉTAGE SUPÉRIEUR : CIRRUS"),
+            ec(370.0, 165.0, "ÉTAGE MOYEN : ALTOSTRATUS"),
+            ec(360.0, 250.0, "ÉTAGE INFÉRIEUR : CUMULUS"),
+            eg(548.0, 354.0, "STRATUS"),
+            ec(690.0, 45.0, "CUMULONIMBUS").couleur(T_ROUGE),
+        ],
+        Cb => vec![
+            ec(430.0, 50.0, "ENCLUME").couleur(T_GRIS),
+            ed(390.0, 230.0, "COURANT ASCENDANT").couleur(T_ROUGE),
+            eg(480.0, 230.0, "DESCENDANT").couleur(T_BLEU),
+            eg(520.0, 360.0, "GRÊLE, FOUDRE, AVERSES"),
+            ec(160.0, 360.0, "ON LE CONTOURNE LARGEMENT").couleur(T_VERT),
+        ],
+        FrontCarte => vec![
+            ec(410.0, 25.0, "LES SYMBOLES POINTENT DANS LE SENS DU DÉPLACEMENT").couleur(T_GRIS),
+            ec(260.0, 145.0, "DÉPRESSION"),
+            eg(570.0, 235.0, "FRONT CHAUD").couleur(T_ROUGE),
+            eg(230.0, 320.0, "FRONT FROID").couleur(T_BLEU),
+            ec(420.0, 360.0, "SECTEUR CHAUD").couleur(T_ORANGE),
+        ],
+        MassesAir => vec![
+            ec(205.0, 60.0, "MASSE D'AIR FROIDE").couleur(T_BLEU),
+            ec(205.0, 260.0, "sèche, dense"),
+            ec(615.0, 60.0, "MASSE D'AIR CHAUDE").couleur(T_ROUGE),
+            ec(615.0, 260.0, "humide, légère"),
+            ec(410.0, 395.0, "LEUR LIMITE : UN FRONT"),
+        ],
+        FrontChaud => vec![
+            ec(300.0, 40.0, "L'AIR CHAUD MONTE EN PENTE DOUCE").couleur(T_ROUGE),
+            eg(600.0, 70.0, "CIRRUS : ILS ANNONCENT LE FRONT"),
+            ec(220.0, 232.0, "NIMBOSTRATUS : PLUIE CONTINUE"),
+            ec(560.0, 380.0, "AIR FROID").couleur(T_BLEU),
+        ],
+        FrontFroid => vec![
+            ec(480.0, 55.0, "CUMULONIMBUS, AVERSES, ORAGES"),
+            ec(150.0, 340.0, "L'AIR FROID AVANCE").couleur(T_BLEU),
+            ec(650.0, 250.0, "L'AIR CHAUD EST SOULEVÉ").couleur(T_ROUGE),
+        ],
+        Givrage => vec![
+            eg(10.0, 90.0, "GOUTTELETTES SURFONDUES").couleur(T_BLEU),
+            ec(300.0, 340.0, "LE GIVRE S'ACCUMULE SUR LE BORD D'ATTAQUE"),
+            ed(735.0, 130.0, "0 °C"),
+            ec(560.0, 395.0, "MOINS DE PORTANCE, PLUS DE POIDS : ON SORT DE LÀ").couleur(T_ROUGE),
+        ],
+        Turbulence => vec![
+            ec(80.0, 85.0, "VENT").couleur(T_BLEU),
+            ec(490.0, 55.0, "NUAGE LENTICULAIRE"),
+            eg(600.0, 190.0, "ONDE SOUS LE VENT").couleur(T_BLEU),
+            ec(690.0, 288.0, "ROTORS : TRÈS TURBULENT").couleur(T_ROUGE),
+        ],
+        Brouillard => vec![
+            ec(300.0, 60.0, "NUIT CLAIRE, SANS VENT").couleur([1.0, 1.0, 1.0]),
+            ec(410.0, 165.0, "LE SOL PERD SA CHALEUR VERS LE CIEL").couleur(T_ORANGE),
+            ec(410.0, 395.0, "BROUILLARD : VISIBILITÉ < 1 km"),
+        ],
+        StationMeteo => vec![
+            ec(150.0, 50.0, "ANÉMOMÈTRE, GIROUETTE"),
+            ec(350.0, 225.0, "TEMPÉRATURE, HUMIDITÉ"),
+            eg(560.0, 240.0, "BASE DES NUAGES").couleur(T_VERT),
+            ec(725.0, 200.0, "MESSAGE METAR"),
+            ec(410.0, 400.0, "MESURES RÉGULIÈRES, DIFFUSÉES AUX PILOTES").couleur([1.0, 1.0, 1.0]),
+        ],
+        Metar => {
+            let c = metar_centres();
+            let groupes = ["FCBB", "171200Z", "23008KT", "9999", "FEW020", "30/22", "Q1012"];
+            let sens = [
+                "AÉRODROME",
+                "LE 17 À 12:00 UTC",
+                "VENT 230°, 8 kt",
+                "VISIBILITÉ ≥ 10 km",
+                "QUELQUES NUAGES À 2 000 ft",
+                "T 30 °C / ROSÉE 22 °C",
+                "QNH 1012 hPa",
+            ];
+            let mut e = vec![
+                ec(410.0, 40.0, "METAR : LE TEMPS OBSERVÉ, GROUPE PAR GROUPE"),
+                ec(410.0, 330.0, "OÙ · QUAND · VENT · VISIBILITÉ · NUAGES · TEMPÉRATURES · PRESSION").couleur(T_GRIS),
+            ];
+            for i in 0..7 {
+                e.push(ec(c[i], 115.0, groupes[i]));
+                e.push(ec(c[i], if i % 2 == 0 { 190.0 } else { 240.0 }, sens[i]));
+            }
+            e
+        }
+        Taf => vec![
+            ec(410.0, 40.0, "TAF : LA PRÉVISION POUR LES HEURES À VENIR"),
+            ec(147.0, 200.0, "BEAU"),
+            ec(264.0, 262.0, "ÉVOLUTION (BECMG)"),
+            ec(527.0, 200.0, "NUAGES PLUS BAS"),
+            ec(527.0, 120.0, "TEMPO : AVERSES").couleur(T_ROUGE),
+            ec(60.0, 240.0, "00 h"),
+            ec(410.0, 240.0, "12 h"),
+            ec(760.0, 240.0, "24 h"),
+            ec(410.0, 330.0, "ON VÉRIFIE LE TAF POUR L'HEURE D'ARRIVÉE").couleur(T_GRIS),
+        ],
+        Temsi => vec![
+            ec(207.0, 40.0, "TEMSI : LE TEMPS SIGNIFICATIF"),
+            ec(200.0, 160.0, "ZONE NUAGEUSE").couleur(T_BLEU),
+            ec(207.0, 400.0, "FRONTS, NUAGES, GIVRAGE, TURBULENCE").couleur(T_GRIS),
+            ec(612.0, 40.0, "WINTEM : VENTS ET TEMPÉRATURES EN ALTITUDE"),
+            ec(612.0, 400.0, "UNE PLUME = 10 kt").couleur(T_GRIS),
+        ],
+        DossierMeteo => vec![
+            ec(160.0, 30.0, "METAR, TAF, TEMSI, WINTEM, NOTAM"),
+            ec(400.0, 305.0, "DÉPART"),
+            ec(700.0, 95.0, "DESTINATION"),
+            ec(760.0, 285.0, "DÉGAGEMENT").couleur(T_ORANGE),
+            ec(160.0, 365.0, "J'Y VAIS").couleur([1.0, 1.0, 1.0]),
+            ec(410.0, 365.0, "J'ATTENDS").couleur([1.0, 1.0, 1.0]),
+            ec(660.0, 365.0, "JE RENONCE").couleur([1.0, 1.0, 1.0]),
+        ],
+        SourcesMeteo => vec![
+            ec(410.0, 40.0, "L'INFORMATION MÉTÉO AÉRONAUTIQUE OFFICIELLE"),
+            ec(170.0, 300.0, "SITES OFFICIELS, APPLICATIONS"),
+            ec(410.0, 300.0, "ATIS À LA RADIO"),
+            ec(650.0, 310.0, "VÉRIFIER L'HEURE D'ÉMISSION").couleur(T_ORANGE),
         ],
     }
 }
@@ -3129,4 +3643,975 @@ fn d_priorites(t: &mut Toile, tm: f32) {
             avion_cap(t, p, 9.0, u, &[piece_vue]);
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Phase 3 — Navigation.
+// ---------------------------------------------------------------------------
+
+const PAPIER: C = [0.97, 0.95, 0.88];
+const RELIEF: C = [0.82, 0.70, 0.48];
+
+fn papier(t: &mut Toile) {
+    rect(t, 0.0, 0.0, 820.0, 420.0, PAPIER, 0.0, ENCRE);
+}
+fn pts_bezier(p0: Vec2, c: Vec2, p1: Vec2, n: usize) -> Vec<Vec2> {
+    (0..=n)
+        .map(|i| {
+            let s = i as f32 / n as f32;
+            p0 * (1.0 - s) * (1.0 - s) + c * 2.0 * s * (1.0 - s) + p1 * s * s
+        })
+        .collect()
+}
+fn horloge(t: &mut Toile, c: Vec2, r: f32, h: f32, m: f32) {
+    t.disque(c, r, BLANC, 1.0);
+    t.cercle(c, r, 3.0, ENCRE, 1.0, false);
+    for k in 0..12 {
+        let a = 90.0 - k as f32 * 30.0;
+        ligne(t, sur(c, r - 4.0, a), sur(c, r - 14.0, a), 2.5, ENCRE);
+    }
+    ligne(t, c, sur(c, r * 0.5, 90.0 - ((h % 12.0) + m / 60.0) * 30.0), 6.0, ENCRE);
+    ligne(t, c, sur(c, r * 0.8, 90.0 - m * 6.0), 3.0, ENCRE);
+    t.disque(c, 6.0, ENCRE, 1.0);
+}
+/// Ville sur une carte (tache jaune).
+fn ville(t: &mut Toile, c: Vec2, s: f32) {
+    let p = [v(-30.0, -5.0), v(25.0, -10.0), v(40.0, 15.0), v(5.0, 30.0), v(-32.0, 18.0)];
+    let pts: Vec<Vec2> = p.iter().map(|&q| c + q * s).collect();
+    forme(t, &pts, JAUNE, 1.5, ENCRE);
+}
+
+fn d_carte_vfr(t: &mut Toile, echelle: bool) {
+    papier(t);
+    forme(t, &[v(560.0, 40.0), v(700.0, 20.0), v(800.0, 90.0), v(780.0, 200.0), v(640.0, 170.0), v(580.0, 110.0)], RELIEF, 0.0, ENCRE);
+    polyligne(t, &pts_bezier(v(0.0, 340.0), v(300.0, 260.0), v(820.0, 380.0), 30), 8.0, EAU);
+    polyligne(t, &[v(60.0, 40.0), v(260.0, 180.0), v(420.0, 230.0), v(760.0, 400.0)], 3.0, ROUGE);
+    tiret(t, v(0.0, 200.0), v(820.0, 240.0), 2.5, ENCRE);
+    ville(t, v(560.0, 262.0), 1.0);
+    t.cercle(v(470.0, 120.0), 90.0, 3.0, BLEU, 1.0, true);
+    t.cercle(v(470.0, 120.0), 16.0, 3.0, BLEU, 1.0, false);
+    ligne(t, v(459.0, 129.0), v(481.0, 111.0), 4.0, BLEU);
+    ligne(t, v(740.0, 300.0), v(740.0, 272.0), 2.5, ENCRE);
+    t.triangle(v(740.0, 268.0), 7.0, ENCRE, true);
+    if echelle {
+        for k in 0..5 {
+            let x = 60.0 + k as f32 * 60.0;
+            rect(t, x, 360.0, x + 60.0, 374.0, if k % 2 == 0 { ENCRE } else { BLANC }, 1.5, ENCRE);
+        }
+    }
+}
+
+fn d_globe(t: &mut Toile) {
+    let (c, r) = (v(300.0, 210.0), 170.0);
+    t.disque(c, r, [0.45, 0.68, 0.92], 1.0);
+    for lon in [-60.0f32, -30.0, 30.0, 60.0] {
+        ellipse(t, c, r * lon.to_radians().sin().abs(), r, 1.2, BLANC);
+    }
+    for lat in [-60.0f32, -30.0, 30.0, 60.0] {
+        let (y, hw) = (c.y - r * lat.to_radians().sin(), r * lat.to_radians().cos());
+        ligne(t, v(c.x - hw, y), v(c.x + hw, y), 1.2, BLANC);
+    }
+    ligne(t, v(c.x - r, c.y), v(c.x + r, c.y), 3.0, ROUGE);
+    ligne(t, c - v(0.0, r), c + v(0.0, r), 3.0, VERT);
+    t.cercle(c, r, 2.5, ENCRE, 1.0, false);
+    // Un point à 45° N, 30° E : sa latitude (orange) et sa longitude (bleu).
+    let rx = r * 0.5;
+    ligne(t, c, v(c.x + rx, c.y), 4.0, BLEU);
+    let mut prev = v(c.x + rx, c.y);
+    for i in 1..=15 {
+        let th = (i as f32 * 3.0).to_radians();
+        let p = v(c.x + rx * th.cos(), c.y - r * th.sin());
+        ligne(t, prev, p, 4.0, ORANGE);
+        prev = p;
+    }
+    t.disque(prev, 7.0, ORANGE, 1.0);
+}
+
+fn d_declinaison(t: &mut Toile) {
+    let c = v(280.0, 300.0);
+    fleche(t, c, c - v(0.0, 240.0), 4.0, ENCRE);
+    fleche(t, c, sur(c, 235.0, 78.0), 4.0, ROUGE);
+    arc(t, c, 150.0, 78.0, 90.0, 3.0, ORANGE);
+    t.cercle(c, 40.0, 2.0, GRIS, 1.0, false);
+    forme(t, &[sur(c, 34.0, 78.0), sur(c, 7.0, 168.0), sur(c, 7.0, -12.0)], ROUGE, 0.0, ENCRE);
+    forme(t, &[sur(c, 34.0, 258.0), sur(c, 7.0, 168.0), sur(c, 7.0, -12.0)], CLAIR, 1.0, GRIS);
+    // La carte : ses méridiens donnent le nord vrai.
+    rect(t, 470.0, 60.0, 780.0, 360.0, PAPIER, 2.0, ENCRE);
+    for x in [520.0f32, 625.0, 730.0] {
+        ligne(t, v(x, 62.0), v(x, 358.0), 1.5, GRIS);
+    }
+    fleche(t, v(520.0, 320.0), v(730.0, 110.0), 3.0, BLEU);
+    arc(t, v(520.0, 320.0), 60.0, 45.0, 90.0, 2.5, BLEU);
+}
+
+fn d_distances(t: &mut Toile) {
+    papier(t);
+    rect(t, 60.0, 20.0, 90.0, 400.0, BLANC, 1.5, ENCRE);
+    for k in 0..=38 {
+        let y = 20.0 + k as f32 * 10.0;
+        let l = if k % 10 == 0 { 30.0 } else if k % 5 == 0 { 20.0 } else { 10.0 };
+        ligne(t, v(60.0, y), v(60.0 + l, y), 1.5, ENCRE);
+    }
+    let (a, b) = (v(300.0, 320.0), v(620.0, 160.0));
+    ligne(t, a, b, 3.0, BLEU);
+    t.disque(a, 6.0, ENCRE, 1.0);
+    t.disque(b, 6.0, ENCRE, 1.0);
+    let h = v(470.0, 140.0);
+    ligne(t, a, h, 3.0, METAL);
+    ligne(t, b, h, 3.0, METAL);
+    t.disque(h, 8.0, GRIS, 1.0);
+    double_fleche(t, v(112.0, 30.0), v(112.0, 30.0 + (b - a).length()), 2.5, ORANGE);
+}
+
+fn d_utc(t: &mut Toile) {
+    horloge(t, v(180.0, 170.0), 100.0, 12.0, 0.0);
+    horloge(t, v(440.0, 170.0), 100.0, 13.0, 0.0);
+    let s = v(690.0, 250.0);
+    for k in 0..7 {
+        let a = 15.0 + k as f32 * 25.0;
+        ligne(t, sur(s, 50.0, a), sur(s, 70.0, a), 3.0, ORANGE);
+    }
+    t.disque(s, 40.0, ORANGE, 1.0);
+    rect(t, 600.0, 252.0, 790.0, 292.0, FOND, 0.0, ENCRE);
+    ligne(t, v(600.0, 252.0), v(790.0, 252.0), 3.0, HERBE);
+}
+
+fn d_derive(t: &mut Toile) {
+    papier(t);
+    for y in [90.0f32, 190.0, 290.0] {
+        fleche(t, v(40.0, y), v(150.0, y), 3.0, GRIS);
+    }
+    tiret(t, v(380.0, 400.0), v(380.0, 25.0), 2.5, BLEU);
+    t.disque(v(380.0, 395.0), 6.0, ENCRE, 1.0);
+    t.disque(v(380.0, 30.0), 6.0, ENCRE, 1.0);
+    // Vent de la gauche : le nez vise un peu à gauche pour rester sur la route.
+    let (c, a) = (v(380.0, 215.0), 0.25f32);
+    tiret(t, c, c + v(-a.sin(), -a.cos()) * 190.0, 2.0, ORANGE);
+    avion_dessus(t, &Rep { c, u: 16.0, a }, &[]);
+    arc(t, c, 120.0, 90.0, 90.0 + a.to_degrees(), 3.0, VERT);
+}
+
+fn d_vitesses(t: &mut Toile) {
+    f_anemo(t, v(80.0, 100.0), 34.0, 100.0);
+    petit_avion(t, v(85.0, 210.0), 8.0, 0.0);
+    ligne(t, v(30.0, 345.0), v(790.0, 345.0), 3.0, HERBE);
+    petit_avion(t, v(85.0, 318.0), 8.0, 0.0);
+    for (y, l, col) in [(100.0f32, 200.0f32, GRIS), (210.0, 250.0, BLEU), (320.0, 300.0, VERT)] {
+        fleche(t, v(150.0, y), v(150.0 + l, y), 6.0, col);
+    }
+}
+
+fn d_effet_vent(t: &mut Toile) {
+    for i in 0..3 {
+        let x = 140.0 + i as f32 * 270.0;
+        avion_cap(t, v(x, 250.0), 12.0, v(0.0, -1.0), &[]);
+        match i {
+            0 => {
+                fleche(t, v(x + 50.0, 120.0), v(x + 50.0, 180.0), 4.0, GRIS);
+                fleche(t, v(x, 185.0), v(x, 125.0), 5.0, VERT);
+            }
+            1 => {
+                fleche(t, v(x + 50.0, 320.0), v(x + 50.0, 260.0), 4.0, GRIS);
+                fleche(t, v(x, 185.0), v(x, 45.0), 5.0, VERT);
+            }
+            _ => {
+                fleche(t, v(x - 130.0, 250.0), v(x - 70.0, 250.0), 4.0, GRIS);
+                tiret(t, v(x, 185.0), v(x + 50.0, 50.0), 2.0, VERT);
+                fleche(t, v(x + 42.0, 72.0), v(x + 50.0, 50.0), 3.0, VERT);
+            }
+        }
+    }
+}
+
+fn d_triangle(t: &mut Toile) {
+    // Vent de la gauche : cap (vitesse propre) + vent = route (vitesse sol).
+    let o = v(200.0, 330.0);
+    let (h, g) = (o + v(-90.0, -280.0), o + v(0.0, -280.0));
+    fleche(t, o, h, 5.0, ORANGE);
+    fleche(t, h, g, 5.0, GRIS);
+    fleche(t, o, g, 5.0, VERT);
+    arc(t, o, 80.0, 90.0, 107.8, 3.0, VERT);
+    let cc = v(600.0, 200.0);
+    t.disque(cc, 110.0, CLAIR, 1.0);
+    t.cercle(cc, 110.0, 2.0, ENCRE, 1.0, false);
+    t.disque(cc, 80.0, BLANC, 1.0);
+    t.cercle(cc, 80.0, 2.0, ENCRE, 1.0, false);
+    for k in 0..36 {
+        let a = k as f32 * 10.0;
+        ligne(t, sur(cc, 108.0, a), sur(cc, if k % 3 == 0 { 92.0 } else { 100.0 }, a), 1.5, ENCRE);
+    }
+    ligne(t, cc, sur(cc, 78.0, 60.0), 2.0, BLEU);
+    t.disque(cc, 5.0, ENCRE, 1.0);
+}
+
+fn d_outils(t: &mut Toile) {
+    horloge(t, v(110.0, 110.0), 60.0, 10.0, 10.0);
+    rect(t, 220.0, 80.0, 520.0, 115.0, BLANC, 2.0, ENCRE);
+    for k in 0..=30 {
+        let x = 225.0 + k as f32 * 9.6;
+        ligne(t, v(x, 80.0), v(x, if k % 5 == 0 { 98.0 } else { 90.0 }), 1.2, ENCRE);
+    }
+    let pc = v(660.0, 150.0);
+    let demi: Vec<Vec2> = (0..=18).map(|i| sur(pc, 100.0, i as f32 * 10.0)).collect();
+    forme(t, &demi, [0.85, 0.92, 0.98], 2.0, ENCRE);
+    for k in 0..=18 {
+        let a = k as f32 * 10.0;
+        ligne(t, sur(pc, 100.0, a), sur(pc, 86.0, a), 1.5, ENCRE);
+    }
+    let cc = v(170.0, 300.0);
+    t.disque(cc, 85.0, CLAIR, 1.0);
+    t.cercle(cc, 85.0, 2.0, ENCRE, 1.0, false);
+    t.disque(cc, 60.0, BLANC, 1.0);
+    t.cercle(cc, 60.0, 2.0, ENCRE, 1.0, false);
+    for k in 0..24 {
+        let a = k as f32 * 15.0;
+        ligne(t, sur(cc, 84.0, a), sur(cc, 74.0, a), 1.2, ENCRE);
+    }
+    rect(t, 340.0, 220.0, 560.0, 385.0, BLANC, 2.0, ENCRE);
+    for k in 1..7 {
+        let y = 220.0 + k as f32 * 23.5;
+        ligne(t, v(340.0, y), v(560.0, y), 1.0, GRIS);
+    }
+    for x in [400.0f32, 460.0, 510.0] {
+        ligne(t, v(x, 220.0), v(x, 385.0), 1.0, GRIS);
+    }
+    rect(t, 620.0, 240.0, 770.0, 385.0, NOIR, 3.0, GRIS);
+    rect(t, 630.0, 250.0, 760.0, 375.0, [0.80, 0.86, 0.75], 0.0, ENCRE);
+    polyligne(t, &[v(645.0, 360.0), v(700.0, 300.0), v(745.0, 265.0)], 3.0, [0.75, 0.10, 0.75]);
+}
+
+fn d_cheminement(t: &mut Toile, tm: f32) {
+    papier(t);
+    let riv = pts_bezier(v(40.0, 380.0), v(200.0, 40.0), v(780.0, 120.0), 40);
+    polyligne(t, &riv, 9.0, EAU);
+    tiret(t, v(0.0, 250.0), v(820.0, 330.0), 2.5, ENCRE);
+    ville(t, v(520.0, 235.0), 0.9);
+    if let Some((p, u)) = le_long(&riv, (tm / 12.0).fract() * longueur(&riv)) {
+        avion_cap(t, p + v(-u.y, u.x) * 22.0, 8.0, u, &[]);
+    }
+}
+
+fn d_estime(t: &mut Toile, tm: f32) {
+    papier(t);
+    let (a, b) = (v(120.0, 360.0), v(700.0, 80.0));
+    tiret(t, a, b, 2.5, BLEU);
+    let d = (b - a).normalize_or_zero();
+    let n = v(-d.y, d.x);
+    for k in 0..=3 {
+        let p = a + (b - a) * (k as f32 / 3.0);
+        ligne(t, p - n * 10.0, p + n * 10.0, 3.0, ENCRE);
+    }
+    let lac = a + (b - a) * (2.0 / 3.0) + n * 45.0;
+    let pts: Vec<Vec2> = (0..32)
+        .map(|i| {
+            let th = i as f32 / 32.0 * std::f32::consts::TAU;
+            lac + v(32.0 * th.cos(), 18.0 * th.sin())
+        })
+        .collect();
+    forme(t, &pts, EAU, 1.5, BLEU);
+    t.cercle(lac, 44.0, 2.5, VERT, 1.0, true);
+    let f = (tm / 10.0).fract();
+    avion_cap(t, a + (b - a) * f, 9.0, d, &[]);
+    horloge(t, v(700.0, 320.0), 55.0, 0.0, f * 30.0);
+}
+
+fn d_reperes(t: &mut Toile) {
+    papier(t);
+    polyligne(t, &[v(40.0, 80.0), v(200.0, 170.0), v(300.0, 200.0)], 7.0, EAU);
+    polyligne(t, &[v(60.0, 330.0), v(200.0, 260.0), v(300.0, 200.0)], 7.0, EAU);
+    polyligne(t, &[v(300.0, 200.0), v(520.0, 230.0), v(800.0, 190.0)], 9.0, EAU);
+    t.cercle(v(300.0, 200.0), 40.0, 3.0, VERT, 1.0, false);
+    tiret(t, v(620.0, 40.0), v(640.0, 400.0), 2.5, ENCRE);
+    t.cercle(v(630.0, 214.0), 34.0, 3.0, VERT, 1.0, false);
+    for c in [v(420.0, 330.0), v(510.0, 345.0)] {
+        ville(t, c, 0.5);
+    }
+    ligne(t, v(445.0, 315.0), v(485.0, 360.0), 4.0, ROUGE);
+    ligne(t, v(485.0, 315.0), v(445.0, 360.0), 4.0, ROUGE);
+}
+
+fn d_alt_securite(t: &mut Toile) {
+    let sol = [
+        v(0.0, 380.0),
+        v(120.0, 330.0),
+        v(220.0, 350.0),
+        v(330.0, 260.0),
+        v(420.0, 300.0),
+        v(520.0, 230.0),
+        v(600.0, 290.0),
+        v(720.0, 320.0),
+        v(820.0, 300.0),
+        v(820.0, 420.0),
+        v(0.0, 420.0),
+    ];
+    forme(t, &sol, RELIEF, 2.0, TERRE);
+    ligne(t, v(520.0, 230.0), v(520.0, 170.0), 3.0, ROUGE);
+    t.triangle(v(520.0, 166.0), 6.0, ROUGE, true);
+    tiret(t, v(0.0, 166.0), v(820.0, 166.0), 1.5, ROUGE);
+    ligne(t, v(0.0, 95.0), v(820.0, 95.0), 3.0, ORANGE);
+    double_fleche(t, v(600.0, 168.0), v(600.0, 97.0), 2.5, ORANGE);
+    petit_avion(t, v(690.0, 68.0), 13.0, 0.0);
+}
+
+fn d_demi_tour(t: &mut Toile, tm: f32) {
+    papier(t);
+    let mauvais = [v(150.0, 20.0), v(700.0, 20.0), v(720.0, 110.0), v(600.0, 150.0), v(450.0, 130.0), v(300.0, 160.0), v(160.0, 110.0)];
+    forme(t, &mauvais, [0.40, 0.42, 0.48], 0.0, ENCRE);
+    for k in 0..28 {
+        let x = 180.0 + k as f32 * 18.0;
+        ligne(t, v(x, 50.0), v(x - 8.0, 90.0), 1.5, [0.70, 0.80, 0.95]);
+    }
+    let mut ch = vec![v(380.0, 400.0), v(380.0, 220.0)];
+    for i in 1..=12 {
+        ch.push(sur(v(430.0, 220.0), 50.0, 180.0 - i as f32 * 15.0));
+    }
+    ch.push(v(480.0, 400.0));
+    for s in ch.windows(2) {
+        tiret(t, s[0], s[1], 2.0, BLEU);
+    }
+    if let Some((p, u)) = le_long(&ch, (tm / 9.0).fract() * longueur(&ch)) {
+        avion_cap(t, p, 8.0, u, &[]);
+    }
+}
+
+fn d_vor(t: &mut Toile, tm: f32) {
+    let c = v(280.0, 215.0);
+    for k in 0..12 {
+        tiret(t, c, sur(c, 175.0, k as f32 * 30.0), 1.0, PALE);
+    }
+    // Radiale 060 : à 60° du nord, dans le sens horaire.
+    ligne(t, c, sur(c, 190.0, 30.0), 4.0, ORANGE);
+    let hex: Vec<Vec2> = (0..6).map(|k| sur(c, 14.0, k as f32 * 60.0)).collect();
+    forme(t, &hex, BLANC, 2.5, BLEU);
+    t.disque(c, 4.0, BLEU, 1.0);
+    let f = (tm / 8.0).fract();
+    avion_cap(t, sur(c, 40.0 + f * 140.0, 30.0), 7.0, (sur(c, 1.0, 30.0) - c).normalize_or_zero(), &[]);
+    let ci = v(640.0, 215.0);
+    lunette(t, ci, 105.0);
+    for k in -5..=5 {
+        t.disque(v(ci.x + k as f32 * 16.0, ci.y), 3.0, BLANC, 1.0);
+    }
+    ligne(t, v(ci.x, ci.y - 85.0), v(ci.x, ci.y + 85.0), 4.0, JAUNE);
+    ligne(t, sur(ci, 105.0, 90.0), sur(ci, 88.0, 90.0), 4.0, ORANGE);
+}
+
+fn d_dme(t: &mut Toile) {
+    let c = v(300.0, 215.0);
+    for r in [60.0f32, 120.0, 180.0] {
+        t.cercle(c, r, 1.5, BLEU, 1.0, true);
+    }
+    ligne(t, c, sur(c, 200.0, 30.0), 3.0, ORANGE);
+    rect(t, c.x - 14.0, c.y - 14.0, c.x + 14.0, c.y + 14.0, BLANC, 2.5, BLEU);
+    let hex: Vec<Vec2> = (0..6).map(|k| sur(c, 9.0, k as f32 * 60.0)).collect();
+    forme(t, &hex, CLAIR, 1.5, BLEU);
+    let p = sur(c, 120.0, 30.0);
+    avion_cap(t, p, 7.0, (sur(c, 1.0, 30.0) - c).normalize_or_zero(), &[P::Fuselage]);
+    t.cercle(p, 26.0, 3.0, ORANGE, 1.0, false);
+    rect(t, 580.0, 290.0, 790.0, 370.0, NOIR, 3.0, GRIS);
+}
+
+fn d_adf(t: &mut Toile) {
+    let ndb = v(120.0, 320.0);
+    let haut = ndb - v(0.0, 40.0);
+    ligne(t, ndb + v(0.0, 50.0), haut, 4.0, ENCRE);
+    ligne(t, ndb + v(-25.0, 50.0), haut, 2.0, ENCRE);
+    ligne(t, ndb + v(25.0, 50.0), haut, 2.0, ENCRE);
+    for k in 1..=3 {
+        arc(t, haut, k as f32 * 22.0, 20.0, 160.0, 2.0, BLEU);
+    }
+    let p = v(430.0, 150.0);
+    tiret(t, p, haut, 1.5, ORANGE);
+    avion_cap(t, p, 9.0, v(0.0, -1.0), &[]);
+    // Radiocompas : l'avion est au centre, nez en haut ; l'aiguille montre la balise.
+    let ci = v(680.0, 260.0);
+    lunette(t, ci, 110.0);
+    graduer(t, ci, 110.0, 90.0, -270.0, 36, 3);
+    let d = haut - p;
+    aiguille(t, ci, 95.0, (-d.y).atan2(d.x).to_degrees(), 6.0, ORANGE);
+    ligne(t, ci + v(0.0, -18.0), ci + v(0.0, 18.0), 3.0, BLANC);
+    ligne(t, ci + v(-14.0, -4.0), ci + v(14.0, -4.0), 3.0, BLANC);
+}
+
+fn satellite(t: &mut Toile, c: Vec2) {
+    rect(t, c.x - 10.0, c.y - 8.0, c.x + 10.0, c.y + 8.0, METAL, 1.5, ENCRE);
+    rect(t, c.x - 42.0, c.y - 5.0, c.x - 14.0, c.y + 5.0, BLEU, 1.0, ENCRE);
+    rect(t, c.x + 14.0, c.y - 5.0, c.x + 42.0, c.y + 5.0, BLEU, 1.0, ENCRE);
+}
+
+fn d_gps(t: &mut Toile) {
+    let p = v(410.0, 300.0);
+    for c in [v(110.0, 80.0), v(300.0, 55.0), v(520.0, 60.0), v(710.0, 90.0)] {
+        tiret(t, c, p, 1.5, CIEL);
+        satellite(t, c);
+    }
+    petit_avion(t, p, 14.0, 0.0);
+    forme(t, &[v(60.0, 300.0), v(160.0, 290.0), v(200.0, 380.0), v(90.0, 390.0)], PAPIER, 2.0, ENCRE);
+    ligne(t, v(110.0, 295.0), v(145.0, 385.0), 1.0, GRIS);
+    rect(t, 620.0, 290.0, 760.0, 385.0, NOIR, 3.0, GRIS);
+    rect(t, 630.0, 300.0, 750.0, 375.0, [0.80, 0.86, 0.75], 0.0, ENCRE);
+    polyligne(t, &[v(645.0, 365.0), v(690.0, 330.0), v(735.0, 310.0)], 3.0, [0.75, 0.10, 0.75]);
+}
+
+fn d_transpondeur(t: &mut Toile, tm: f32) {
+    let r = v(120.0, 330.0);
+    ligne(t, r + v(0.0, 50.0), r, 4.0, ENCRE);
+    forme(t, &[r + v(-40.0, -10.0), r + v(40.0, -40.0), r + v(30.0, -10.0)], METAL, 2.0, ENCRE);
+    let p = v(400.0, 180.0);
+    let ondes = (tm * 60.0) % 60.0;
+    for k in 0..3 {
+        let rr = 30.0 + ondes + k as f32 * 60.0;
+        arc(t, r - v(0.0, 20.0), rr, 20.0, 70.0, 2.0, BLEU);
+        arc(t, p, rr * 0.6, 200.0, 250.0, 2.0, ORANGE);
+    }
+    petit_avion(t, p, 12.0, 0.0);
+    rect(t, 500.0, 250.0, 790.0, 330.0, [0.10, 0.11, 0.13], 2.0, ENCRE);
+    rect(t, 570.0, 270.0, 700.0, 310.0, NOIR, 1.5, GRIS);
+    for x in [520.0f32, 545.0, 725.0, 755.0] {
+        t.disque(v(x, 290.0), 9.0, METAL, 1.0);
+    }
+}
+
+fn d_ils(t: &mut Toile, tm: f32) {
+    // Le plan de descente vu de côté.
+    ligne(t, v(20.0, 380.0), v(420.0, 380.0), 3.0, HERBE);
+    rect(t, 300.0, 376.0, 420.0, 384.0, BITUME, 0.0, ENCRE);
+    tiret(t, v(20.0, 210.0), v(320.0, 378.0), 2.0, ORANGE);
+    let x = 60.0 + (tm / 8.0).fract() * 220.0;
+    petit_avion(t, v(x, 210.0 + (x - 20.0) * 0.56 - 4.0), 10.0, -0.1);
+    // L'indicateur : deux aiguilles en croix.
+    let ci = v(640.0, 215.0);
+    lunette(t, ci, 115.0);
+    for k in -4..=4 {
+        t.disque(v(ci.x + k as f32 * 20.0, ci.y), 3.0, BLANC, 1.0);
+        t.disque(v(ci.x, ci.y + k as f32 * 20.0), 3.0, BLANC, 1.0);
+    }
+    let (dl, dg) = (14.0 * (tm * 0.7).sin(), 10.0 * (tm * 0.5).sin());
+    ligne(t, v(ci.x + dl, ci.y - 95.0), v(ci.x + dl, ci.y + 95.0), 4.0, CIEL);
+    ligne(t, v(ci.x - 95.0, ci.y + dg), v(ci.x + 95.0, ci.y + dg), 4.0, ORANGE);
+}
+
+// ---------------------------------------------------------------------------
+// Phase 3 — Météo.
+// ---------------------------------------------------------------------------
+
+const CIEL_CLAIR: C = [0.70, 0.84, 0.97];
+const AIR_FROID: C = [0.70, 0.82, 0.97];
+const AIR_CHAUD: C = [0.98, 0.86, 0.78];
+const PLUIE: C = [0.35, 0.50, 0.80];
+
+fn d_atmosphere(t: &mut Toile) {
+    rect(t, 0.0, 0.0, 820.0, 150.0, [0.30, 0.40, 0.72], 0.0, ENCRE);
+    rect(t, 0.0, 150.0, 820.0, 400.0, CIEL_CLAIR, 0.0, ENCRE);
+    rect(t, 0.0, 400.0, 820.0, 420.0, HERBE, 0.0, ENCRE);
+    for k in 0..30usize {
+        t.disque(v(((k * 97) % 820) as f32, 10.0 + ((k * 53) % 130) as f32), 1.5, BLANC, 1.0);
+    }
+    tiret(t, v(0.0, 150.0), v(820.0, 150.0), 2.0, BLANC);
+    nuage(t, v(250.0, 330.0), 35.0);
+    nuage(t, v(560.0, 300.0), 45.0);
+    nuage(t, v(420.0, 240.0), 25.0);
+    petit_avion(t, v(680.0, 365.0), 10.0, 0.0);
+}
+
+fn d_densite(t: &mut Toile) {
+    for (x0, pas, col) in [(60.0f32, 20.0f32, BLEU), (440.0, 36.0, ROUGE)] {
+        rect(t, x0, 60.0, x0 + 320.0, 320.0, CLAIR, 2.0, ENCRE);
+        let (mut y, mut j) = (72.0, 0);
+        while y < 312.0 {
+            let mut x = x0 + 12.0 + (j % 2) as f32 * pas * 0.5;
+            while x < x0 + 312.0 {
+                t.disque(v(x, y), 3.5, col, 1.0);
+                x += pas;
+            }
+            y += pas;
+            j += 1;
+        }
+    }
+}
+
+fn d_isa(t: &mut Toile) {
+    let px = |c: f32| 120.0 + (c + 60.0) * 8.0;
+    let py = |ft: f32| 380.0 - ft / 40000.0 * 340.0;
+    fleche(t, v(120.0, 390.0), v(120.0, 30.0), 2.0, ENCRE);
+    fleche(t, v(110.0, 380.0), v(790.0, 380.0), 2.0, ENCRE);
+    tiret(t, v(px(0.0), 380.0), v(px(0.0), 40.0), 1.0, GRIS);
+    tiret(t, v(120.0, py(36089.0)), v(790.0, py(36089.0)), 1.0, GRIS);
+    ligne(t, v(px(15.0), py(0.0)), v(px(-56.5), py(36089.0)), 4.0, ROUGE);
+    ligne(t, v(px(-56.5), py(36089.0)), v(px(-56.5), py(40000.0)), 4.0, ROUGE);
+    t.disque(v(px(15.0), py(0.0)), 7.0, ROUGE, 1.0);
+}
+
+/// Carte de pression ; `vent` : ajoute le vent qui va de l'anticyclone vers la
+/// dépression en tournant autour (hémisphère nord).
+fn d_isobares(t: &mut Toile, vent: bool, tm: f32) {
+    papier(t);
+    let (d, a) = (v(250.0, 215.0), v(620.0, 200.0));
+    for (rx, ry) in [(60.0f32, 45.0f32), (110.0, 85.0), (160.0, 125.0)] {
+        ellipse(t, d, rx, ry, 2.0, GRIS);
+    }
+    for (rx, ry) in [(60.0f32, 50.0f32), (110.0, 90.0)] {
+        ellipse(t, a, rx, ry, 2.0, GRIS);
+    }
+    if vent {
+        fleche(t, a - v(70.0, 0.0), d + v(70.0, 0.0), 4.0, BLEU);
+        for k in 0..6 {
+            let a0 = k as f32 * 60.0;
+            let pts: Vec<Vec2> = (0..=20)
+                .map(|i| {
+                    let s = i as f32 / 20.0;
+                    let (r, ang) = (160.0 - s * 100.0, (a0 + s * 120.0).to_radians());
+                    v(d.x + r * ang.cos() * 1.1, d.y - r * ang.sin() * 0.8)
+                })
+                .collect();
+            polyligne(t, &pts, 1.5, CIEL);
+            let f = (tm / 4.0 + k as f32 / 6.0).fract();
+            if let Some((p, u)) = le_long(&pts, f * longueur(&pts)) {
+                fleche(t, p - u * 12.0, p + u * 6.0, 3.0, BLEU);
+            }
+        }
+    }
+}
+
+fn d_vent_surface(t: &mut Toile) {
+    ligne(t, v(20.0, 380.0), v(800.0, 380.0), 3.0, HERBE);
+    for x in [150.0f32, 200.0, 250.0, 330.0] {
+        ligne(t, v(x, 380.0), v(x, 355.0), 3.0, TERRE);
+        t.disque(v(x, 345.0), 14.0, HERBE, 1.0);
+    }
+    rect(t, 380.0, 330.0, 430.0, 380.0, [0.75, 0.70, 0.65], 1.5, ENCRE);
+    for (y, l) in [(340.0f32, 40.0f32), (280.0, 75.0), (220.0, 105.0), (160.0, 125.0), (100.0, 135.0)] {
+        fleche(t, v(60.0, y), v(60.0 + l, y), 4.0, BLEU);
+    }
+    let mut prev = v(150.0, 320.0);
+    for i in 1..=24 {
+        let p = v(150.0 + i as f32 * 12.0, 320.0 + if i % 2 == 0 { -8.0 } else { 8.0 });
+        ligne(t, prev, p, 2.0, ORANGE);
+        prev = p;
+    }
+    let m = v(650.0, 300.0);
+    ligne(t, m + v(0.0, 80.0), m, 3.0, ENCRE);
+    forme(t, &[m + v(0.0, -10.0), m + v(70.0, -4.0), m + v(70.0, 4.0), m + v(0.0, 10.0)], ORANGE, 1.5, ENCRE);
+}
+
+fn d_humidite(t: &mut Toile) {
+    rect(t, 60.0, 60.0, 330.0, 300.0, AIR_CHAUD, 2.0, ENCRE);
+    rect(t, 490.0, 60.0, 760.0, 300.0, AIR_FROID, 2.0, ENCRE);
+    for i in 0..60usize {
+        t.disque(v(70.0 + ((i * 37) % 250) as f32, 70.0 + ((i * 53) % 220) as f32), 2.5, CIEL, 1.0);
+    }
+    for i in 0..25usize {
+        t.disque(v(500.0 + ((i * 37) % 250) as f32, 70.0 + ((i * 53) % 150) as f32), 2.5, CIEL, 1.0);
+    }
+    for i in 0..14usize {
+        t.disque(v(510.0 + i as f32 * 17.0, 270.0 + ((i * 7) % 3) as f32 * 6.0), 6.0, BLEU, 1.0);
+    }
+    fleche(t, v(350.0, 180.0), v(470.0, 180.0), 5.0, BLEU);
+}
+
+fn d_formation_nuage(t: &mut Toile, tm: f32) {
+    rect(t, 0.0, 380.0, 820.0, 420.0, HERBE, 0.0, ENCRE);
+    let s = v(720.0, 70.0);
+    for k in 0..8 {
+        ligne(t, sur(s, 34.0, k as f32 * 45.0), sur(s, 48.0, k as f32 * 45.0), 3.0, ORANGE);
+    }
+    t.disque(s, 28.0, JAUNE, 1.0);
+    tiret(t, v(20.0, 170.0), v(800.0, 170.0), 2.0, BLEU);
+    nuage(t, v(410.0, 112.0), 55.0);
+    // Une bulle d'air chaud monte et se refroidit (orange → bleu).
+    let f = (tm / 5.0).fract();
+    t.disque(v(410.0, 360.0 - f * 175.0), 22.0, [1.0 - 0.8 * f, 0.55, 0.15 + 0.7 * f], 1.0);
+    fleche(t, v(470.0, 330.0), v(470.0, 220.0), 3.0, GRIS);
+}
+
+fn d_soulevement(t: &mut Toile) {
+    for x in [273.0f32, 546.0] {
+        tiret(t, v(x, 30.0), v(x, 380.0), 1.0, PALE);
+    }
+    ligne(t, v(10.0, 360.0), v(810.0, 360.0), 3.0, HERBE);
+    // Convection.
+    t.disque(v(60.0, 60.0), 20.0, JAUNE, 1.0);
+    for k in 0..3 {
+        let x = 90.0 + k as f32 * 45.0;
+        let mut prev = v(x, 350.0);
+        for i in 1..=12 {
+            let p = v(x + 8.0 * (i as f32 * 0.8).sin(), 350.0 - i as f32 * 13.0);
+            ligne(t, prev, p, 2.5, ORANGE);
+            prev = p;
+        }
+        fleche(t, prev + v(0.0, 8.0), prev - v(0.0, 6.0), 2.5, ORANGE);
+    }
+    nuage(t, v(140.0, 150.0), 40.0);
+    // Relief.
+    forme(t, &[v(300.0, 360.0), v(410.0, 170.0), v(520.0, 360.0)], RELIEF, 2.0, TERRE);
+    polyligne(t, &[v(285.0, 330.0), v(340.0, 300.0), v(390.0, 200.0)], 3.0, BLEU);
+    fleche(t, v(380.0, 220.0), v(392.0, 196.0), 3.0, BLEU);
+    nuage(t, v(410.0, 140.0), 32.0);
+    // Front : l'air froid soulève l'air chaud.
+    forme(t, &[v(560.0, 360.0), v(800.0, 360.0), v(800.0, 220.0)], AIR_FROID, 2.0, BLEU);
+    fleche(t, v(600.0, 325.0), v(760.0, 200.0), 4.0, ROUGE);
+    nuage(t, v(720.0, 150.0), 38.0);
+}
+
+fn d_stabilite_air(t: &mut Toile) {
+    tiret(t, v(410.0, 30.0), v(410.0, 380.0), 1.0, PALE);
+    ligne(t, v(10.0, 370.0), v(400.0, 370.0), 3.0, HERBE);
+    ligne(t, v(420.0, 370.0), v(810.0, 370.0), 3.0, HERBE);
+    for y in [120.0f32, 160.0] {
+        rect(t, 40.0, y, 380.0, y + 22.0, [0.80, 0.82, 0.86], 1.0, GRIS);
+    }
+    bezier(t, v(200.0, 350.0), v(220.0, 200.0), v(250.0, 340.0), 3.0, BLEU, false);
+    fleche(t, v(246.0, 320.0), v(250.0, 342.0), 3.0, BLEU);
+    for (k, y) in [330.0f32, 280.0, 230.0, 180.0, 130.0].into_iter().enumerate() {
+        nuage(t, v(620.0 + (k % 2) as f32 * 15.0, y), 45.0 - k as f32 * 3.0);
+    }
+    fleche(t, v(520.0, 350.0), v(520.0, 80.0), 3.0, ROUGE);
+}
+
+fn d_etages(t: &mut Toile) {
+    rect(t, 0.0, 0.0, 820.0, 380.0, CIEL_CLAIR, 0.0, ENCRE);
+    rect(t, 0.0, 380.0, 820.0, 420.0, HERBE, 0.0, ENCRE);
+    for k in 0..4 {
+        let x0 = 220.0 + k as f32 * 80.0;
+        bezier(t, v(x0, 95.0), v(x0 + 30.0, 70.0), v(x0 + 70.0, 80.0), 2.0, BLANC, false);
+    }
+    rect(t, 200.0, 180.0, 540.0, 205.0, [0.85, 0.86, 0.90], 1.5, GRIS);
+    for x in [250.0f32, 360.0, 470.0] {
+        nuage(t, v(x, 300.0), 32.0);
+    }
+    rect(t, 200.0, 345.0, 540.0, 362.0, [0.80, 0.81, 0.85], 1.0, GRIS);
+    for (k, y) in [330.0f32, 280.0, 230.0, 180.0, 130.0].into_iter().enumerate() {
+        nuage(t, v(680.0 + (k % 2) as f32 * 10.0, y), 46.0 - k as f32 * 2.0);
+    }
+    forme(t, &[v(600.0, 100.0), v(780.0, 100.0), v(800.0, 70.0), v(580.0, 70.0)], BLANC, 2.0, GRIS);
+    ligne(t, v(100.0, 380.0), v(100.0, 40.0), 2.0, ENCRE);
+}
+
+fn d_cb(t: &mut Toile, tm: f32) {
+    rect(t, 0.0, 380.0, 820.0, 420.0, HERBE, 0.0, ENCRE);
+    for k in 0..30 {
+        let x = 320.0 + k as f32 * 7.0;
+        ligne(t, v(x, 335.0), v(x - 10.0, 380.0), 1.5, PLUIE);
+    }
+    for (k, y) in [300.0f32, 245.0, 190.0, 140.0].into_iter().enumerate() {
+        nuage(t, v(420.0 + (k % 2) as f32 * 12.0, y), 62.0 - k as f32 * 4.0);
+    }
+    forme(t, &[v(300.0, 110.0), v(560.0, 110.0), v(600.0, 70.0), v(260.0, 70.0)], BLANC, 2.0, GRIS);
+    fleche(t, v(400.0, 300.0), v(400.0, 150.0), 4.0, ROUGE);
+    fleche(t, v(470.0, 160.0), v(470.0, 310.0), 4.0, BLEU);
+    for i in 0..6 {
+        let p = v(350.0 + i as f32 * 25.0, 360.0 + (i % 2) as f32 * 10.0);
+        t.disque(p, 4.0, BLANC, 1.0);
+        t.cercle(p, 4.0, 1.0, GRIS, 1.0, false);
+    }
+    if (tm * 1.7).fract() < 0.18 {
+        polyligne(t, &[v(500.0, 300.0), v(485.0, 330.0), v(505.0, 335.0), v(488.0, 375.0)], 3.5, JAUNE);
+    }
+    let ch = pts_bezier(v(80.0, 400.0), v(170.0, 210.0), v(80.0, 20.0), 20);
+    for s in ch.windows(2) {
+        tiret(t, s[0], s[1], 2.0, VERT);
+    }
+    if let Some((p, u)) = le_long(&ch, (tm / 8.0).fract() * longueur(&ch)) {
+        avion_cap(t, p, 7.0, u, &[]);
+    }
+}
+
+fn d_front_carte(t: &mut Toile) {
+    papier(t);
+    let d = v(260.0, 150.0);
+    for (rx, ry) in [(70.0f32, 50.0f32), (130.0, 95.0)] {
+        ellipse(t, d, rx, ry, 1.5, GRIS);
+    }
+    // Front chaud : demi-cercles rouges du côté où il avance.
+    let chaud = pts_bezier(d, v(470.0, 200.0), v(660.0, 330.0), 24);
+    polyligne(t, &chaud, 4.0, ROUGE);
+    for k in (2..24).step_by(4) {
+        let n = (chaud[k + 1] - chaud[k]).normalize_or_zero();
+        t.disque(chaud[k] + v(n.y, -n.x) * 6.0, 9.0, ROUGE, 1.0);
+    }
+    // Front froid : triangles bleus du côté où il avance.
+    let froid = pts_bezier(d, v(230.0, 300.0), v(150.0, 400.0), 24);
+    polyligne(t, &froid, 4.0, BLEU);
+    for k in (2..24).step_by(4) {
+        let p = froid[k];
+        let n = (froid[k + 1] - p).normalize_or_zero();
+        forme(t, &[p - n * 9.0, p + n * 9.0, p + v(n.y, -n.x) * 12.0], BLEU, 0.0, ENCRE);
+    }
+}
+
+fn d_masses_air(t: &mut Toile) {
+    rect(t, 0.0, 0.0, 410.0, 420.0, AIR_FROID, 0.0, ENCRE);
+    rect(t, 410.0, 0.0, 820.0, 420.0, AIR_CHAUD, 0.0, ENCRE);
+    let mut prev = v(410.0, 0.0);
+    for i in 1..=42 {
+        let y = i as f32 * 10.0;
+        let p = v(410.0 + 15.0 * (y * 0.05).sin(), y);
+        ligne(t, prev, p, 4.0, ENCRE);
+        prev = p;
+    }
+    fleche(t, v(120.0, 210.0), v(330.0, 210.0), 6.0, BLEU);
+    fleche(t, v(700.0, 210.0), v(490.0, 210.0), 6.0, ROUGE);
+}
+
+fn d_front_chaud(t: &mut Toile) {
+    rect(t, 0.0, 0.0, 820.0, 400.0, AIR_CHAUD, 0.0, ENCRE);
+    let yf = |x: f32| 400.0 - (x - 100.0) * 0.3194;
+    forme(t, &[v(100.0, 400.0), v(820.0, 400.0), v(820.0, yf(820.0))], AIR_FROID, 0.0, ENCRE);
+    ligne(t, v(100.0, 400.0), v(820.0, yf(820.0)), 3.0, ROUGE);
+    rect(t, 0.0, 400.0, 820.0, 420.0, HERBE, 0.0, ENCRE);
+    forme(t, &[v(110.0, 250.0), v(330.0, 250.0), v(330.0, yf(330.0)), v(110.0, yf(110.0))], [0.45, 0.47, 0.52], 0.0, ENCRE);
+    forme(t, &[v(330.0, 232.0), v(560.0, 215.0), v(560.0, yf(560.0) - 10.0), v(330.0, yf(330.0) - 10.0)], [0.75, 0.77, 0.82], 0.0, ENCRE);
+    for k in 0..5 {
+        let x0 = 580.0 + k as f32 * 45.0;
+        bezier(t, v(x0, 110.0), v(x0 + 20.0, 90.0), v(x0 + 45.0, 96.0), 2.0, BLANC, false);
+    }
+    for k in 0..16 {
+        let x = 120.0 + k as f32 * 14.0;
+        ligne(t, v(x, yf(x) + 4.0), v(x - 6.0, 400.0), 1.5, PLUIE);
+    }
+    fleche(t, v(150.0, 330.0), v(560.0, 200.0), 4.0, ROUGE);
+    fleche(t, v(560.0, 150.0), v(660.0, 150.0), 4.0, ROUGE);
+    petit_avion(t, v(690.0, 330.0), 10.0, 0.0);
+}
+
+fn d_front_froid(t: &mut Toile) {
+    rect(t, 0.0, 0.0, 820.0, 400.0, AIR_CHAUD, 0.0, ENCRE);
+    let coin = [v(420.0, 400.0), v(400.0, 330.0), v(330.0, 250.0), v(220.0, 190.0), v(0.0, 170.0)];
+    let mut froid = vec![v(0.0, 400.0)];
+    froid.extend(coin);
+    forme(t, &froid, AIR_FROID, 0.0, ENCRE);
+    polyligne(t, &coin, 3.0, BLEU);
+    rect(t, 0.0, 400.0, 820.0, 420.0, HERBE, 0.0, ENCRE);
+    for k in 0..20 {
+        let x = 420.0 + k as f32 * 6.0;
+        ligne(t, v(x, 330.0), v(x - 8.0, 400.0), 1.5, PLUIE);
+    }
+    for (k, y) in [300.0f32, 245.0, 190.0, 140.0].into_iter().enumerate() {
+        nuage(t, v(470.0 + (k % 2) as f32 * 12.0, y), 52.0 - k as f32 * 4.0);
+    }
+    forme(t, &[v(370.0, 110.0), v(580.0, 110.0), v(610.0, 80.0), v(340.0, 80.0)], BLANC, 2.0, GRIS);
+    fleche(t, v(120.0, 300.0), v(330.0, 300.0), 6.0, BLEU);
+    fleche(t, v(440.0, 330.0), v(440.0, 160.0), 4.0, ROUGE);
+    nuage(t, v(140.0, 90.0), 22.0);
+}
+
+fn d_givrage(t: &mut Toile, tm: f32) {
+    let (c, l, aoa) = (v(560.0, 230.0), 700.0, 3.0);
+    forme(t, &profil_pts(c, l, aoa, 0.02), PALE, 2.5, ENCRE);
+    let (ba, _) = bords(c, l, aoa);
+    // Le givre s'accumule sur le bord d'attaque.
+    let k = (tm / 6.0).fract();
+    for i in 0..(k * 16.0) as usize {
+        let p = sur(ba + v(14.0, 0.0), 10.0 + (i / 8) as f32 * 8.0, 120.0 + (i % 8) as f32 * 15.0);
+        t.disque(p, 7.0, [0.85, 0.93, 1.0], 1.0);
+        t.cercle(p, 7.0, 1.2, CIEL, 1.0, false);
+    }
+    for j in 0..12 {
+        let y = 120.0 + (j % 6) as f32 * 40.0;
+        let x = (tm * 90.0 + j as f32 * 47.0) % 200.0;
+        t.disque(v(x, y), 3.5, BLEU, 1.0);
+    }
+    rect(t, 750.0, 60.0, 770.0, 180.0, BLANC, 2.0, ENCRE);
+    rect(t, 754.0, 130.0, 766.0, 176.0, ROUGE, 0.0, ENCRE);
+    t.disque(v(760.0, 190.0), 14.0, ROUGE, 1.0);
+    ligne(t, v(740.0, 130.0), v(780.0, 130.0), 2.0, BLEU);
+}
+
+fn d_turbulence(t: &mut Toile, tm: f32) {
+    rect(t, 0.0, 0.0, 820.0, 420.0, CIEL_CLAIR, 0.0, ENCRE);
+    forme(t, &[v(180.0, 400.0), v(330.0, 160.0), v(400.0, 230.0), v(450.0, 190.0), v(560.0, 400.0)], RELIEF, 2.0, TERRE);
+    rect(t, 0.0, 400.0, 820.0, 420.0, HERBE, 0.0, ENCRE);
+    for y in [110.0f32, 170.0, 230.0, 290.0] {
+        fleche(t, v(20.0, y), v(140.0, y), 3.0, BLEU);
+    }
+    // Onde sous le vent, nuage lenticulaire sur la crête, rotors en bas.
+    let mut prev = v(450.0, 140.0);
+    for i in 1..=60 {
+        let x = 450.0 + i as f32 * 6.0;
+        let p = v(x, 140.0 - 30.0 * ((x - 450.0) / 160.0 * std::f32::consts::TAU).sin());
+        ligne(t, prev, p, 2.0, BLEU);
+        prev = p;
+    }
+    let lent: Vec<Vec2> = (0..24)
+        .map(|i| {
+            let a = i as f32 / 24.0 * std::f32::consts::TAU;
+            v(490.0 + 70.0 * a.cos(), 90.0 + 14.0 * a.sin())
+        })
+        .collect();
+    forme(t, &lent, BLANC, 1.5, GRIS);
+    for c in [v(620.0, 340.0), v(760.0, 340.0)] {
+        t.cercle(c, 32.0, 2.5, ROUGE, 1.0, false);
+        let a = -tm * 3.0;
+        ligne(t, c - v(a.cos(), a.sin()) * 30.0, c + v(a.cos(), a.sin()) * 30.0, 2.0, ROUGE);
+        fleche(t, sur(c, 32.0, 100.0), sur(c, 32.0, 120.0), 2.5, ROUGE);
+    }
+}
+
+fn d_brouillard(t: &mut Toile) {
+    rect(t, 0.0, 0.0, 820.0, 420.0, [0.03, 0.04, 0.10], 0.0, ENCRE);
+    for k in 0..40usize {
+        t.disque(v(((k * 97) % 820) as f32, 10.0 + ((k * 53) % 200) as f32), 1.5, BLANC, 1.0);
+    }
+    t.disque(v(700.0, 70.0), 26.0, [0.95, 0.93, 0.80], 1.0);
+    forme(
+        t,
+        &[v(0.0, 300.0), v(150.0, 260.0), v(300.0, 330.0), v(520.0, 340.0), v(680.0, 280.0), v(820.0, 300.0), v(820.0, 420.0), v(0.0, 420.0)],
+        [0.10, 0.16, 0.08],
+        0.0,
+        ENCRE,
+    );
+    for x in [380.0f32, 420.0, 460.0, 500.0] {
+        t.disque(v(x, 355.0), 4.0, JAUNE, 1.0);
+    }
+    // Le sol perd sa chaleur vers le ciel clair.
+    for k in 0..5 {
+        let x = 120.0 + k as f32 * 140.0;
+        for i in 0..4 {
+            let y = 290.0 - i as f32 * 25.0;
+            ligne(t, v(x, y), v(x + 8.0, y - 14.0), 2.0, ORANGE);
+            ligne(t, v(x + 8.0, y - 14.0), v(x, y - 25.0), 2.0, ORANGE);
+        }
+    }
+    t.remplir(&[vec![v(0.0, 290.0), v(820.0, 290.0), v(820.0, 420.0), v(0.0, 420.0)]], [0.85, 0.87, 0.90], 0.75);
+}
+
+fn d_station(t: &mut Toile, tm: f32) {
+    rect(t, 0.0, 380.0, 820.0, 420.0, HERBE, 0.0, ENCRE);
+    // Mât : anémomètre à coupelles et girouette.
+    ligne(t, v(150.0, 380.0), v(150.0, 90.0), 4.0, ENCRE);
+    let c = v(150.0, 90.0);
+    for k in 0..3 {
+        let a = tm * 5.0 + k as f32 * std::f32::consts::TAU / 3.0;
+        let p = c + v(a.cos() * 40.0, a.sin() * 12.0);
+        ligne(t, c, p, 2.0, ENCRE);
+        t.disque(p, 7.0, ROUGE, 1.0);
+    }
+    ligne(t, v(150.0, 140.0), v(205.0, 140.0), 3.0, ENCRE);
+    forme(t, &[v(205.0, 130.0), v(225.0, 140.0), v(205.0, 150.0)], ENCRE, 0.0, ENCRE);
+    // Abri météo (température, humidité).
+    rect(t, 300.0, 250.0, 400.0, 320.0, BLANC, 2.0, ENCRE);
+    for k in 0..5 {
+        let y = 258.0 + k as f32 * 12.0;
+        ligne(t, v(305.0, y), v(395.0, y + 6.0), 1.5, GRIS);
+    }
+    ligne(t, v(320.0, 320.0), v(320.0, 380.0), 3.0, ENCRE);
+    ligne(t, v(380.0, 320.0), v(380.0, 380.0), 3.0, ENCRE);
+    // Célomètre : son faisceau mesure la base des nuages.
+    rect(t, 520.0, 350.0, 570.0, 380.0, METAL, 2.0, ENCRE);
+    tiret(t, v(545.0, 350.0), v(545.0, 130.0), 3.0, VERT);
+    nuage(t, v(560.0, 100.0), 45.0);
+    // Le message qui sort.
+    rect(t, 660.0, 220.0, 790.0, 320.0, BLANC, 2.0, ENCRE);
+    for k in 0..4 {
+        let y = 240.0 + k as f32 * 18.0;
+        ligne(t, v(672.0, y), v(780.0 - (k % 2) as f32 * 30.0, y), 2.0, GRIS);
+    }
+}
+
+/// Largeurs et couleurs des groupes du METAR d'exemple.
+const METAR_L: [f32; 7] = [80.0, 110.0, 110.0, 80.0, 110.0, 90.0, 90.0];
+const METAR_C: [C; 7] = [GRIS, GRIS, BLEU, VERT, CIEL, ORANGE, ROUGE];
+
+/// Centre (x) de chaque groupe du METAR.
+fn metar_centres() -> [f32; 7] {
+    let mut c = [0.0; 7];
+    let mut x = 30.0;
+    for i in 0..7 {
+        c[i] = x + METAR_L[i] / 2.0;
+        x += METAR_L[i] + 12.0;
+    }
+    c
+}
+
+fn d_metar(t: &mut Toile) {
+    let c = metar_centres();
+    for i in 0..7 {
+        rect(t, c[i] - METAR_L[i] / 2.0, 90.0, c[i] + METAR_L[i] / 2.0, 140.0, BLANC, 3.0, METAR_C[i]);
+        ligne(t, v(c[i], 140.0), v(c[i], if i % 2 == 0 { 172.0 } else { 222.0 }), 1.5, METAR_C[i]);
+    }
+}
+
+fn d_taf(t: &mut Toile) {
+    let y = 200.0;
+    let px = |h: f32| 60.0 + 700.0 * h / 24.0;
+    rect(t, px(0.0), y - 18.0, px(6.0), y + 18.0, [0.55, 0.85, 0.55], 1.5, ENCRE);
+    rect(t, px(6.0), y - 18.0, px(8.0), y + 18.0, [0.98, 0.80, 0.45], 1.5, ENCRE);
+    rect(t, px(8.0), y - 18.0, px(24.0), y + 18.0, AIR_FROID, 1.5, ENCRE);
+    for (a, b) in [(14.0f32, 16.0f32), (17.0, 18.5)] {
+        rect(t, px(a), y - 60.0, px(b), y - 24.0, [0.95, 0.60, 0.55], 1.5, ROUGE);
+    }
+    for h in (0..=24).step_by(3) {
+        let x = px(h as f32);
+        ligne(t, v(x, y + 18.0), v(x, y + 30.0), 2.0, ENCRE);
+    }
+}
+
+/// Barbule de vent : la hampe pointe d'où vient le vent ; une plume par 10 kt.
+fn barbule(t: &mut Toile, c: Vec2, provenance: f32, plumes: usize) {
+    let d = sur(Vec2::ZERO, 1.0, 90.0 - provenance);
+    let bout = c + d * 36.0;
+    ligne(t, c, bout, 2.0, ENCRE);
+    let n = v(-d.y, d.x);
+    for k in 0..plumes {
+        let p = bout - d * (k as f32 * 7.0);
+        ligne(t, p, p + n * 14.0 + d * 5.0, 2.0, ENCRE);
+    }
+    t.disque(c, 3.0, ENCRE, 1.0);
+}
+
+fn d_temsi(t: &mut Toile) {
+    tiret(t, v(410.0, 30.0), v(410.0, 390.0), 1.0, PALE);
+    rect(t, 20.0, 60.0, 395.0, 380.0, PAPIER, 1.5, ENCRE);
+    polyligne(t, &[v(20.0, 300.0), v(120.0, 250.0), v(180.0, 290.0), v(260.0, 220.0), v(395.0, 240.0)], 2.0, GRIS);
+    let zc = v(200.0, 160.0);
+    for i in 0..18 {
+        t.cercle(sur(zc, 70.0, i as f32 * 20.0), 10.0, 2.0, BLEU, 1.0, false);
+    }
+    let f = pts_bezier(v(60.0, 120.0), v(140.0, 200.0), v(120.0, 330.0), 16);
+    polyligne(t, &f, 3.0, BLEU);
+    for k in (2..16).step_by(4) {
+        let p = f[k];
+        let n = (f[k + 1] - p).normalize_or_zero();
+        forme(t, &[p - n * 8.0, p + n * 8.0, p + v(n.y, -n.x) * 10.0], BLEU, 0.0, ENCRE);
+    }
+    rect(t, 425.0, 60.0, 800.0, 380.0, PAPIER, 1.5, ENCRE);
+    for i in 0..4 {
+        for j in 0..3 {
+            barbule(t, v(480.0 + i as f32 * 95.0, 130.0 + j as f32 * 95.0), 240.0 + (i * 10 + j * 15) as f32, 1 + (i + j) % 3);
+        }
+    }
+}
+
+fn d_dossier(t: &mut Toile) {
+    for (k, col) in [GRIS, BLEU, VERT, ORANGE].into_iter().enumerate() {
+        let (x, y) = (40.0 + k as f32 * 18.0, 50.0 + k as f32 * 22.0);
+        rect(t, x, y, x + 200.0, y + 150.0, BLANC, 2.0, col);
+        for j in 0..4 {
+            let yl = y + 40.0 + j as f32 * 22.0;
+            ligne(t, v(x + 14.0, yl), v(x + 150.0, yl), 2.0, CLAIR);
+        }
+    }
+    let (a, b, d) = (v(400.0, 280.0), v(700.0, 120.0), v(760.0, 260.0));
+    tiret(t, a, b, 2.5, BLEU);
+    tiret(t, b, d, 2.0, ORANGE);
+    for (p, col) in [(a, VERT), (b, BLEU), (d, ORANGE)] {
+        t.disque(p, 10.0, col, 1.0);
+    }
+    for (k, col) in [VERT, ORANGE, BLEU].into_iter().enumerate() {
+        let x = 60.0 + k as f32 * 250.0;
+        rect(t, x, 340.0, x + 200.0, 390.0, col, 0.0, ENCRE);
+    }
+}
+
+fn d_sources(t: &mut Toile) {
+    rect(t, 70.0, 120.0, 270.0, 250.0, NOIR, 3.0, GRIS);
+    rect(t, 82.0, 132.0, 258.0, 238.0, CIEL_CLAIR, 0.0, ENCRE);
+    nuage(t, v(170.0, 180.0), 26.0);
+    forme(t, &[v(50.0, 250.0), v(290.0, 250.0), v(310.0, 275.0), v(30.0, 275.0)], METAL, 2.0, ENCRE);
+    rect(t, 380.0, 170.0, 440.0, 280.0, CLAIR, 2.0, ENCRE);
+    rect(t, 365.0, 130.0, 455.0, 170.0, CIEL, 2.0, ENCRE);
+    for k in 1..=3 {
+        arc(t, v(410.0, 125.0), k as f32 * 25.0, 30.0, 150.0, 2.0, BLEU);
+    }
+    horloge(t, v(650.0, 200.0), 85.0, 12.0, 50.0);
+    t.triangle(v(735.0, 115.0), 24.0, ORANGE, true);
 }

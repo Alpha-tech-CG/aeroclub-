@@ -163,6 +163,13 @@ fn slides_lecon(code: &str) -> Option<Vec<Slide>> {
         "inst-bord" => Some(slides_instruments()),
         "sys-electrique" => Some(slides_electrique()),
         "sys-moteur" => Some(slides_moteur()),
+        "pil-trajectoires" => Some(slides_trajectoires()),
+        "pil-virage" => Some(slides_virage()),
+        "pil-effets" => Some(slides_effets()),
+        "pil-decollage" => Some(slides_decollage()),
+        "pil-atterrissage" => Some(slides_atterrissage()),
+        "pil-aerodrome" => Some(slides_aerodrome()),
+        "pil-espace" => Some(slides_espace()),
         _ => None,
     }
 }
@@ -689,6 +696,328 @@ fn slides_moteur() -> Vec<Slide> {
             "À retenir",
             &["Moteur 4 temps · hélice = traction (pas fixe ou variable)", "Carburant : bon type, purge de l'eau, suivre la quantité", "Allumage double (magnétos) · richesse en altitude · réchauffage carbu", "Passe le quiz, puis suis ces paramètres en vol"],
             "À retenir : le moteur à pistons travaille en quatre temps, l'hélice fournit la traction. On veille au carburant, au bon type et à la purge de l'eau. L'allumage par magnétos rend le moteur indépendant de la batterie. On ajuste la richesse en altitude et on surveille le givrage carburateur. Passe le quiz, puis suis ces paramètres en vol. Bon vol !",
+        ),
+    ]
+}
+
+// ---------------------------------------------------------------------------
+// Phase 2 — Pilotage de base (plan du Manuel du pilote).
+// Contenu original, réécrit ; faits standard uniquement, rien n'est recopié.
+// ---------------------------------------------------------------------------
+
+/// « Palier, montée et descente » : les trajectoires dans le plan vertical.
+fn slides_trajectoires() -> Vec<Slide> {
+    vec![
+        diapo(
+            "Palier, montée et descente",
+            &["Choisir et tenir une trajectoire verticale", "Module : Pilotage de base · Phase 2"],
+            "Piloter de base, c'est d'abord choisir une trajectoire et la tenir. Voyons comment on vole en palier, en montée et en descente, avec deux outils : l'assiette et la puissance.",
+        ),
+        diapo(
+            "Assiette, incidence, trajectoire",
+            &["Assiette : l'angle du nez par rapport à l'horizon (on la voit)", "Incidence : l'angle de l'aile avec le vent relatif (on ne la voit pas)", "La trajectoire, c'est le chemin réellement suivi"],
+            "Trois notions à ne pas confondre. L'assiette, c'est l'angle du nez par rapport à l'horizon : on la voit au pare-brise. L'incidence, c'est l'angle de l'aile avec le vent relatif : on ne la voit pas, mais c'est elle qui fait la portance. La trajectoire, enfin, c'est le chemin réellement suivi par l'avion.",
+        ),
+        diapo(
+            "Incidence et vitesse vont de pair",
+            &["À une incidence correspond une vitesse de vol stabilisée", "Tirer sur le manche → plus d'incidence → on ralentit", "L'assiette (la profondeur) règle donc la vitesse"],
+            "En vol stabilisé, à chaque incidence correspond une vitesse. Si je tire sur le manche, l'incidence augmente et l'avion ralentit ; si je pousse, il accélère. Autrement dit, c'est l'assiette, commandée à la profondeur, qui règle la vitesse.",
+        ),
+        diapo(
+            "Les forces en présence",
+            &["Portance, poids, traction (moteur), traînée", "En vol stabilisé, tout s'équilibre", "La puissance gère surtout la trajectoire (monter / descendre)"],
+            "Quatre forces agissent : la portance, le poids, la traction du moteur et la traînée. En vol stabilisé, elles s'équilibrent. Retiens une idée simple pour débuter : l'assiette règle la vitesse, et la puissance règle la trajectoire, c'est-à-dire la tendance à monter ou à descendre.",
+        ),
+        diapo(
+            "Le vol en palier",
+            &["Garder l'altitude : assiette de palier + puissance de croisière", "Trop haut / trop bas : petite correction d'assiette", "On affine, puis on trime pour ne plus forcer"],
+            "En palier, on garde l'altitude. On affiche l'assiette de palier et la puissance de croisière. Si l'avion monte ou descend un peu, on corrige par une petite action d'assiette, on vérifie à l'altimètre et au variomètre, puis on trime pour tenir sans effort.",
+        ),
+        diapo(
+            "Le vol en montée",
+            &["Afficher la puissance de montée et l'assiette à cabrer", "La vitesse se stabilise à la vitesse de montée recommandée", "Surveiller la température moteur ; dégager la vue devant"],
+            "Pour monter, on affiche la puissance de montée et une assiette à cabrer. La vitesse se stabilise à la vitesse de montée du manuel, celle qui offre le meilleur compromis. On surveille la température moteur, car on monte à basse vitesse, et on pense à dégager régulièrement la vue devant, que le nez haut masque.",
+        ),
+        diapo(
+            "Le vol en descente",
+            &["Réduire la puissance et afficher l'assiette à piquer", "Tenir la vitesse voulue à la profondeur", "Moteur au ralenti : attention au refroidissement et au givrage carbu"],
+            "Pour descendre, on réduit la puissance et on affiche une assiette à piquer, en tenant la vitesse voulue à la profondeur. Moteur très réduit, on surveille le refroidissement du moteur et le risque de givrage carburateur, et on remet un peu de gaz de temps en temps.",
+        ),
+        diapo(
+            "Le vol plané",
+            &["Moteur réduit ou en panne : l'avion descend en planant", "La finesse = distance parcourue pour une hauteur perdue", "Il existe une vitesse de finesse maximale : à connaître par cœur"],
+            "Moteur réduit ou en panne, l'avion descend en planant. Sa finesse, c'est la distance qu'il parcourt pour une hauteur perdue. Il existe une vitesse de finesse maximale, celle qui permet d'aller le plus loin : on la connaît par cœur, car c'est elle qu'on adopte en cas de panne moteur.",
+        ),
+        diapo(
+            "À retenir",
+            &["Assiette → vitesse · Puissance → trajectoire (débutant)", "Palier : altitude · Montée : Vy · Descente : vitesse tenue", "Panne : vitesse de finesse max", "Passe le quiz, puis enchaîne palier-montée-descente en vol"],
+            "À retenir, pour débuter : l'assiette règle la vitesse, la puissance règle la trajectoire. En palier on tient l'altitude, en montée la vitesse de montée, en descente la vitesse choisie. En cas de panne, on vise la vitesse de finesse maximale. Passe le quiz, puis enchaîne palier, montée et descente en vol. Bon vol !",
+        ),
+    ]
+}
+
+/// « Le virage » : trajectoires dans le plan horizontal.
+fn slides_virage() -> Vec<Slide> {
+    vec![
+        diapo(
+            "Le virage",
+            &["Tourner, c'est incliner l'avion", "Module : Pilotage de base · Phase 2"],
+            "Pour changer de direction, on ne pousse pas simplement sur le palonnier : on incline l'avion. Voyons pourquoi, et ce que coûte un virage en portance et en vitesse.",
+        ),
+        diapo(
+            "Incliner pour tourner",
+            &["Incliné, une partie de la portance tire vers l'intérieur", "Cette composante fait tourner la trajectoire", "Ailerons pour incliner, palonnier pour rester symétrique"],
+            "Quand l'avion est incliné, la portance n'est plus tout à fait verticale : une partie tire vers l'intérieur du virage et courbe la trajectoire. On incline aux ailerons et on accompagne au palonnier pour garder le vol symétrique, bille au centre.",
+        ),
+        diapo(
+            "Tenir le virage",
+            &["Incliné, la portance verticale diminue → tendance à descendre", "On compense en tirant un peu (plus d'incidence)", "Plus le virage est serré, plus il faut tirer"],
+            "En inclinant, la part de portance qui soutient le poids diminue : l'avion a tendance à descendre. On compense en tirant légèrement sur le manche pour augmenter la portance. Plus le virage est serré, plus il faut tirer, et plus l'aile travaille.",
+        ),
+        diapo(
+            "Rayon et vitesse",
+            &["À inclinaison donnée, plus on va vite, plus le virage est large", "Pour tourner court : ralentir et/ou incliner davantage", "On adapte selon la place disponible"],
+            "Le rayon du virage dépend de la vitesse et de l'inclinaison. À inclinaison donnée, plus on vole vite, plus le virage est large. Pour tourner court, on ralentit ou on incline davantage. On choisit selon la place disponible, par exemple dans un circuit d'aérodrome.",
+        ),
+        diapo(
+            "Facteur de charge en virage",
+            &["L'aile porte plus que le poids : le facteur de charge monte", "À 60° d'inclinaison, environ 2 g", "Occupants et structure pèsent d'autant plus lourd"],
+            "Puisqu'on tire pour tenir le virage, l'aile porte plus que le poids : le facteur de charge augmente avec l'inclinaison. À soixante degrés, il atteint environ deux g. Les occupants et la structure pèsent alors le double. On reste donc raisonnable, surtout près du sol.",
+        ),
+        diapo(
+            "Le piège : décrochage en virage",
+            &["Qui dit plus de facteur de charge dit vitesse de décrochage plus haute", "Virage serré + basse vitesse = décrochage possible", "D'où les marges de vitesse en circuit et en finale"],
+            "Conséquence directe : comme l'aile travaille plus, la vitesse à laquelle elle décroche augmente en virage. Un virage serré à basse vitesse, typiquement en finale, peut donc faire décrocher l'avion. C'est pourquoi on garde des marges de vitesse en circuit et en approche, et qu'on évite les virages trop inclinés près du sol.",
+        ),
+        diapo(
+            "Symétrie du virage",
+            &["Bille au centre : virage efficace et sûr", "Bille vers l'extérieur : dérapage · vers l'intérieur : glissade", "Un virage mal symétrique dégrade les performances et la sécurité"],
+            "La bille indique la symétrie du virage. Bille au centre, le virage est efficace et sûr. Si elle part vers l'extérieur, l'avion dérape ; vers l'intérieur, il glisse. Un virage mal symétrique dégrade les performances et, à basse vitesse, augmente le risque de départ en vrille. On garde donc toujours la bille au centre.",
+        ),
+        diapo(
+            "À retenir",
+            &["On incline pour tourner ; on tire pour tenir le virage", "Inclinaison ↑ → facteur de charge ↑ → vitesse de décrochage ↑", "Bille au centre, inclinaison raisonnable près du sol", "Passe le quiz, puis enchaîne des virages symétriques"],
+            "À retenir : on tourne en inclinant, et on tient le virage en tirant. Plus on incline, plus l'aile travaille et plus la vitesse de décrochage monte. On garde la bille au centre et une inclinaison raisonnable près du sol. Passe le quiz, puis enchaîne des virages bien symétriques. Bon vol !",
+        ),
+    ]
+}
+
+/// « Effets secondaires et effets moteur » : lacet inverse, effet dièdre, couples.
+fn slides_effets() -> Vec<Slide> {
+    vec![
+        diapo(
+            "Effets secondaires et effets moteur",
+            &["Pourquoi l'avion part parfois « de travers »", "Module : Pilotage de base · Phase 2"],
+            "Les gouvernes et le moteur ont des effets utiles… et des effets secondaires qui font partir l'avion de travers. Les connaître, c'est anticiper au lieu de subir.",
+        ),
+        diapo(
+            "Le lacet inverse",
+            &["En roulant, l'aile qui monte traîne plus que l'autre", "Le nez part du côté opposé au virage", "On corrige avec un peu de palonnier du côté du virage"],
+            "Quand on braque les ailerons, l'aile qui monte gagne de la portance mais aussi de la traînée : elle freine davantage, et le nez part du côté opposé au virage. C'est le lacet inverse. On le corrige en mettant un peu de palonnier du côté du virage, en même temps que les ailerons.",
+        ),
+        diapo(
+            "Le roulis induit par le lacet",
+            &["Un coup de palonnier fait aussi un peu rouler l'avion", "L'aile qui avance plus vite porte un peu plus", "Les gouvernes se parlent : d'où la coordination"],
+            "À l'inverse, agir au palonnier provoque un peu de roulis : l'aile qui avance plus vite porte davantage et se soulève. Les gouvernes interagissent, c'est pourquoi on coordonne manche et palonnier plutôt que de les actionner séparément.",
+        ),
+        diapo(
+            "Stabilité de route et effet dièdre",
+            &["La dérive ramène le nez dans le vent : stabilité de route (girouette)", "Les ailes en dièdre tendent à remettre l'avion à plat", "L'avion est conçu pour revenir seul vers le vol stabilisé"],
+            "L'avion est fait pour être stable. La dérive agit comme une girouette : elle ramène le nez face au vent relatif, c'est la stabilité de route. Les ailes légèrement relevées, en dièdre, tendent à remettre l'avion à plat après une inclinaison. Grâce à cela, il revient de lui-même vers le vol stabilisé.",
+        ),
+        diapo(
+            "Les effets moteur",
+            &["À forte puissance et basse vitesse, le moteur fait partir le nez de côté", "Souffle de l'hélice sur la dérive, couple de renversement…", "Surtout sensible au décollage et en montée"],
+            "Le moteur a aussi ses effets. À forte puissance et basse vitesse, l'hélice souffle de l'air en spirale qui frappe la dérive, et d'autres couples s'ajoutent : l'avion a tendance à partir d'un côté. C'est très net au décollage et en montée, quand la puissance est forte et la vitesse faible.",
+        ),
+        diapo(
+            "Corriger les effets moteur",
+            &["On anticipe au palonnier pour garder l'axe et la symétrie", "Plus de puissance → plus de correction ; l'inverse aussi", "Le pied devient un réflexe au décollage"],
+            "On corrige les effets moteur au palonnier, en anticipant : du pied pour garder l'axe au décollage et la symétrie en montée. Quand la puissance change, la correction change aussi. Avec l'habitude, le pied devient un réflexe à chaque variation de puissance.",
+        ),
+        diapo(
+            "À retenir",
+            &["Lacet inverse : palonnier du côté du virage", "L'avion est stable (girouette + dièdre) : il revient seul", "Effets moteur forts à basse vitesse / forte puissance → du pied", "Passe le quiz, puis ressens ces effets en vol"],
+            "À retenir : le lacet inverse se corrige au palonnier du côté du virage. L'avion est naturellement stable et revient seul vers le vol stabilisé. Les effets moteur, forts à basse vitesse et forte puissance, se corrigent au pied. Passe le quiz, puis ressens ces effets en vol. Bon vol !",
+        ),
+    ]
+}
+
+/// « Le décollage » : alignement, puissance, rotation, montée initiale.
+fn slides_decollage() -> Vec<Slide> {
+    vec![
+        diapo(
+            "Le décollage",
+            &["Accélérer, décoller, monter en sécurité", "Module : Pilotage de base · Phase 2"],
+            "Le décollage enchaîne quelques secondes bien remplies : s'aligner, mettre la puissance, tenir l'axe, faire décoller l'avion, puis monter en sécurité. Déroulons-le dans l'ordre.",
+        ),
+        diapo(
+            "L'alignement",
+            &["Aligner l'avion dans l'axe de la piste", "Vérifier la piste libre et le cap au compas", "Roulette avant droite, pieds prêts à corriger"],
+            "On s'aligne dans l'axe de la piste, après avoir vérifié qu'elle est libre et que le cap au compas correspond bien à la piste en service. La roulette avant est droite, les pieds sont prêts à corriger la direction.",
+        ),
+        diapo(
+            "La mise en puissance",
+            &["Afficher la pleine puissance progressivement", "Contrôler les paramètres moteur « dans le vert »", "Garder l'axe au palonnier (effets moteur)"],
+            "On affiche la pleine puissance, sans brutalité. On vérifie d'un coup d'œil que les paramètres moteur sont dans le vert et que la puissance est bien là. Dès cet instant, les effets moteur poussent le nez de côté : on garde l'axe au palonnier.",
+        ),
+        diapo(
+            "Tenir l'axe à l'accélération",
+            &["L'avion accélère : la direction s'affine au palonnier", "Regard loin devant, sur l'axe de piste", "Les commandes deviennent de plus en plus efficaces"],
+            "Pendant l'accélération, on tient l'axe au palonnier, le regard porté loin devant sur l'axe de piste plutôt que sur le nez. À mesure que la vitesse monte, les gouvernes deviennent plus efficaces et la tenue d'axe plus facile.",
+        ),
+        diapo(
+            "La rotation",
+            &["À la vitesse de rotation, on tire doucement : le nez monte", "L'avion quitte le sol à l'assiette de montée", "Ni trop tôt (il retombe), ni trop tard"],
+            "À la vitesse de rotation, donnée par le manuel, on tire doucement sur le manche : le nez monte et l'avion quitte le sol. On affiche l'assiette de montée. Ni trop tôt, sinon il s'arrache sans voler vraiment, ni trop tard.",
+        ),
+        diapo(
+            "La montée initiale",
+            &["Stabiliser la vitesse de montée de sécurité", "Garder l'axe et la symétrie (bille au centre)", "Monter avant de penser aux volets et à la suite"],
+            "Une fois en l'air, on stabilise la vitesse de montée de sécurité, celle qui garantit une bonne marge et une pente sûre. On garde l'axe et la symétrie, bille au centre. On monte d'abord, on s'éloigne du sol, avant de rentrer les volets s'il y en a et de penser à la suite du vol.",
+        ),
+        diapo(
+            "Ce qui dégrade les performances",
+            &["Avion lourd, piste courte, en pente ou molle", "Altitude et forte température (air peu dense)", "Vent arrière ou nul : distance de décollage plus longue"],
+            "La distance de décollage dépend de nombreux facteurs. Un avion lourd, une piste courte, en pente ou à surface molle l'allongent. L'altitude et une température élevée, qui raréfient l'air, aussi. Un vent de face aide, un vent arrière pénalise. On vérifie ces performances avant de partir, pas une fois lancé.",
+        ),
+        diapo(
+            "À retenir",
+            &["Aligner · pleine puissance · tenir l'axe · rotation à Vr · monter", "Du pied pour contrer les effets moteur", "Vérifier les performances (masse, piste, densité, vent) avant", "Passe le quiz, puis décompose un décollage étape par étape"],
+            "À retenir : on s'aligne, on met la pleine puissance, on tient l'axe au palonnier, on effectue la rotation à la bonne vitesse, puis on monte à la vitesse de sécurité. On anticipe les performances selon la masse, la piste, l'air et le vent. Passe le quiz, puis décompose un décollage étape par étape. Bon vol !",
+        ),
+    ]
+}
+
+/// « L'approche et l'atterrissage » : pente, plan, arrondi, vent de travers.
+fn slides_atterrissage() -> Vec<Slide> {
+    vec![
+        diapo(
+            "L'approche et l'atterrissage",
+            &["Rejoindre le sol en douceur, au bon endroit", "Module : Pilotage de base · Phase 2"],
+            "Atterrir, c'est amener l'avion vers le sol selon un plan régulier, puis le poser en douceur au bon endroit, à la bonne vitesse. Voyons l'approche finale, puis l'arrondi.",
+        ),
+        diapo(
+            "La pente d'approche",
+            &["Une descente régulière vers le point d'aboutissement (environ 3°, soit 5 %)", "Vitesse d'approche stabilisée, un peu au-dessus du décrochage", "Objectif : un plan stable, ni trop haut ni trop bas"],
+            "On suit une pente de descente régulière vers le point visé, de l'ordre de trois degrés, soit environ cinq pour cent. On tient une vitesse d'approche stabilisée, avec une marge au-dessus du décrochage. Le but est un plan stable : on arrive toujours au même endroit, ni trop haut ni trop bas.",
+        ),
+        diapo(
+            "Corriger le plan",
+            &["Trop bas / point qui « monte » : un peu de puissance", "Trop haut / point qui « descend » : réduire", "Assiette pour la vitesse, puissance pour le plan"],
+            "Si le point d'aboutissement semble monter dans le pare-brise, on est trop bas : on remet un peu de puissance. S'il descend, on est trop haut : on réduit. On garde l'idée des trajectoires : l'assiette tient la vitesse, la puissance ajuste le plan.",
+        ),
+        diapo(
+            "L'axe et le vent de travers",
+            &["Rester dans l'axe de piste malgré le vent", "On affiche un cap décalé (crabe) pour ne pas dériver", "Juste avant le poser, on remet l'avion dans l'axe (décrabe)"],
+            "On reste dans l'axe de la piste malgré le vent. Par vent de travers, on affiche un léger cap décalé, le crabe, pour compenser la dérive tout en suivant l'axe. Juste avant le poser, on remet l'avion dans l'axe avec le palonnier, c'est le décrabe, pour toucher les roues droites.",
+        ),
+        diapo(
+            "L'arrondi",
+            &["Près du sol, on casse progressivement la descente", "La puissance est réduite ; l'avion décélère", "On tient les roues en l'air jusqu'au contact en douceur"],
+            "À quelques mètres du sol, on commence l'arrondi : on tire progressivement pour casser la descente et amener l'avion presque parallèle au sol. La puissance est réduite, l'avion décélère et s'enfonce doucement. On continue de tenir les roues en l'air jusqu'au contact en douceur, à faible vitesse.",
+        ),
+        diapo(
+            "L'effet de sol",
+            &["Tout près du sol, la traînée induite diminue : l'avion « flotte »", "Il faut parfois attendre un peu avant le poser", "On ne force pas l'avion au sol : on le laisse décélérer"],
+            "Pendant l'arrondi, tout près du sol, l'effet de sol réduit la traînée induite : l'avion a tendance à flotter. On accepte d'attendre un peu plutôt que de forcer les roues au sol. On laisse l'avion décélérer et se poser de lui-même, manche qui continue de venir vers soi.",
+        ),
+        diapo(
+            "Remise de gaz et vent",
+            &["Approche non stabilisée ou piste non dégagée → remise de gaz", "Pleine puissance, on arrête de descendre, on remonte en sécurité", "Gradient / cisaillement de vent : garder de la marge de vitesse"],
+            "Si l'approche n'est pas stabilisée ou la piste pas sûre, on n'insiste pas : on remet pleine puissance et on repart en montée, c'est la remise de gaz, une manœuvre normale. Attention aussi au gradient de vent près du sol, qui peut faire chuter brutalement la vitesse : on garde une marge, surtout par vent fort.",
+        ),
+        diapo(
+            "À retenir",
+            &["Plan stable (~3°), vitesse d'approche tenue", "Assiette → vitesse · puissance → plan · décrabe avant le poser", "Arrondi en douceur, effet de sol, remise de gaz sans hésiter", "Passe le quiz, puis travaille des approches stabilisées"],
+            "À retenir : on vise un plan stable d'environ trois degrés, à vitesse d'approche tenue. L'assiette règle la vitesse, la puissance le plan, et on décrabe avant le poser. L'arrondi se fait en douceur, en tenant compte de l'effet de sol, et on n'hésite jamais à remettre les gaz. Passe le quiz, puis travaille des approches stabilisées. Bon vol !",
+        ),
+    ]
+}
+
+/// « L'aérodrome et le circuit de piste » : terrain, circuit, intégration, PAPI.
+fn slides_aerodrome() -> Vec<Slide> {
+    vec![
+        diapo(
+            "L'aérodrome et le circuit de piste",
+            &["S'organiser autour du terrain, en sécurité", "Module : Pilotage de base · Phase 2"],
+            "Autour d'un aérodrome, les avions suivent un chemin convenu pour se voir et s'éviter : le circuit de piste. Voyons l'organisation du terrain, le circuit, et comment s'y intégrer.",
+        ),
+        diapo(
+            "Contrôlé ou non contrôlé",
+            &["Aérodrome contrôlé : une tour donne des clairances (on obéit)", "Non contrôlé : pas de contrôle ; parfois un AFIS informe", "Sans contrôle, chacun s'auto-informe à la radio"],
+            "Un aérodrome peut être contrôlé : une tour délivre des clairances qu'on respecte. Ou non contrôlé : il n'y a pas de contrôle, parfois seulement un service d'information, l'AFIS, qui renseigne sans donner d'ordre. Sans contrôle, chaque pilote annonce ses intentions à la radio et se tient informé des autres.",
+        ),
+        diapo(
+            "La piste et le QFU",
+            &["La piste porte un numéro = son orientation magnétique (au 10°)", "On décolle et atterrit face au vent autant que possible", "Le QFU, c'est la piste en service"],
+            "Chaque piste porte un numéro qui donne son orientation magnétique arrondie, par exemple zéro quatre pour quarante degrés. On décolle et on atterrit face au vent autant que possible. La piste en service du moment, c'est le QFU : on le détermine par l'ATIS, la radio ou la manche à air.",
+        ),
+        diapo(
+            "Le circuit de piste",
+            &["Un rectangle à hauteur convenue autour de la piste", "Vent arrière (parallèle, sens inverse), étape de base, finale", "Sens le plus souvent à gauche, sauf indication contraire"],
+            "Le circuit de piste est un rectangle parcouru à une hauteur convenue autour de la piste. Après la montée, on rejoint la vent arrière, parallèle à la piste en sens inverse de l'atterrissage, puis on tourne en étape de base, puis en finale dans l'axe. Le tour se fait le plus souvent par la gauche, sauf consigne contraire au terrain.",
+        ),
+        diapo(
+            "S'intégrer",
+            &["Écouter et annoncer sa position bien avant d'arriver", "Rejoindre le circuit à la bonne hauteur, sans couper les autres", "Voir et être vu : on regarde dehors en priorité"],
+            "Pour s'intégrer, on écoute la fréquence et on annonce sa position bien avant d'arriver. On rejoint le circuit à la hauteur prévue, sans couper la trajectoire des autres, en s'insérant proprement, souvent par la vent arrière. La priorité reste de voir et d'être vu : on regarde dehors.",
+        ),
+        diapo(
+            "Les PAPI : suivre le plan",
+            &["Des feux au bord de la piste montrent si on est sur le plan", "Deux blancs + deux rouges = sur le plan", "Plus de blanc = trop haut · plus de rouge = trop bas"],
+            "Beaucoup de pistes ont des feux d'aide au plan, les PAPI. Deux feux blancs et deux rouges veulent dire : vous êtes sur le plan. Trop de blanc, vous êtes trop haut ; trop de rouge, vous êtes trop bas, et tout rouge, dangereusement bas. C'est une confirmation visuelle commode du plan d'approche.",
+        ),
+        diapo(
+            "Cartes et signaux",
+            &["La carte VAC décrit le terrain : pistes, circuits, fréquences, consignes", "On la prépare avant le vol et on la suit", "Des signaux au sol et visuels complètent la radio"],
+            "Chaque terrain a une carte d'aérodrome, la VAC, qui décrit les pistes, les circuits, les fréquences et les consignes particulières. On l'étudie avant le vol et on la respecte. Des signaux au sol, comme l'aire à signaux, et des signaux visuels complètent la radio, utile notamment en cas de panne radio.",
+        ),
+        diapo(
+            "À retenir",
+            &["Contrôlé = clairances · non contrôlé = auto-information", "Circuit : vent arrière, base, finale, à la bonne hauteur", "PAPI : deux blancs deux rouges = sur le plan · carte VAC avant le vol", "Passe le quiz, puis vole un tour de piste complet"],
+            "À retenir : un aérodrome contrôlé donne des clairances, un terrain non contrôlé fonctionne à l'auto-information. Le circuit enchaîne vent arrière, base et finale à la bonne hauteur. Les PAPI confirment le plan, et la carte VAC se prépare avant le vol. Passe le quiz, puis vole un tour de piste complet. Bon vol !",
+        ),
+    ]
+}
+
+/// « L'espace aérien et les règles de l'air » : classes, services, priorités.
+fn slides_espace() -> Vec<Slide> {
+    vec![
+        diapo(
+            "L'espace aérien et les règles de l'air",
+            &["Savoir où l'on vole et quelles règles s'appliquent", "Module : Pilotage de base · Phase 2"],
+            "Le ciel est organisé en espaces, avec des règles qui permettent à tous de voler sans se gêner ni se heurter. Voyons les grandes idées utiles au pilote VFR.",
+        ),
+        diapo(
+            "VFR et VMC",
+            &["VFR : voler à vue, en se guidant sur le sol et l'horizon", "Possible seulement en conditions de vol à vue (VMC)", "On respecte des minima de visibilité et d'éloignement des nuages"],
+            "Le vol à vue, ou VFR, consiste à se guider en regardant dehors, le sol et l'horizon. Il n'est possible qu'en conditions de vol à vue, les VMC : une visibilité suffisante et une distance par rapport aux nuages. En dessous de ces minima, le vol à vue n'est plus autorisé.",
+        ),
+        diapo(
+            "Les classes d'espace",
+            &["L'espace est découpé en classes (de A à G)", "Chaque classe fixe qui contrôle et ce qu'il faut pour entrer", "En bas, de l'espace peu contraint ; près des grands aéroports, plus contrôlé"],
+            "L'espace aérien est découpé en classes, désignées par des lettres. Chaque classe précise si le vol à vue y est admis, s'il faut une clairance pour entrer et quels services sont rendus. Loin des grands aéroports, l'espace est peu contraint ; à l'approche des plateformes importantes, il devient contrôlé et demande un contact radio.",
+        ),
+        diapo(
+            "Les services rendus",
+            &["Service de contrôle : il sépare et donne des clairances", "Service d'information de vol : il renseigne (trafic, météo)", "Service d'alerte : il déclenche les secours si besoin"],
+            "Trois services peuvent vous assister. Le service de contrôle sépare les avions et délivre des clairances. Le service d'information de vol renseigne sur le trafic connu et la météo, sans séparer. Le service d'alerte prévient les secours si un avion est en difficulté ou ne donne plus de nouvelles.",
+        ),
+        diapo(
+            "Les hauteurs minimales de survol",
+            &["On ne descend pas n'importe où : des hauteurs minimales protègent le sol", "Plus haut au-dessus des villes et des rassemblements", "Toujours pouvoir se poser sans danger pour les tiers"],
+            "Pour protéger les personnes au sol, on respecte des hauteurs minimales de survol, plus élevées au-dessus des agglomérations et des rassemblements de personnes. L'idée générale : voler assez haut pour pouvoir, en cas de panne, se poser sans mettre en danger les gens au sol.",
+        ),
+        diapo(
+            "Voir et éviter",
+            &["La prévention des collisions repose d'abord sur le regard", "Des règles de priorité disent qui s'écarte", "En cas de rapprochement de face, chacun dégage par la droite"],
+            "La prévention des collisions repose d'abord sur le fait de voir et d'éviter : on regarde dehors en permanence. Des règles de priorité désignent qui doit s'écarter. Par exemple, deux avions qui se rapprochent de face dégagent chacun vers la droite. La radio aide, mais ne remplace pas la surveillance visuelle.",
+        ),
+        diapo(
+            "À retenir",
+            &["VFR seulement en VMC (visibilité, éloignement des nuages)", "Espace en classes : savoir où l'on entre et ce qu'il faut", "Services : contrôle, information, alerte · voir et éviter", "Passe le quiz, puis repère les espaces sur ta carte"],
+            "À retenir : le vol à vue n'est possible qu'en conditions VMC. L'espace est découpé en classes qui fixent les conditions d'entrée et les services. On distingue le contrôle, l'information et l'alerte, et l'on applique toujours le principe voir et éviter. Passe le quiz, puis repère les espaces sur ta carte. Bon vol !",
         ),
     ]
 }

@@ -178,6 +178,13 @@ fn slides_lecon(code: &str) -> Option<Vec<Slide>> {
         "meteo-nuages" => Some(slides_nuages()),
         "meteo-fronts" => Some(slides_fronts()),
         "meteo-info" => Some(slides_meteo_info()),
+        "av-decrochage" => Some(slides_av_decrochage()),
+        "av-performances" => Some(slides_av_performances()),
+        "av-centrage" => Some(slides_av_centrage()),
+        "av-moteur-reduit" => Some(slides_av_moteur_reduit()),
+        "av-situations" => Some(slides_av_situations()),
+        "av-urgences" => Some(slides_av_urgences()),
+        "av-securite" => Some(slides_av_securite()),
         _ => None,
     }
 }
@@ -1394,6 +1401,313 @@ fn slides_meteo_info() -> Vec<Slide> {
             "À retenir",
             &["METAR : observé · TAF : prévu · TEMSI/WINTEM : vue d'ensemble", "Dossier météo complet + terrain de dégagement", "Vérifier l'heure ; décider : partir, reporter, adapter", "Passe le quiz, puis décode un vrai METAR"],
             "À retenir : le METAR observe, le TAF prévoit, les cartes TEMSI et WINTEM donnent la vue d'ensemble. On constitue un dossier météo complet, avec un dégagement, on vérifie l'heure des messages, et l'on décide : partir, reporter ou adapter. Passe le quiz, puis entraîne-toi à décoder un vrai METAR. Bon vol !",
+        ),
+    ]
+}
+
+// ---------------------------------------------------------------------------
+// Phase 4 — Pilotage avancé (plan du Manuel du pilote).
+// Contenu original, réécrit ; faits standard uniquement, rien n'est recopié.
+// ---------------------------------------------------------------------------
+
+/// « Décrochage et hypersustentation » : reconnaître, sortir, les volets.
+fn slides_av_decrochage() -> Vec<Slide> {
+    vec![
+        diapo(
+            "Décrochage et hypersustentation",
+            &["Reconnaître le décrochage, en sortir, voler lentement en sécurité", "Module : Pilotage avancé · Phase 4"],
+            "Nous approfondissons le décrochage : comment le reconnaître, comment en sortir sans perdre de hauteur inutilement, et comment les volets permettent de voler lentement en sécurité.",
+        ),
+        diapo(
+            "Rappel : d'où vient le décrochage",
+            &["Il survient quand on dépasse l'incidence critique", "L'air décolle de l'aile, la portance s'effondre", "C'est une affaire d'incidence, pas seulement de vitesse"],
+            "Rappelons l'essentiel : le décrochage survient quand on dépasse l'incidence critique. L'air n'arrive plus à suivre le dessus de l'aile, il décolle, et la portance s'effondre. C'est bien une affaire d'incidence : on peut décrocher à n'importe quelle vitesse si l'on tire trop.",
+        ),
+        diapo(
+            "Les signes annonciateurs",
+            &["Vitesse qui baisse, commandes molles", "Souvent un avertisseur sonore, parfois un tremblement (buffeting)", "Assiette haute, nez qui a tendance à partir"],
+            "Plusieurs signes annoncent le décrochage : la vitesse baisse, les commandes deviennent molles et moins efficaces. Beaucoup d'avions ont un avertisseur sonore, et l'on sent parfois un tremblement, le buffeting. L'assiette est haute et le nez devient difficile à tenir.",
+        ),
+        diapo(
+            "En sortir",
+            &["Réflexe : baisser l'incidence — rendre la main (pousser)", "Afficher la puissance pour limiter la perte de hauteur", "Garder la symétrie (bille) pour éviter le départ en vrille"],
+            "La sortie est simple et doit être un réflexe : on baisse l'incidence en rendant la main, c'est-à-dire en poussant, pour recoller l'air à l'aile. On affiche la puissance pour limiter la perte de hauteur. Et l'on garde la symétrie, bille au centre, pour éviter qu'une aile ne décroche avant l'autre et parte en vrille.",
+        ),
+        diapo(
+            "Ce qui aggrave le décrochage",
+            &["Facteur de charge (virage) : la vitesse de décrochage monte", "Avion lourd, givrage, forte inclinaison", "Près du sol, il n'y a pas de marge : prudence en circuit"],
+            "Plusieurs facteurs augmentent la vitesse à laquelle on décroche : le facteur de charge en virage, une masse élevée, du givrage sur l'aile, une forte inclinaison. Près du sol, en circuit ou en finale, il n'y a aucune marge de hauteur pour récupérer : c'est là qu'il faut le plus de prudence.",
+        ),
+        diapo(
+            "Les volets (hypersustentation)",
+            &["Abaissés, ils augmentent la portance à basse vitesse", "Ils abaissent la vitesse de décrochage et redressent la vue", "Au prix de plus de traînée : utile en approche"],
+            "Les volets sont des dispositifs hypersustentateurs. Abaissés, ils augmentent la portance de l'aile à basse vitesse : la vitesse de décrochage diminue, et le nez plus bas améliore la vue vers l'avant. Tout cela au prix d'une traînée supplémentaire, ce qui est justement utile pour descendre en approche à vitesse réduite.",
+        ),
+        diapo(
+            "Où trouver les vitesses",
+            &["Le manuel de vol donne les vitesses de décrochage", "Lisses et volets sortis, à la masse maxi", "Les arcs de l'anémomètre les rappellent (début de l'arc)"],
+            "Les vitesses de décrochage de votre avion figurent dans son manuel de vol : lisses, c'est-à-dire sans volets, et volets sortis, à la masse maximale. L'anémomètre les rappelle visuellement : le début de l'arc vert correspond au décrochage volets rentrés, le début de l'arc blanc au décrochage volets sortis.",
+        ),
+        diapo(
+            "À retenir",
+            &["Décrochage = incidence critique dépassée", "En sortir : rendre la main, puissance, bille au centre", "Volets : plus de portance, moins de vitesse de décrochage", "Passe le quiz, puis pratique décrochages et sorties en sécurité"],
+            "À retenir : le décrochage, c'est l'incidence critique dépassée ; on en sort en rendant la main, puissance affichée, bille au centre. Les volets augmentent la portance et abaissent la vitesse de décrochage. Passe le quiz, puis pratique les décrochages et leurs sorties en altitude, avec un instructeur. Bon vol !",
+        ),
+    ]
+}
+
+/// « Puissances, régimes et performances » : Pu/Pn, 1er/2nd régime, manuel de vol.
+fn slides_av_performances() -> Vec<Slide> {
+    vec![
+        diapo(
+            "Puissances, régimes et performances",
+            &["Ce que l'avion peut faire, et à quel prix", "Module : Pilotage avancé · Phase 4"],
+            "Voyons maintenant les performances : la puissance dont on dispose, celle qu'il faut pour voler, les deux régimes de vol, et comment le manuel de vol chiffre tout cela.",
+        ),
+        diapo(
+            "Puissance utile et puissance nécessaire",
+            &["Puissance nécessaire : ce qu'il faut pour tenir un vol donné", "Puissance utile : ce que le moteur et l'hélice peuvent fournir", "L'écart entre les deux sert à monter ou à accélérer"],
+            "Deux notions. La puissance nécessaire, c'est celle qu'il faut pour maintenir un vol donné à une vitesse donnée. La puissance utile, c'est celle que le moteur et l'hélice peuvent réellement fournir. Quand la puissance utile dépasse la nécessaire, l'excédent sert à monter ou à accélérer.",
+        ),
+        diapo(
+            "Le premier régime",
+            &["Le domaine normal, aux vitesses usuelles", "Pour aller plus vite : plus de puissance ; moins vite : moins de puissance", "Tout se comporte « normalement »"],
+            "Aux vitesses usuelles, on est en premier régime, le domaine normal. Tout se comporte intuitivement : pour accélérer, on met de la puissance ; pour ralentir, on en retire. C'est là qu'on vole la plupart du temps.",
+        ),
+        diapo(
+            "Le second régime",
+            &["Aux basses vitesses, près du décrochage, cela s'inverse", "Il faut plus de puissance pour voler plus lentement", "Zone instable : vigilance en approche lente, en montée à forte pente"],
+            "Mais aux très basses vitesses, près du décrochage, le comportement s'inverse : c'est le second régime. Pour voler encore plus lentement, il faut paradoxalement plus de puissance, car la traînée augmente vite. C'est une zone peu stable, à surveiller en approche très lente ou en montée à forte pente.",
+        ),
+        diapo(
+            "Le manuel de vol",
+            &["Il chiffre les performances et les limitations de VOTRE avion", "Vitesses, distances, consommations, masses, centrage", "On l'utilise avant chaque vol, pas de mémoire"],
+            "Toutes ces valeurs sont propres à chaque avion et figurent dans son manuel de vol : vitesses caractéristiques, distances de décollage et d'atterrissage, consommations, masses et centrage. On s'y réfère avant chaque vol, en appliquant les corrections, plutôt que de se fier à la mémoire.",
+        ),
+        diapo(
+            "Les performances au décollage et en montée",
+            &["Distance de décollage selon masse, altitude, température, piste, vent", "Pente et vitesse de montée : marge au-dessus des obstacles", "On vérifie que la piste et la trouée suffisent"],
+            "Au décollage, le manuel donne la distance nécessaire selon la masse, l'altitude, la température, l'état et la pente de la piste, et le vent. En montée, il donne la pente et la vitesse à tenir. On vérifie que la piste disponible et la trouée d'envol, dégagée des obstacles, sont suffisantes.",
+        ),
+        diapo(
+            "Croisière et atterrissage",
+            &["Croisière : vitesse, consommation, rayon d'action, autonomie", "Atterrissage : distance selon masse, altitude, vent, piste", "Toujours garder une réserve de carburant"],
+            "En croisière, le manuel donne la vitesse, la consommation, donc le rayon d'action et l'autonomie : on prévoit toujours une réserve de carburant confortable. À l'atterrissage, il donne la distance nécessaire selon la masse, l'altitude, le vent et la piste. On s'assure d'une marge, sans compter sur une exécution parfaite.",
+        ),
+        diapo(
+            "À retenir",
+            &["Puissance utile − nécessaire = de quoi monter/accélérer", "1er régime : normal · 2nd régime : plus lent = plus de puissance", "Le manuel de vol chiffre tout : on l'utilise avant le vol", "Passe le quiz, puis calcule des performances réelles"],
+            "À retenir : l'excédent de puissance utile sur la puissance nécessaire permet de monter et d'accélérer. En premier régime tout est normal ; en second régime, voler plus lentement demande plus de puissance. Le manuel de vol chiffre tout, et on l'utilise avant le vol. Passe le quiz, puis calcule des performances réelles. Bon vol !",
+        ),
+    ]
+}
+
+/// « Équilibre, stabilité et centrage » : CG, foyer, marge statique, calcul.
+fn slides_av_centrage() -> Vec<Slide> {
+    vec![
+        diapo(
+            "Équilibre, stabilité et centrage",
+            &["Pourquoi le chargement change le comportement de l'avion", "Module : Pilotage avancé · Phase 4"],
+            "Un avion ne vole bien que s'il est équilibré. Voyons le centre de gravité, la notion de foyer, la stabilité, et surtout le calcul de masse et centrage, à faire avant chaque vol chargé.",
+        ),
+        diapo(
+            "Forces et moments",
+            &["Une force qui s'applique loin d'un pivot crée un moment (elle fait tourner)", "L'avion est en équilibre quand forces et moments s'annulent", "Le compensateur et l'empennage ajustent cet équilibre"],
+            "Une force appliquée loin d'un pivot crée un moment : elle tend à faire tourner. L'avion est en équilibre quand toutes les forces et tous les moments s'annulent. L'empennage horizontal et le compensateur servent justement à régler cet équilibre autour de l'axe de tangage.",
+        ),
+        diapo(
+            "Le centre de gravité",
+            &["C'est le point où s'applique le poids de l'avion", "Sa position dépend du chargement (passagers, bagages, carburant)", "Il se déplace pendant le vol (le carburant se consomme)"],
+            "Le centre de gravité est le point où s'applique le poids de l'avion. Sa position dépend du chargement : passagers, bagages, carburant. Et il bouge pendant le vol, car le carburant se consomme. On doit donc vérifier qu'il reste dans les limites, au décollage comme à l'atterrissage.",
+        ),
+        diapo(
+            "Le foyer et la stabilité",
+            &["Le foyer est un point fixe lié à l'aile", "Centre de gravité en AVANT du foyer → avion stable (il revient seul)", "La distance entre les deux, c'est la marge statique"],
+            "Il existe un point particulier lié à l'aile, le foyer. Pour que l'avion soit stable en tangage, le centre de gravité doit se trouver en avant du foyer : après une perturbation, l'avion revient seul vers son assiette. La distance entre centre de gravité et foyer, c'est la marge statique : elle mesure la stabilité.",
+        ),
+        diapo(
+            "Trop avant, trop arrière",
+            &["Centrage trop avant : avion lourd aux commandes, atterrissage difficile", "Centrage trop arrière : avion instable, décrochage/vrille plus dangereux", "On reste entre les limites avant et arrière du manuel"],
+            "Un centrage trop avant rend l'avion lourd en tangage et l'atterrissage plus délicat. Un centrage trop arrière le rend instable et maniable à l'excès, avec un décrochage et une vrille bien plus dangereux et difficiles à récupérer. On reste donc impérativement entre les limites avant et arrière données par le manuel.",
+        ),
+        diapo(
+            "Masse et centrage : le calcul",
+            &["On additionne les masses et leurs moments (masse × bras de levier)", "On en déduit la masse totale et la position du centre de gravité", "On vérifie : sous la masse maxi ET dans les limites de centrage"],
+            "Avant un vol chargé, on fait le calcul de masse et centrage. Pour chaque élément, avion à vide, occupants, bagages, carburant, on prend sa masse et son bras de levier, et on calcule son moment. En additionnant, on obtient la masse totale et la position du centre de gravité. On vérifie deux choses : rester sous la masse maximale, et dans les limites de centrage.",
+        ),
+        diapo(
+            "À retenir",
+            &["Centre de gravité en avant du foyer = stabilité (marge statique)", "Trop avant = lourd ; trop arrière = dangereux", "Calcul masse et centrage avant chaque vol chargé", "Passe le quiz, puis fais un vrai calcul de centrage"],
+            "À retenir : l'avion est stable quand le centre de gravité est en avant du foyer, ce qui définit la marge statique. Un centrage trop avant alourdit, trop arrière rend dangereux. On fait le calcul de masse et centrage avant chaque vol chargé. Passe le quiz, puis réalise un vrai calcul de centrage. Bon vol !",
+        ),
+    ]
+}
+
+/// « Vol moteur réduit et prises de terrain » : plané, PTL/PTE/PTU.
+fn slides_av_moteur_reduit() -> Vec<Slide> {
+    vec![
+        diapo(
+            "Vol moteur réduit et prises de terrain",
+            &["Rejoindre la piste sans compter sur le moteur", "Module : Pilotage avancé · Phase 4"],
+            "Savoir rejoindre la piste moteur réduit, c'est la base de la gestion d'une panne. Voyons l'angle de plané, comment on le visualise, et les prises de terrain moteur réduit.",
+        ),
+        diapo(
+            "L'angle de plané",
+            &["Moteur réduit, l'avion descend selon un angle assez constant", "À la vitesse de finesse max, il va le plus loin", "Cet angle dépend peu de la masse, mais beaucoup du vent"],
+            "Moteur réduit, l'avion descend selon un angle de plané assez constant pour une vitesse donnée. À la vitesse de finesse maximale, il parcourt la plus grande distance pour la hauteur perdue. Cet angle dépend peu de la masse, mais le vent le modifie fortement par rapport au sol.",
+        ),
+        diapo(
+            "Visualiser le point d'aboutissement",
+            &["Le point qui reste fixe dans le pare-brise = là où l'on va arriver", "Il « monte » → on est trop court ; il « descend » → trop long", "On ajuste la trajectoire pour poser ce point sur l'objectif"],
+            "On visualise le point d'aboutissement : dans le pare-brise, le point qui ne bouge pas, ni ne monte ni ne descend, est celui où l'on arrivera en planant. S'il monte, on sera trop court ; s'il descend, trop long. On ajuste la trajectoire pour amener ce point sur l'objectif choisi.",
+        ),
+        diapo(
+            "Gérer la hauteur restante",
+            &["Trop haut : on augmente la traînée (volets, glissade, S)", "Trop bas : on tend le plan, on vise plus court", "On garde toujours la vitesse de plané, pas question de décrocher"],
+            "Si l'on arrive trop haut, on augmente la traînée pour descendre plus vite : volets, glissade, ou trajectoire en S. Si l'on est trop bas, on tend le plan et on vise un point plus proche. Dans tous les cas, on tient la vitesse de plané : il ne faut jamais décrocher en cherchant à allonger.",
+        ),
+        diapo(
+            "Les prises de terrain",
+            &["Des trajectoires types pour arriver bien placé sans moteur", "En « L », en encadrement, en « U » (PTL, PTE, PTU)", "Repères de hauteur et de position à des points clés"],
+            "Pour arriver bien placé sans moteur, on utilise des prises de terrain : des trajectoires types. La prise en L, la prise en encadrement, la prise en U, qu'on abrège PTL, PTE, PTU. Chacune fixe des repères de hauteur et de position à des points clés, pour gérer la descente jusqu'au seuil.",
+        ),
+        diapo(
+            "Le circuit à basse hauteur",
+            &["Un circuit resserré, à hauteur réduite", "Utile pour s'entraîner et pour les atterrissages de précaution", "Tout va plus vite : on anticipe davantage"],
+            "On s'entraîne aussi au circuit de piste à basse hauteur : un circuit plus resserré et plus bas que le circuit normal. Il sert aux atterrissages de précaution et à travailler la précision. Comme tout s'enchaîne plus vite et plus près du sol, on anticipe chaque action davantage.",
+        ),
+        diapo(
+            "À retenir",
+            &["Vitesse de finesse max = plané le plus long", "Point d'aboutissement : fixe = où l'on arrive ; on l'ajuste", "Trop haut : traînée (volets, glissade, S) ; jamais décrocher", "Passe le quiz, puis travaille des prises de terrain moteur réduit"],
+            "À retenir : la vitesse de finesse maximale donne le plané le plus long. Le point d'aboutissement, celui qui reste fixe, indique où l'on arrivera, et on l'ajuste. Trop haut, on augmente la traînée ; jamais on ne décroche pour allonger. Passe le quiz, puis travaille des prises de terrain moteur réduit. Bon vol !",
+        ),
+    ]
+}
+
+/// « Situations délicates » : virage engagé, vrille, grandes incidences, sillage.
+fn slides_av_situations() -> Vec<Slide> {
+    vec![
+        diapo(
+            "Situations délicates",
+            &["Reconnaître et éviter les pièges du vol", "Module : Pilotage avancé · Phase 4"],
+            "Certaines situations sont dangereuses si on les laisse s'installer. Voyons le virage engagé, la vrille, les pièges des grandes incidences, et la turbulence de sillage.",
+        ),
+        diapo(
+            "Le virage engagé",
+            &["Un virage qui s'incline et pique tout seul, de plus en plus", "La vitesse et le facteur de charge grimpent vite", "On sort en réduisant, en diminuant l'inclinaison, puis en ressource douce"],
+            "Le virage engagé, c'est un virage qui s'auto-aggrave : l'inclinaison augmente, le nez pique, la vitesse et le facteur de charge grimpent. Pour en sortir, on réduit la puissance, on diminue d'abord l'inclinaison aux ailerons pour remettre les ailes vers l'horizontale, puis on redresse l'assiette par une ressource douce, sans surcharger la structure.",
+        ),
+        diapo(
+            "La vrille",
+            &["Décrochage dissymétrique : une aile décroche avant l'autre", "L'avion tombe en tournant, forte perte de hauteur", "Prévention : garder la symétrie (bille) à basse vitesse"],
+            "La vrille naît d'un décrochage dissymétrique : une aile décroche avant l'autre, et l'avion part en autorotation, il tombe en tournant avec une forte perte de hauteur. La meilleure parade est la prévention : garder la symétrie, bille au centre, et de la vitesse, surtout en virage à basse hauteur.",
+        ),
+        diapo(
+            "Sortir d'une vrille",
+            &["Réduire la puissance, ailerons au neutre", "Palonnier à fond à l'opposé de la rotation, puis rendre la main", "Quand la rotation cesse, palonnier au neutre et ressource douce"],
+            "La sortie d'une vrille suit un ordre précis, propre à chaque avion : réduire la puissance, mettre les ailerons au neutre, agir à fond au palonnier à l'opposé de la rotation, puis rendre la main pour réduire l'incidence. Dès que la rotation cesse, on ramène le palonnier au neutre et on redresse par une ressource douce. On l'apprend en double commande.",
+        ),
+        diapo(
+            "Les grandes incidences près du sol",
+            &["Virage serré et lent pour « rattraper » un axe : piège mortel", "Tenté par un passage bas, on tire et on décroche", "La règle : pas de virage serré à basse vitesse près du sol"],
+            "Beaucoup d'accidents viennent des grandes incidences près du sol : un virage serré et lent pour rattraper l'axe en finale, ou un passage bas où l'on tire pour éviter un obstacle. On approche alors du décrochage sans marge de hauteur. La règle est absolue : pas de virage serré à basse vitesse près du sol, et on remet les gaz plutôt que de forcer.",
+        ),
+        diapo(
+            "La turbulence de sillage",
+            &["Tout avion laisse des tourbillons derrière lui", "D'autant plus forts qu'il est lourd, lent, en configuration lisse", "Derrière un gros : attendre, et rester au-dessus de sa trajectoire"],
+            "Enfin, la turbulence de sillage : chaque avion laisse derrière lui des tourbillons de bout d'aile, d'autant plus forts qu'il est lourd, lent et lisse. Derrière un gros avion, au décollage comme à l'atterrissage, ils peuvent retourner un avion léger. On respecte un délai d'attente, et l'on reste au-dessus de la trajectoire du gros, en se posant plus loin ou en décollant avant son point de rotation.",
+        ),
+        diapo(
+            "À retenir",
+            &["Virage engagé : réduire, dégauchir, ressource douce", "Vrille : prévention par la symétrie ; sortie ordonnée, apprise en double", "Jamais de virage serré lent près du sol · sillage : attendre, rester au-dessus", "Passe le quiz, puis travaille ces situations avec un instructeur"],
+            "À retenir : le virage engagé se sort en réduisant, en remettant les ailes à plat, puis par une ressource douce. La vrille se prévient par la symétrie et se sort dans un ordre précis, appris en double commande. Jamais de virage serré et lent près du sol, et on respecte la turbulence de sillage. Passe le quiz, puis travaille ces situations avec un instructeur. Bon vol !",
+        ),
+    ]
+}
+
+/// « Pannes et atterrissages d'urgence » : panne moteur, atterrissage forcé.
+fn slides_av_urgences() -> Vec<Slide> {
+    vec![
+        diapo(
+            "Pannes et atterrissages d'urgence",
+            &["Garder le contrôle et poser l'avion en sécurité", "Module : Pilotage avancé · Phase 4"],
+            "Une panne n'est pas une fatalité si on réagit avec méthode. Voyons la panne moteur, l'atterrissage forcé, le cas particulier de la panne au décollage, et l'amerrissage.",
+        ),
+        diapo(
+            "La panne moteur : les réflexes",
+            &["1. Piloter d'abord : afficher la vitesse de plané (finesse max)", "2. Choisir un terrain · 3. Chercher la cause (checklist)", "4. Préparer l'atterrissage et alerter"],
+            "Face à une panne moteur, un ordre de priorités. D'abord piloter : on affiche sans tarder la vitesse de plané, celle de finesse maximale, pour garder le plus de distance. Ensuite, choisir un terrain. Puis chercher la cause, par la check-list, car la panne est parfois récupérable. Enfin, préparer l'atterrissage et alerter.",
+        ),
+        diapo(
+            "Choisir le terrain",
+            &["Face au vent autant que possible", "Surface dégagée, plane, longue, sans obstacles", "Un champ sûr et proche vaut mieux qu'un terrain parfait et lointain"],
+            "Pour choisir le terrain, on privilégie une surface dégagée, assez longue et plane, sans obstacles, et si possible face au vent pour toucher le plus lentement. On préfère un champ sûr et atteignable à coup sûr plutôt qu'un terrain idéal mais trop loin qu'on n'atteindrait pas.",
+        ),
+        diapo(
+            "L'atterrissage forcé",
+            &["On vise le tiers avant du terrain choisi (marge si trop court)", "On gère la hauteur à la traînée, vitesse de plané tenue", "Avant le contact : couper circuits/carburant, desserrer, se protéger"],
+            "On exécute l'atterrissage forcé comme une prise de terrain moteur réduit : on vise le premier tiers du terrain pour garder une marge si l'on est trop court, et on gère la hauteur à la traînée en tenant la vitesse de plané. Avant le contact, on sécurise : couper le carburant et l'électricité pour limiter l'incendie, desserrer, se protéger.",
+        ),
+        diapo(
+            "La panne au décollage",
+            &["Panne juste après le décollage : surtout, ne pas vouloir faire demi-tour", "On atterrit globalement droit devant, en adaptant légèrement", "Priorité : garder la vitesse, ne jamais décrocher"],
+            "Cas particulier et redouté : la panne juste après le décollage, à basse hauteur. L'erreur fatale serait de vouloir faire demi-tour vers la piste : trop bas, trop lent, c'est le décrochage et la vrille. On se pose globalement droit devant, en adaptant seulement par de légers écarts, et l'on garde avant tout la vitesse.",
+        ),
+        diapo(
+            "L'amerrissage",
+            &["Si aucune terre atteignable : se poser sur l'eau", "Face au vent ou le long de la houle, train rentré, lisse", "Évacuer vite ; gilets et équipements de survie prévus avant le vol"],
+            "Si aucune terre n'est atteignable, on se pose sur l'eau, l'amerrissage. On touche à vitesse minimale, face au vent ou le long de la houle, train rentré, avion propre. Après le contact, on évacue vite, car l'avion peut couler. Les gilets et équipements de survie se préparent avant le vol, pas au moment de la panne.",
+        ),
+        diapo(
+            "À retenir",
+            &["Panne : piloter (vitesse de plané) → terrain → cause → préparer/alerter", "Atterrissage forcé : viser le tiers avant, sécuriser avant le contact", "Panne au décollage : droit devant, jamais de demi-tour", "Passe le quiz, puis répète les pannes avec un instructeur"],
+            "À retenir : en panne, on pilote d'abord à la vitesse de plané, on choisit un terrain, on cherche la cause, on prépare et on alerte. L'atterrissage forcé vise le tiers avant, et l'on sécurise avant le contact. Après le décollage, on se pose droit devant, jamais de demi-tour. Passe le quiz, puis répète ces pannes avec un instructeur. Bon vol !",
+        ),
+    ]
+}
+
+/// « Plan de vol, détresse et alerte » : plan de vol, MAYDAY/PAN, ELT, alerte.
+fn slides_av_securite() -> Vec<Slide> {
+    vec![
+        diapo(
+            "Plan de vol, détresse et alerte",
+            &["Se faire suivre, et savoir appeler à l'aide", "Module : Pilotage avancé · Phase 4"],
+            "Pour terminer le pilotage avancé : comment organiser un vol pour être secouru si besoin. Le plan de vol, les messages d'urgence et de détresse, la balise, et le service d'alerte.",
+        ),
+        diapo(
+            "Le plan de vol",
+            &["Il annonce le vol aux services (route, horaires, personnes à bord)", "Obligatoire dans certains cas, utile ailleurs", "Déclenche les recherches si l'avion n'arrive pas"],
+            "Le plan de vol est un message qui annonce aux services votre vol : route, horaires, type d'avion, nombre de personnes à bord, autonomie. Il est obligatoire dans certains cas, par exemple certains survols ou franchissements de frontière, et vivement conseillé ailleurs. Son intérêt : si l'avion n'arrive pas, il déclenche les recherches.",
+        ),
+        diapo(
+            "Clôturer le plan de vol",
+            &["À l'arrivée, on clôture le plan de vol", "Oublier de clôturer déclenche une alerte inutile", "On respecte aussi les délais annoncés"],
+            "Déposer un plan de vol impose une discipline : à l'arrivée, il faut le clôturer. Si on oublie, les services, sans nouvelles, peuvent déclencher des recherches inutiles et coûteuses. On respecte donc les horaires annoncés et on clôture dès l'arrivée, ou on prévient en cas de retard important.",
+        ),
+        diapo(
+            "Urgence : PAN PAN",
+            &["Une difficulté sérieuse, sans danger immédiat pour la vie", "On préfixe l'appel de PAN PAN, répété trois fois", "On garde la priorité radio pour exposer la situation"],
+            "Il y a deux niveaux d'appel. L'urgence concerne une difficulté sérieuse mais sans danger immédiat pour la vie : par exemple un doute sur la position, un passager malade. On l'annonce en préfixant l'appel de PAN PAN, répété trois fois. On obtient alors une priorité radio pour exposer calmement la situation et la demande.",
+        ),
+        diapo(
+            "Détresse : MAYDAY",
+            &["Un danger grave et imminent (vie menacée)", "On préfixe de MAYDAY, répété trois fois", "Qui on est, où on est, ce qui se passe, ce qu'on veut faire"],
+            "La détresse, c'est le niveau maximal : un danger grave et imminent, la vie menacée, par exemple une panne moteur avant un atterrissage forcé. On préfixe l'appel de MAYDAY, répété trois fois. Le message type dit qui on est, où on est, la nature du problème, les intentions et le nombre de personnes à bord. La détresse a priorité absolue.",
+        ),
+        diapo(
+            "Transpondeur et balise de détresse",
+            &["Au transpondeur, on affiche 7700 (détresse)", "La balise de détresse (ELT) émet pour être localisé", "Si elle se déclenche par erreur, on prévient : pas de fausse alerte"],
+            "Pour se faire localiser, on affiche au transpondeur le code de détresse, sept sept zéro zéro. L'avion emporte aussi une balise de détresse, l'ELT, qui émet un signal permettant de retrouver l'appareil, automatiquement en cas de choc. Si elle se déclenche par inadvertance, on prévient aussitôt pour éviter une fausse alerte et des recherches inutiles.",
+        ),
+        diapo(
+            "Le service d'alerte et après",
+            &["Le service d'alerte prévient et coordonne les secours", "Des signaux visuels existent pour communiquer sans radio", "L'interception : consignes à connaître (suivre, ne pas fuir)"],
+            "Le service d'alerte veille sur les vols et déclenche, quand il le faut, l'intervention des secours. Sans radio, des signaux visuels normalisés permettent de communiquer avec le sol ou un autre aéronef. Enfin, en cas d'interception par un avion militaire, il existe des consignes précises : on suit les instructions, calmement, et on ne cherche jamais à fuir.",
+        ),
+        diapo(
+            "À retenir",
+            &["Plan de vol : être suivi… et le clôturer à l'arrivée", "Urgence = PAN PAN · détresse = MAYDAY (×3) · transpondeur 7700", "Balise ELT, service d'alerte, signaux, interception", "Passe le quiz, puis entraîne-toi à un message de détresse"],
+            "À retenir : le plan de vol vous fait suivre, à condition de le clôturer. L'urgence s'annonce par PAN PAN, la détresse par MAYDAY, trois fois, et l'on affiche sept sept zéro zéro. La balise ELT, le service d'alerte et les signaux complètent le dispositif. Passe le quiz, puis entraîne-toi à formuler un message de détresse. Bon vol, et bonne sécurité !",
         ),
     ]
 }

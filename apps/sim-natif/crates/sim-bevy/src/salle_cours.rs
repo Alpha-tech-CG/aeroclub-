@@ -170,6 +170,14 @@ fn slides_lecon(code: &str) -> Option<Vec<Slide>> {
         "pil-atterrissage" => Some(slides_atterrissage()),
         "pil-aerodrome" => Some(slides_aerodrome()),
         "pil-espace" => Some(slides_espace()),
+        "nav-cartes" => Some(slides_cartes()),
+        "nav-principes" => Some(slides_nav_principes()),
+        "nav-methodes" => Some(slides_nav_methodes()),
+        "nav-radio" => Some(slides_nav_radio()),
+        "meteo-atmosphere" => Some(slides_atmosphere()),
+        "meteo-nuages" => Some(slides_nuages()),
+        "meteo-fronts" => Some(slides_fronts()),
+        "meteo-info" => Some(slides_meteo_info()),
         _ => None,
     }
 }
@@ -1018,6 +1026,374 @@ fn slides_espace() -> Vec<Slide> {
             "À retenir",
             &["VFR seulement en VMC (visibilité, éloignement des nuages)", "Espace en classes : savoir où l'on entre et ce qu'il faut", "Services : contrôle, information, alerte · voir et éviter", "Passe le quiz, puis repère les espaces sur ta carte"],
             "À retenir : le vol à vue n'est possible qu'en conditions VMC. L'espace est découpé en classes qui fixent les conditions d'entrée et les services. On distingue le contrôle, l'information et l'alerte, et l'on applique toujours le principe voir et éviter. Passe le quiz, puis repère les espaces sur ta carte. Bon vol !",
+        ),
+    ]
+}
+
+// ---------------------------------------------------------------------------
+// Phase 3 — Navigation et météo (plan du Manuel du pilote).
+// Contenu original, réécrit ; faits standard uniquement, rien n'est recopié.
+// ---------------------------------------------------------------------------
+
+/// « La carte et l'orientation » : cartes VFR, nord, déclinaison, distances, temps.
+fn slides_cartes() -> Vec<Slide> {
+    vec![
+        diapo(
+            "La carte et l'orientation",
+            &["Lire une carte VFR et s'orienter", "Module : Navigation · Phase 3"],
+            "Naviguer commence par la carte. Voyons comment on la lit, comment on s'oriente par rapport au nord, et comment on mesure distances et temps.",
+        ),
+        diapo(
+            "La carte aéronautique VFR",
+            &["En France, surtout la carte au 1/500 000", "L'échelle : 1 cm sur la carte = 5 km au sol", "Elle montre le relief, les terrains, les espaces et les obstacles"],
+            "En vol à vue, on utilise surtout la carte au cinq-cent-millième. Son échelle veut dire qu'un centimètre sur la carte représente cinq kilomètres au sol. Elle montre le relief, les aérodromes, les espaces aériens, les obstacles et les points remarquables qui serviront de repères.",
+        ),
+        diapo(
+            "Latitude et longitude",
+            &["La position se repère par latitude et longitude", "Latitude : au nord ou au sud de l'équateur", "Longitude : à l'est ou à l'ouest du méridien de Greenwich"],
+            "Tout point se repère par deux coordonnées. La latitude dit à quelle distance on est au nord ou au sud de l'équateur. La longitude, à l'est ou à l'ouest du méridien d'origine, celui de Greenwich. On les exprime en degrés et minutes.",
+        ),
+        diapo(
+            "Nord vrai, nord magnétique, déclinaison",
+            &["Le nord vrai pointe vers le pôle géographique", "Le compas, lui, pointe vers le nord magnétique", "L'écart entre les deux est la déclinaison magnétique"],
+            "Attention, il y a deux nords. Le nord vrai pointe vers le pôle géographique, celui des méridiens de la carte. Le compas, lui, s'aligne sur le nord magnétique, un peu différent. L'écart entre les deux, c'est la déclinaison magnétique : on en tient compte pour passer d'un cap vrai à un cap magnétique.",
+        ),
+        diapo(
+            "Le compas : précautions",
+            &["Le compas est perturbé par les masses métalliques et l'électronique", "Il s'agite en virage, accélération et turbulence", "On lit un cap fiable seulement stabilisé, en palier"],
+            "Le compas magnétique est précieux mais sensible. Les masses métalliques et les appareils électriques de l'avion le perturbent, un écart résiduel appelé déviation. Il s'agite aussi en virage, en accélération et en turbulence. On ne lit donc un cap fiable qu'en vol rectiligne, stabilisé et en palier.",
+        ),
+        diapo(
+            "Mesurer les distances",
+            &["La distance se mesure en milles nautiques (NM)", "1 NM ≈ 1,852 km ≈ une minute de latitude", "On reporte la distance sur l'échelle des latitudes"],
+            "En aéronautique, les distances se mesurent en milles nautiques. Un mille nautique vaut environ un kilomètre huit cent cinquante, et correspond à une minute de latitude. C'est pratique : on peut mesurer une distance directement sur le bord de la carte, le long des latitudes.",
+        ),
+        diapo(
+            "Mesurer le temps : UTC",
+            &["L'aéronautique travaille en temps universel coordonné (UTC)", "Même heure pour tous, quel que soit le fuseau", "On pense aussi à l'heure de coucher du soleil (vol de jour)"],
+            "Pour que tout le monde parle de la même heure, l'aéronautique utilise le temps universel coordonné, l'UTC, aussi appelé Zoulou. Il ne dépend pas du fuseau ni de l'heure d'été. On surveille aussi l'heure de coucher du soleil, car le vol à vue se fait de jour et la nuit aéronautique impose des conditions particulières.",
+        ),
+        diapo(
+            "À retenir",
+            &["Carte VFR au 1/500 000 (1 cm = 5 km)", "Deux nords : vrai et magnétique, écart = déclinaison", "Distances en milles nautiques · temps en UTC", "Passe le quiz, puis repère ta position sur la carte"],
+            "À retenir : on navigue avec la carte au cinq-cent-millième, on distingue le nord vrai du nord magnétique, séparés par la déclinaison. Les distances sont en milles nautiques, le temps en UTC. Passe le quiz, puis entraîne-toi à repérer ta position sur la carte. Bon vol !",
+        ),
+    ]
+}
+
+/// « Route, cap et effet du vent » : vitesses, dérive, triangle des vitesses.
+fn slides_nav_principes() -> Vec<Slide> {
+    vec![
+        diapo(
+            "Route, cap et effet du vent",
+            &["Pourquoi le nez ne pointe pas là où l'on va", "Module : Navigation · Phase 3"],
+            "En navigation, l'avion ne va pas forcément là où pointe son nez : le vent le déporte. Voyons les notions de route, de cap, de vitesse, et comment le vent change tout.",
+        ),
+        diapo(
+            "Trajectoire, route, cap",
+            &["La route : la direction suivie par rapport au sol", "Le cap : la direction vers laquelle pointe le nez", "À cause du vent, cap et route diffèrent souvent"],
+            "La route, c'est la direction que l'avion suit réellement par rapport au sol, celle qu'on trace sur la carte. Le cap, c'est la direction vers laquelle pointe le nez. En l'absence de vent, les deux se confondent ; dès qu'il y a du vent, ils diffèrent.",
+        ),
+        diapo(
+            "Les vitesses",
+            &["Vitesse indiquée : lue à l'anémomètre", "Vitesse propre (vraie) : vitesse réelle dans l'air (corrigée altitude/température)", "Vitesse sol : vitesse réelle par rapport au sol"],
+            "Il faut distinguer trois vitesses. La vitesse indiquée, lue à l'anémomètre, qui sert au pilotage. La vitesse propre, ou vitesse vraie, la vitesse réelle dans l'air : en altitude, l'air moins dense fait qu'elle est supérieure à l'indiquée. Et la vitesse sol, la vitesse réelle par rapport au sol, celle qui compte pour les temps de trajet.",
+        ),
+        diapo(
+            "L'effet du vent",
+            &["Vent de face : vitesse sol plus faible (on avance moins vite)", "Vent arrière : vitesse sol plus élevée", "Vent de côté : l'avion dérive hors de sa route"],
+            "Le vent agit sur la vitesse sol : un vent de face la réduit, un vent arrière l'augmente. Un vent de côté, lui, pousse l'avion sur le côté : il dérive. Sa trajectoire sol n'est plus alignée avec son nez.",
+        ),
+        diapo(
+            "Le cap et la dérive",
+            &["Pour suivre sa route, on « vise » un peu dans le vent", "L'angle de correction, c'est la dérive", "Cap = route corrigée de la dérive"],
+            "Pour suivre quand même sa route malgré le vent de travers, on oriente le nez un peu dans le vent : on fait du cap. L'angle entre la route voulue et le cap tenu, c'est la dérive. En clair, le cap, c'est la route corrigée de la dérive.",
+        ),
+        diapo(
+            "Le triangle des vitesses",
+            &["On combine vitesse propre, vent et route voulue", "Cela donne le cap à tenir et la vitesse sol", "On le calcule au computeur (ou à l'appli) avant le vol"],
+            "Pour trouver le cap et la vitesse sol, on combine trois éléments : la vitesse propre de l'avion, le vent prévu, et la route voulue. C'est le triangle des vitesses. On le résout avant le vol, au computeur de navigation ou avec une application, pour préparer chaque branche du trajet.",
+        ),
+        diapo(
+            "À retenir",
+            &["Route (sol) ≠ cap (nez) à cause du vent", "Indiquée / propre / sol : trois vitesses différentes", "Dérive : on vise dans le vent · triangle des vitesses", "Passe le quiz, puis prépare une branche de nav"],
+            "À retenir : la route est la direction suivie au sol, le cap celle du nez, et le vent les sépare. On distingue vitesse indiquée, propre et sol. Pour suivre sa route, on corrige la dérive en visant dans le vent, calculé par le triangle des vitesses. Passe le quiz, puis prépare une branche de navigation. Bon vol !",
+        ),
+    ]
+}
+
+/// « Naviguer : cheminement et estime » : outils, méthodes, sécurité.
+fn slides_nav_methodes() -> Vec<Slide> {
+    vec![
+        diapo(
+            "Naviguer : cheminement et estime",
+            &["Deux façons de trouver son chemin", "Module : Navigation · Phase 3"],
+            "Une fois la carte lue et la route préparée, comment se guide-t-on réellement ? Avec deux méthodes complémentaires : le cheminement et l'estime. Voyons-les, ainsi que la sécurité en route.",
+        ),
+        diapo(
+            "Les outils",
+            &["La carte, une montre, un journal de navigation", "Une règle, un rapporteur, un computeur", "Aujourd'hui souvent complétés par le GPS et les applis"],
+            "Les outils de base sont simples : la carte, une montre, un journal de navigation où l'on note les temps, une règle et un rapporteur pour mesurer, et un computeur pour les calculs. Aujourd'hui, le GPS et les applications complètent le tout, mais la méthode reste la même.",
+        ),
+        diapo(
+            "Le cheminement",
+            &["Suivre des repères bien visibles au sol", "Rivières, routes, voies ferrées, lacs, villes", "Simple et sûr quand le sol est bien visible"],
+            "Le cheminement consiste à suivre une ligne de repères bien visibles au sol : une rivière, une route, une voie ferrée, une côte. C'est simple et rassurant, tant que le sol est bien visible. On passe de repère en repère en vérifiant qu'on est bien sur sa route.",
+        ),
+        diapo(
+            "L'estime",
+            &["Tenir un cap et une vitesse pendant un temps calculé", "On sait alors où l'on doit se trouver", "On confirme avec un repère au moment prévu"],
+            "L'estime consiste à tenir un cap et une vitesse pendant une durée calculée à l'avance : on sait alors, par le calcul, où l'on doit se trouver. On la confirme en vérifiant qu'un repère attendu apparaît bien au bon moment. Cheminement et estime se complètent.",
+        ),
+        diapo(
+            "Bien choisir ses repères",
+            &["Des repères sûrs, nets et peu ambigus", "Espacés mais pas trop : on se recale régulièrement", "Un repère douteux vaut mieux ignoré"],
+            "Un bon repère est net, sûr et peu ambigu : une ville caractéristique, un confluent, un pont. On les choisit espacés, mais assez fréquents pour se recaler régulièrement. Un repère douteux, qu'on confond avec un autre, vaut mieux ignoré que mal utilisé.",
+        ),
+        diapo(
+            "L'altitude minimale de sécurité",
+            &["On calcule une altitude qui garde une marge sur le relief et les obstacles", "On vole au-dessus de cette altitude sur chaque branche", "Elle protège du relief, surtout par mauvaise visibilité"],
+            "Pour chaque branche, on calcule une altitude minimale de sécurité : une altitude qui garde une marge confortable au-dessus du relief et des obstacles de la zone. On s'y tient, surtout quand la visibilité se dégrade. C'est une protection essentielle contre le relief qu'on ne verrait pas à temps.",
+        ),
+        diapo(
+            "Égarement et mauvais temps",
+            &["Égaré : ralentir, tenir un cap, monter (radio/repères), demander de l'aide", "Ne jamais s'enfoncer dans le mauvais temps", "Faire demi-tour tant que c'est encore clair derrière"],
+            "Si l'on se croit égaré, on ne s'affole pas : on réduit, on tient un cap connu, on monte si possible pour mieux voir et capter la radio, et l'on demande de l'aide. Et surtout, on ne s'enfonce jamais dans le mauvais temps : on fait demi-tour tant que le ciel reste dégagé derrière soi. C'est la décision la plus sûre.",
+        ),
+        diapo(
+            "À retenir",
+            &["Cheminement (repères) + estime (cap, vitesse, temps)", "Repères sûrs · altitude minimale de sécurité", "Égaré ou mauvais temps : demi-tour, de l'aide, pas d'entêtement", "Passe le quiz, puis navigue une petite branche"],
+            "À retenir : on se guide par le cheminement, en suivant des repères, et par l'estime, en tenant cap, vitesse et temps. On choisit des repères sûrs et on respecte l'altitude minimale de sécurité. En cas d'égarement ou de mauvais temps, on fait demi-tour et on demande de l'aide. Passe le quiz, puis navigue une petite branche. Bon vol !",
+        ),
+    ]
+}
+
+/// « Les aides radio à la navigation » : VOR, DME, ADF, GPS, transpondeur, ILS.
+fn slides_nav_radio() -> Vec<Slide> {
+    vec![
+        diapo(
+            "Les aides radio à la navigation",
+            &["Des moyens électroniques pour se situer", "Module : Navigation · Phase 3"],
+            "En plus de la carte et des repères, des moyens radioélectriques aident à se situer et à suivre une route. Voyons les principaux, et leur place en vol à vue.",
+        ),
+        diapo(
+            "Le VOR",
+            &["Une station au sol émet des « radiales » dans toutes les directions", "L'instrument indique sur quelle radiale on se trouve", "On peut suivre une radiale pour aller vers la station ou s'en éloigner"],
+            "Le VOR est une balise au sol qui émet des axes, les radiales, numérotés comme une rose des vents. À bord, l'instrument indique sur quelle radiale on se trouve par rapport à la station. On peut alors rejoindre et suivre une radiale choisie, pour aller vers la balise ou s'en éloigner le long d'un axe précis.",
+        ),
+        diapo(
+            "Le DME",
+            &["Il donne la distance à la station, en milles nautiques", "Souvent couplé à un VOR", "VOR + DME = une direction et une distance = une position"],
+            "Le DME mesure la distance qui sépare l'avion de la station, en milles nautiques. Il est souvent installé avec un VOR. En combinant la radiale du VOR et la distance du DME, on obtient à la fois une direction et une distance : cela suffit à fixer sa position.",
+        ),
+        diapo(
+            "Le radiocompas (ADF)",
+            &["Il pointe vers une balise au sol (NDB)", "L'aiguille montre la direction de la balise", "Plus ancien et plus sensible aux perturbations"],
+            "Le radiocompas, ou ADF, pointe vers une balise au sol appelée NDB. Son aiguille indique la direction de la balise par rapport à l'avion. C'est un moyen plus ancien, plus simple mais plus sensible aux perturbations, comme les orages, qui peuvent fausser l'indication.",
+        ),
+        diapo(
+            "Le GPS en VFR",
+            &["Le satellite donne une position précise, partout", "Très utile, mais il reste une aide : on garde la carte", "Attention à la base de données et à la panne : savoir naviguer sans"],
+            "Le GPS, par satellites, donne une position précise presque partout : c'est une aide remarquable. Mais en vol à vue, il reste un complément, pas un substitut à la carte et aux repères. On vérifie que sa base de données est à jour, et l'on sait toujours continuer la navigation sans lui en cas de panne.",
+        ),
+        diapo(
+            "Le transpondeur",
+            &["Il répond au radar et affiche un code et l'altitude", "Le contrôle attribue un code ; 7000 par défaut en VFR", "Codes d'urgence : 7500 (détournement), 7600 (panne radio), 7700 (détresse)"],
+            "Le transpondeur répond au radar au sol et transmet un code à quatre chiffres et, en mode C ou S, l'altitude. Le contrôle attribue un code ; à défaut, en vol à vue, on affiche souvent sept mille. Trois codes sont à connaître par cœur : sept cinq zéro zéro pour un détournement, sept six zéro zéro pour une panne radio, et sept sept zéro zéro pour une détresse.",
+        ),
+        diapo(
+            "L'ILS",
+            &["Une aide de précision pour l'atterrissage", "Le localizer donne l'axe, le glide la pente de descente", "Surtout utile en IFR ; bon à connaître en VFR"],
+            "L'ILS est une aide de précision à l'atterrissage. Le localizer donne l'alignement sur l'axe de piste, le glide la pente de descente. On centre les deux aiguilles pour rester sur le bon plan. Il sert surtout aux vols aux instruments, mais il est bon d'en connaître le principe en vol à vue.",
+        ),
+        diapo(
+            "À retenir",
+            &["VOR : une radiale · DME : une distance · ADF : une direction", "GPS : une aide précise, mais on garde carte et repères", "Transpondeur : 7500 / 7600 / 7700 par cœur", "Passe le quiz, puis identifie ces aides sur la carte"],
+            "À retenir : le VOR donne une radiale, le DME une distance, le radiocompas une direction. Le GPS est une aide précise, mais on garde la carte et les repères. Au transpondeur, on retient sept cinq, sept six et sept sept cents. Passe le quiz, puis repère ces aides sur la carte. Bon vol !",
+        ),
+    ]
+}
+
+/// « L'atmosphère, pression et vent » : composition, ISA, pression, vent.
+fn slides_atmosphere() -> Vec<Slide> {
+    vec![
+        diapo(
+            "L'atmosphère, pression et vent",
+            &["L'air dans lequel on vole", "Module : Météorologie · Phase 3"],
+            "La météo, c'est d'abord comprendre l'air dans lequel on vole. Voyons la structure de l'atmosphère, la pression, la température, et d'où vient le vent.",
+        ),
+        diapo(
+            "L'atmosphère",
+            &["Un mélange de gaz, surtout azote et oxygène", "Elle s'étage ; on vole dans la couche basse, la troposphère", "C'est là que se joue presque toute la météo"],
+            "L'atmosphère est un mélange de gaz, surtout d'azote et d'oxygène, retenu par la gravité. Elle s'étage en couches. On vole dans la plus basse, la troposphère, celle où se concentrent la vapeur d'eau, les nuages et presque tous les phénomènes météo.",
+        ),
+        diapo(
+            "Température, pression, densité",
+            &["En montant : la pression baisse, la température baisse, l'air se raréfie", "Ces trois grandeurs sont liées", "Un air chaud et humide est moins dense : l'avion vole « moins bien »"],
+            "Trois grandeurs décrivent l'air : la pression, la température et la densité. En montant, la pression diminue, la température baisse en général, et l'air se raréfie. Ces grandeurs sont liées. Retiens surtout qu'un air chaud, peu dense, ou humide, dégrade les performances de l'avion, au décollage comme en montée.",
+        ),
+        diapo(
+            "L'atmosphère type (ISA)",
+            &["Une atmosphère de référence pour comparer et calculer", "Au niveau de la mer : 1013 hPa et 15 °C", "La température baisse d'environ 2 °C par 1000 ft"],
+            "Pour comparer et calculer, on a défini une atmosphère de référence, l'atmosphère type, ou ISA. Au niveau de la mer, elle pose mille treize hectopascals et quinze degrés. Et la température y baisse d'environ deux degrés tous les mille pieds. L'atmosphère réelle s'en écarte, mais cette référence sert de base aux performances et à l'altimétrie.",
+        ),
+        diapo(
+            "La pression et les isobares",
+            &["La pression varie dans l'espace et dans le temps", "On relie les points de même pression : les isobares", "Dépressions (basses pressions) et anticyclones (hautes pressions)"],
+            "La pression varie d'un endroit à l'autre et au fil du temps. Sur les cartes, on relie les points de même pression par des lignes, les isobares. Là où la pression est basse, c'est une dépression, souvent synonyme de mauvais temps ; là où elle est haute, un anticyclone, souvent plus calme.",
+        ),
+        diapo(
+            "D'où vient le vent",
+            &["L'air se déplace des hautes vers les basses pressions", "Isobares serrées = fort gradient = vent fort", "Le vent tourne autour des dépressions et des anticyclones"],
+            "Le vent naît des différences de pression : l'air tend à aller des hautes vers les basses pressions. Plus les isobares sont serrées, plus le gradient est fort, plus le vent est fort. Du fait de la rotation de la Terre, le vent ne va pas tout droit : il tourne autour des dépressions et des anticyclones.",
+        ),
+        diapo(
+            "Le vent de surface",
+            &["Près du sol, le frottement ralentit et tourne le vent", "Le vent du sol diffère de celui en altitude", "Il peut être turbulent et variable (rafales)"],
+            "Près du sol, le frottement ralentit le vent et modifie sa direction par rapport à celui d'altitude. Le vent de surface est souvent plus faible, mais aussi plus turbulent et variable, avec des rafales. On en tient compte au décollage et à l'atterrissage, et on le donne en direction et en force, par exemple à l'ATIS.",
+        ),
+        diapo(
+            "À retenir",
+            &["On vole dans la troposphère ; air chaud/humide = moins dense", "ISA : 1013 hPa, 15 °C, −2 °C/1000 ft", "Le vent va des hautes vers les basses pressions (isobares serrées = fort)", "Passe le quiz, puis lis une carte de pression"],
+            "À retenir : on vole dans la troposphère, et un air chaud ou humide, moins dense, pénalise l'avion. L'atmosphère type pose mille treize hectopascals et quinze degrés. Le vent souffle des hautes vers les basses pressions, d'autant plus fort que les isobares sont serrées. Passe le quiz, puis lis une carte de pression. Bon vol !",
+        ),
+    ]
+}
+
+/// « Humidité, nuages et stabilité » : condensation, stabilité, genres de nuages.
+fn slides_nuages() -> Vec<Slide> {
+    vec![
+        diapo(
+            "Humidité, nuages et stabilité",
+            &["Comment se forment les nuages, et ce qu'ils annoncent", "Module : Météorologie · Phase 3"],
+            "Les nuages racontent ce que fait l'atmosphère. Voyons comment la vapeur d'eau se transforme en nuage, le rôle de la stabilité de l'air, et ce que les grands types de nuages annoncent.",
+        ),
+        diapo(
+            "L'humidité de l'air",
+            &["L'air contient de la vapeur d'eau, invisible", "L'air chaud peut en contenir plus que l'air froid", "Refroidi, il atteint la saturation : la vapeur se condense"],
+            "L'air contient toujours de la vapeur d'eau, invisible. Un air chaud peut en contenir beaucoup, un air froid beaucoup moins. Quand on refroidit une masse d'air humide, elle finit par atteindre la saturation : la vapeur ne peut plus rester gazeuse et se condense en fines gouttelettes.",
+        ),
+        diapo(
+            "La formation des nuages",
+            &["Un nuage, ce sont des gouttelettes (ou des cristaux) en suspension", "Il se forme quand l'air monte et se refroidit jusqu'à saturation", "La base du nuage marque le niveau de condensation"],
+            "Un nuage, ce sont justement ces gouttelettes d'eau, ou des cristaux de glace en altitude, en suspension. Il se forme quand de l'air humide s'élève, se détend et se refroidit jusqu'à la saturation. Le niveau où cela se produit marque la base du nuage.",
+        ),
+        diapo(
+            "Pourquoi l'air monte",
+            &["Réchauffement du sol (convection, thermiques)", "Soulèvement par le relief", "Soulèvement à l'avant d'un front"],
+            "Plusieurs causes font monter l'air. Le réchauffement du sol crée des bulles d'air chaud qui s'élèvent, la convection, à l'origine des thermiques et des cumulus. Le relief force l'air à grimper le long des pentes. Et, aux abords d'un front, une masse d'air en soulève une autre. Dans tous les cas, l'air qui monte refroidit.",
+        ),
+        diapo(
+            "Stabilité et instabilité",
+            &["Air stable : l'air qui monte redescend → couches, stratus, brume", "Air instable : l'air continue de monter → cumulus, averses, turbulence", "L'instabilité donne les gros développements verticaux"],
+            "L'air peut être stable ou instable. Stable, une bulle qui s'élève tend à redescendre : on a des couches, des stratus, de la brume, un temps calme mais parfois bouché. Instable, la bulle continue de monter toute seule : on a des cumulus, des averses, de la turbulence, et, poussé à l'extrême, de gros développements verticaux.",
+        ),
+        diapo(
+            "Les étages de nuages",
+            &["Élevés (cirrus) : cristaux de glace, annoncent souvent un changement", "Moyens (alto) : voile ou bancs, temps qui se couvre", "Bas (stratus, cumulus) : plafond, averses"],
+            "On classe les nuages par étage. Les nuages élevés, les cirrus, faits de cristaux de glace, annoncent souvent l'arrivée d'une perturbation. Les nuages moyens, les alto, épaississent le ciel. Les nuages bas, stratus et cumulus, donnent le plafond sous lequel on vole et, pour les cumulus actifs, des averses.",
+        ),
+        diapo(
+            "Le nuage à surveiller : le Cb",
+            &["Le cumulonimbus : un cumulus devenu énorme, jusqu'à très haut", "Orages, fortes averses, grêle, turbulence violente, givrage", "On ne le traverse pas : on le contourne largement"],
+            "Un nuage demande un respect absolu : le cumulonimbus, le Cb. C'est un cumulus devenu énorme, qui monte parfois jusqu'à la tropopause. Il concentre tous les dangers : orage, fortes averses, grêle, turbulence violente, givrage, courants verticaux. On ne le traverse jamais : on le contourne largement, ou on renonce.",
+        ),
+        diapo(
+            "À retenir",
+            &["Air humide refroidi → saturation → nuage", "Air stable = couches/stratus · instable = cumulus/averses", "Cirrus annoncent · Cb = tous les dangers, à éviter", "Passe le quiz, puis observe le ciel avant de voler"],
+            "À retenir : un air humide qui monte et se refroidit jusqu'à saturation donne un nuage. L'air stable fait des couches et des stratus, l'air instable des cumulus et des averses. Les cirrus annoncent un changement, et le cumulonimbus concentre tous les dangers : on l'évite. Passe le quiz, puis observe le ciel avant chaque vol. Bon vol !",
+        ),
+    ]
+}
+
+/// « Masses d'air, fronts et dangers » : fronts, givrage, turbulence, orage, visibilité.
+fn slides_fronts() -> Vec<Slide> {
+    vec![
+        diapo(
+            "Masses d'air, fronts et dangers",
+            &["Quand deux masses d'air se rencontrent", "Module : Météorologie · Phase 3"],
+            "Le temps change surtout là où des masses d'air différentes se rencontrent : les fronts. Voyons les fronts, puis les grands dangers météo pour le vol à vue.",
+        ),
+        diapo(
+            "Les masses d'air",
+            &["Une grande étendue d'air aux propriétés homogènes", "Chaude ou froide, humide ou sèche, selon son origine", "Une perturbation, c'est la rencontre de deux masses"],
+            "Une masse d'air est une vaste étendue d'air aux propriétés assez homogènes, qu'elle a prises sur sa région d'origine : chaude ou froide, humide ou sèche. Quand deux masses différentes se rencontrent, elles ne se mélangent pas tout de suite : la frontière entre elles, c'est un front, au cœur des perturbations.",
+        ),
+        diapo(
+            "Le front chaud",
+            &["L'air chaud glisse doucement au-dessus de l'air froid", "Montée lente et étendue → nuages en couches, pluie continue", "Plafonds qui s'abaissent, visibilité réduite sur une large zone"],
+            "Au front chaud, l'air chaud monte en pente douce au-dessus de l'air froid. Cette ascension lente et étalée forme de larges couches de nuages et une pluie continue. Le ciel se couvre longtemps à l'avance, les plafonds s'abaissent et la visibilité se réduit sur une grande étendue : un piège classique pour le vol à vue.",
+        ),
+        diapo(
+            "Le front froid",
+            &["L'air froid s'enfonce sous l'air chaud et le soulève brutalement", "Ascension vive → cumulus, cumulonimbus, averses, orages", "Passage rapide, souvent suivi d'une belle éclaircie"],
+            "Au front froid, l'air froid s'avance et s'enfonce sous l'air chaud en le soulevant brutalement. Cette ascension vive engendre de gros cumulus, des cumulonimbus, des averses et des orages, souvent alignés. Le passage est plus rapide que celui du front chaud, et il est fréquemment suivi d'une belle éclaircie, mais ventée.",
+        ),
+        diapo(
+            "Le givrage",
+            &["De l'eau en surfusion gèle au contact de l'avion", "Il alourdit, déforme les profils, peut boucher le Pitot", "Risque en nuage ou pluie par températures proches de 0 °C"],
+            "Le givrage se produit quand des gouttelettes d'eau encore liquides sous zéro degré, en surfusion, gèlent au contact de l'avion. La glace alourdit l'appareil, déforme les profils donc réduit la portance, et peut boucher la prise Pitot. Le risque existe en nuage ou sous la pluie, par températures proches de zéro : on quitte alors ces conditions.",
+        ),
+        diapo(
+            "Turbulence et orage",
+            &["Turbulence : thermique (convection) ou de relief (sous le vent)", "L'orage (Cb) : rafales, microrafales, grêle, foudre", "On reste loin des cumulonimbus, au sol comme en vol"],
+            "La turbulence secoue l'avion : elle est thermique, due aux bulles d'air chaud, ou dynamique, liée au relief, surtout sous le vent des montagnes. L'orage, lié au cumulonimbus, ajoute rafales et microrafales très dangereuses près du sol, grêle et foudre. La règle est simple : on reste loin des cumulonimbus, à l'atterrissage comme en route.",
+        ),
+        diapo(
+            "La visibilité réduite",
+            &["Brouillard, brume, précipitations abaissent la visibilité", "Le brouillard de rayonnement se forme par nuit claire et calme", "Sous les minima VMC, le vol à vue n'est plus possible"],
+            "Enfin, la visibilité peut chuter : brouillard, brume, fortes précipitations. Le brouillard de rayonnement se forme par nuit claire et calme, quand le sol se refroidit, et se dissipe en matinée. Dès que la visibilité passe sous les minima du vol à vue, on ne vole plus à vue : on reporte, on se déroute ou on se pose.",
+        ),
+        diapo(
+            "À retenir",
+            &["Front chaud : couches, pluie continue, plafonds bas", "Front froid : averses, orages, passage rapide", "Dangers : givrage, turbulence, Cb, visibilité réduite", "Passe le quiz, puis analyse une situation météo"],
+            "À retenir : le front chaud donne des couches, une pluie continue et des plafonds bas ; le front froid des averses et des orages au passage rapide. Les grands dangers sont le givrage, la turbulence, le cumulonimbus et la baisse de visibilité. Passe le quiz, puis analyse une vraie situation météo. Bon vol !",
+        ),
+    ]
+}
+
+/// « L'information météo : METAR, TAF, TEMSI » : décoder et préparer le vol.
+fn slides_meteo_info() -> Vec<Slide> {
+    vec![
+        diapo(
+            "L'information météo",
+            &["METAR, TAF, TEMSI : préparer son vol", "Module : Météorologie · Phase 3"],
+            "Avant de partir, on consulte la météo aéronautique. Voyons les messages et cartes essentiels : l'observation METAR, la prévision TAF, les cartes TEMSI, et le dossier météo.",
+        ),
+        diapo(
+            "Le METAR : l'observation",
+            &["Ce qu'il fait maintenant sur un aérodrome", "Vent, visibilité, nuages, température, pression (QNH)", "Codé, mis à jour en général toutes les demi-heures"],
+            "Le METAR est un message d'observation : il décrit le temps qu'il fait à l'instant sur un aérodrome. Il donne le vent, la visibilité, les phénomènes, les nuages, la température et la pression QNH. Il est codé de façon standard et mis à jour en général toutes les demi-heures ou toutes les heures.",
+        ),
+        diapo(
+            "Lire un METAR",
+            &["Vent : direction puis force (ex. 24015 = du 240° à 15 kt)", "Visibilité en mètres ; nuages en octas et hauteur", "QNH précédé de Q (ex. Q1015)"],
+            "Pour lire un METAR, on prend les groupes dans l'ordre. Le vent : la direction d'où il souffle, puis la force ; par exemple deux-quatre-zéro quinze, c'est un vent du deux cent quarante degrés à quinze nœuds. Puis la visibilité en mètres, les nuages par leur quantité en octas et leur hauteur, et le QNH précédé d'un Q.",
+        ),
+        diapo(
+            "Le TAF : la prévision",
+            &["Ce qu'il va faire sur l'aérodrome, pour les heures à venir", "Même codage que le METAR, avec une période de validité", "Des évolutions annoncées (BECMG, TEMPO…)"],
+            "Le TAF est une prévision d'aérodrome : il annonce le temps attendu pour les heures à venir, avec une période de validité. Il reprend le codage du METAR et signale les évolutions prévues, par exemple un changement durable ou des phénomènes temporaires. On le lit pour savoir ce qui nous attend à l'arrivée.",
+        ),
+        diapo(
+            "Les cartes TEMSI et WINTEM",
+            &["TEMSI : carte du temps significatif (fronts, nuages, dangers, zones)", "WINTEM : cartes de vent et température en altitude", "Une vue d'ensemble, utile pour la route entière"],
+            "Deux cartes complètent les messages. La carte TEMSI montre le temps significatif : fronts, zones nuageuses, phénomènes dangereux, le long de la route. La carte WINTEM donne le vent et la température prévus aux différentes altitudes. Ensemble, elles offrent la vue d'ensemble que les METAR et TAF, ponctuels, ne donnent pas.",
+        ),
+        diapo(
+            "Le dossier météo",
+            &["On réunit METAR, TAF et cartes pour toute la route", "Départ, trajet, arrivée… et un terrain de dégagement", "On en tire une décision : partir, reporter, ou changer de plan"],
+            "Avant un vol de navigation, on constitue un dossier météo : les METAR et TAF du départ, de l'arrivée et des terrains en route, plus les cartes TEMSI et WINTEM. On n'oublie pas un terrain de dégagement. De tout cela, on tire une décision claire : partir, reporter, ou adapter la route.",
+        ),
+        diapo(
+            "Où trouver l'information",
+            &["Sites et services officiels de météo aéronautique", "Mise à jour en vol possible (ATIS, radio, organismes)", "On vérifie l'heure du message : une météo, ça vieillit vite"],
+            "On trouve ces informations auprès des services officiels de météo aéronautique, sur leurs sites dédiés, et le jeu peut s'y connecter pour des données à jour. En vol, on actualise par l'ATIS, la radio et les organismes. Et l'on regarde toujours l'heure du message : une situation météo évolue vite, une donnée ancienne peut tromper.",
+        ),
+        diapo(
+            "À retenir",
+            &["METAR : observé · TAF : prévu · TEMSI/WINTEM : vue d'ensemble", "Dossier météo complet + terrain de dégagement", "Vérifier l'heure ; décider : partir, reporter, adapter", "Passe le quiz, puis décode un vrai METAR"],
+            "À retenir : le METAR observe, le TAF prévoit, les cartes TEMSI et WINTEM donnent la vue d'ensemble. On constitue un dossier météo complet, avec un dégagement, on vérifie l'heure des messages, et l'on décide : partir, reporter ou adapter. Passe le quiz, puis entraîne-toi à décoder un vrai METAR. Bon vol !",
         ),
     ]
 }

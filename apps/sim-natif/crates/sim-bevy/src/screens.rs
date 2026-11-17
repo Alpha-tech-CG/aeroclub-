@@ -41,6 +41,8 @@ use crate::render::Graphics;
 #[derive(Event, Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Act {
     OuvrirLecon(usize),
+    /// Graphe des modules : afficher les leçons du module `k`.
+    ChoisirModule(usize),
     RetourCours,
     /// Entrer dans la salle de classe 3D pour assister à la leçon `i`.
     AssisterCours(usize),
@@ -162,6 +164,8 @@ struct Ecrans {
     /// Atlas : 0 = toute la région, 1.. = pays de la CEEAC ; aérodrome choisi.
     atlas_pays: usize,
     atlas_ad: Option<String>,
+    /// Module choisi dans le graphe des cours (sinon : le module en cours).
+    module: Option<usize>,
     /// Incrémenté à chaque changement : déclenche la reconstruction de la page.
     rev: u32,
 }
@@ -195,6 +199,7 @@ struct Donnees<'w> {
     am: Res<'w, ActiveMission>,
     cartes: Res<'w, crate::carte_nav::Cartes>,
     ecrans_etat: Res<'w, Ecrans>,
+    graphe: Res<'w, crate::graphe_modules::GrapheModules>,
 }
 
 const ETATS: [AppState; 7] = [
@@ -215,13 +220,17 @@ pub(crate) struct ReconstructionPages;
 
 impl Plugin for ScreensPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Ecrans>().init_resource::<crate::carte_nav::Cartes>().add_event::<Act>();
+        let graphe = app.world_mut().resource_mut::<Assets<Image>>().add(Image::default());
+        app.init_resource::<Ecrans>()
+            .init_resource::<crate::carte_nav::Cartes>()
+            .insert_resource(crate::graphe_modules::GrapheModules { image: graphe, n: 0 })
+            .add_event::<Act>();
         for s in ETATS {
             app.add_systems(OnEnter(s), entrer);
         }
         app.add_systems(
             Update,
-            (dev_actes, echap, traiter_actes, clic_carte, clic_atlas, preparer_cartes, reconstruire.in_set(ReconstructionPages)).chain().run_if(|s: Res<State<AppState>>| ETATS.contains(s.get())),
+            (dev_actes, echap, traiter_actes, clic_carte, clic_atlas, preparer_cartes, preparer_graphe, reconstruire.in_set(ReconstructionPages), survol_modules).chain().run_if(|s: Res<State<AppState>>| ETATS.contains(s.get())),
         );
     }
 }
@@ -333,6 +342,7 @@ fn traiter_actes(
         let lessons = pages::formation_lessons(&backend);
         match *a {
             Act::OuvrirLecon(i) => ecrans.cours = VueCours::Lecon(i),
+            Act::ChoisirModule(k) => ecrans.module = Some(k),
             Act::RetourCours => ecrans.cours = VueCours::Liste,
             Act::AssisterCours(i) => {
                 if let Some(l) = lessons.get(i) {
@@ -738,67 +748,208 @@ fn code_mission(i: usize) -> String {
 // ---------------------------------------------------------------------------
 // Cours théoriques (Curriculum).
 // ---------------------------------------------------------------------------
-fn page_cours(c: &mut ChildBuilder, f: &Fonts, art: &DashArt, d: &Donnees) {
-    let lessons = pages::formation_lessons(&d.backend);
-    entete(c, f, Some((art, "icon_book")),
-        "Cours théoriques — Pilote privé",
-        "Ton programme de théorie. Lis chaque leçon, puis valide son quiz (70 % requis) pour avancer.",
-    );
+/// Nœud cliquable du graphe des modules.
+#[derive(Component)]
+struct NoeudModule(usize);
 
-    let avec_quiz: Vec<_> = lessons.iter().filter(|l| pages::quiz_len(&l.code) > 0).collect();
-    let valides = avec_quiz.iter().filter(|l| d.career.quiz_passed(&l.code)).count();
-    c.spawn(card(UiRect::all(Val::Px(20.0)))).with_children(|k| {
-        k.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(10.0), ..default() }).with_children(|col| {
-            ligne(col, |r| {
-                text(r, "Progression du programme", f.b(16.0), WHITE);
-                espace(r);
-                text(r, &format!("{valides} / {} quiz validés", avec_quiz.len()), f.m(14.0), MUTED);
-            });
-            barre(col, 100.0 * valides as f32 / avec_quiz.len().max(1) as f32);
-        });
-    });
+/// Étiquette d'un module du graphe (visible au survol de son nœud).
+#[derive(Component)]
+struct EtiquetteModule {
+    k: usize,
+    toujours: bool,
+}
 
-    // Une colonne par module, dans l'ordre du programme.
+/// Affiche l'étiquette d'un module quand la souris passe sur son nœud.
+fn survol_modules(noeuds: Query<(&NoeudModule, &Interaction)>, mut etiquettes: Query<(&EtiquetteModule, &mut Visibility)>) {
+    let survole = noeuds.iter().find(|(_, i)| **i != Interaction::None).map(|(n, _)| n.0);
+    for (e, mut v) in &mut etiquettes {
+        let voir = e.toujours || survole == Some(e.k);
+        v.set_if_neq(if voir { Visibility::Inherited } else { Visibility::Hidden });
+    }
+}
+
+/// Modules dans l'ordre du programme.
+fn modules_du_programme(lessons: &[net::LessonDto]) -> Vec<String> {
     let mut modules: Vec<String> = Vec::new();
-    for l in &lessons {
+    for l in lessons {
         if !modules.contains(&l.module) {
             modules.push(l.module.clone());
         }
     }
-    c.spawn(Node { flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(22.0), row_gap: Val::Px(22.0), align_items: AlignItems::FlexStart, ..default() })
-        .with_children(|grille| {
-            for m in &modules {
-                let liste: Vec<(usize, &net::LessonDto)> = lessons.iter().enumerate().filter(|(_, l)| &l.module == m).collect();
-                grille
-                    .spawn(Node {
-                        flex_grow: 1.0,
-                        flex_basis: Val::Px(0.0),
-                        min_width: Val::Px(300.0),
-                        flex_direction: FlexDirection::Column,
-                        row_gap: Val::Px(12.0),
+    modules
+}
+
+/// Avancement d'un module : (quiz validés, quiz du module).
+fn avancement(career: &Career, lessons: &[net::LessonDto], module: &str) -> (usize, usize) {
+    let quiz: Vec<_> = lessons.iter().filter(|l| l.module == module && pages::quiz_len(&l.code) > 0).collect();
+    (quiz.iter().filter(|l| career.quiz_passed(&l.code)).count(), quiz.len())
+}
+
+fn page_cours(c: &mut ChildBuilder, f: &Fonts, art: &DashArt, d: &Donnees) {
+    use crate::graphe_modules::{foyer_frac, position, FOND, H, W};
+    let lessons = pages::formation_lessons(&d.backend);
+    entete(c, f, Some((art, "icon_book")),
+        "Cours théoriques — Pilote privé",
+        "Chaque orbite est un module ; au centre, la licence. Choisis un module, lis ses leçons, valide leurs quiz (70 % requis).",
+    );
+
+    let modules = modules_du_programme(&lessons);
+    let n = modules.len();
+    let etats: Vec<(usize, usize)> = modules.iter().map(|m| avancement(&d.career, &lessons, m)).collect();
+    let fini = |k: usize| etats[k].1 > 0 && etats[k].0 == etats[k].1;
+    // Module en cours = le premier qui n'est pas terminé.
+    let en_cours = (0..n).find(|&k| !fini(k)).unwrap_or(n.saturating_sub(1));
+    let choisi = d.ecrans_etat.module.filter(|&k| k < n).unwrap_or(en_cours);
+    let valides: usize = etats.iter().map(|e| e.0).sum();
+    let total: usize = etats.iter().map(|e| e.1).sum();
+    let fond = Color::srgb(FOND[0], FOND[1], FOND[2]);
+    let a_venir = Color::srgb(0.10, 0.14, 0.26);
+    let bord_a_venir = Color::srgb(0.70, 0.75, 0.86);
+    let foyer_px = foyer_frac() * Vec2::new(W as f32, H as f32);
+
+    // --- Le graphe. ---
+    c.spawn((
+        Node { flex_direction: FlexDirection::Column, padding: UiRect::all(Val::Px(20.0)), row_gap: Val::Px(8.0), border: UiRect::all(Val::Px(1.0)), ..default() },
+        BackgroundColor(fond.with_alpha(0.42)),
+        BorderColor(LINE),
+        BorderRadius::all(Val::Px(18.0)),
+    ))
+    .with_children(|k| {
+        ligne(k, |r| {
+            text(r, &format!("{n} modules"), f.m(15.0), MUTED);
+            espace(r);
+            text(r, &format!("{valides} / {total} quiz validés"), f.m(15.0), MUTED);
+        });
+        k.spawn((
+            Node { width: Val::Percent(100.0), aspect_ratio: Some(W as f32 / H as f32), ..default() },
+            ImageNode::new(d.graphe.image.clone()),
+        ))
+        .with_children(|g| {
+            // Le foyer : la licence.
+            let fo = foyer_frac();
+            g.spawn(Node {
+                position_type: PositionType::Absolute,
+                right: Val::Percent(100.0 - fo.x * 100.0 + 1.6),
+                top: Val::Percent(fo.y * 100.0 - 10.0),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::FlexEnd,
+                ..default()
+            })
+            .with_children(|t| {
+                text(t, "F₁", f.b(20.0), WHITE);
+                text(t, "Licence PPL", f.b(14.0), GOLD);
+            });
+            for (k, m) in modules.iter().enumerate() {
+                let p = position(k, n);
+                let (x, y) = (100.0 * p.x / W as f32, 100.0 * p.y / H as f32);
+                let (ok, tot) = etats[k];
+                let (fond_n, bord, taille) = if fini(k) {
+                    (GOLD, GOLD, 34.0)
+                } else if k == en_cours {
+                    (fond, GOLD, 38.0)
+                } else {
+                    (a_venir, bord_a_venir, 32.0)
+                };
+                let taille = if k == choisi { taille + 10.0 } else { taille };
+                g.spawn((
+                    Button,
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Percent(x),
+                        top: Val::Percent(y),
+                        width: Val::Px(taille),
+                        height: Val::Px(taille),
+                        margin: UiRect { left: Val::Px(-taille / 2.0), top: Val::Px(-taille / 2.0), ..default() },
+                        border: UiRect::all(Val::Px(if k == choisi { 5.0 } else { 3.5 })),
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::Center,
                         ..default()
-                    })
+                    },
+                    BackgroundColor(fond_n),
+                    BorderColor(bord),
+                    BorderRadius::MAX,
+                    Hover { base: fond_n, hover: GOLD_HOVER },
+                    act(Act::ChoisirModule(k)),
+                    NoeudModule(k),
+                ))
+                .with_children(|b| text(b, &format!("{}", k + 1), f.b(if k == choisi { 17.0 } else { 14.0 }), if fini(k) { INK } else { WHITE }));
+                // Étiquette au survol, du côté opposé au foyer.
+                let dehors = (p - foyer_px).normalize_or(Vec2::NEG_X);
+                let mut e = Node {
+                    position_type: PositionType::Absolute,
+                    flex_direction: FlexDirection::Column,
+                    padding: UiRect::axes(Val::Px(10.0), Val::Px(5.0)),
+                    border: UiRect::all(Val::Px(1.0)),
+                    ..default()
+                };
+                let ecart = 2.4;
+                if dehors.x < -0.3 {
+                    e.right = Val::Percent(100.0 - x + ecart);
+                    e.align_items = AlignItems::FlexEnd;
+                } else {
+                    e.left = Val::Percent(x + ecart);
+                }
+                e.top = Val::Percent(y + if dehors.y < -0.3 { -6.5 } else if dehors.y > 0.3 { 1.0 } else { -2.8 });
+                g.spawn((
+                    e,
+                    BackgroundColor(fond),
+                    BorderColor(GOLD),
+                    BorderRadius::all(Val::Px(8.0)),
+                    GlobalZIndex(5),
+                    Visibility::Hidden,
+                    EtiquetteModule { k, toujours: false },
+                ))
+                .with_children(|t| {
+                    let couleur = if k == choisi { GOLD } else { Color::srgb(0.80, 0.84, 0.92) };
+                    text(t, pages::module_label(m), f.b(15.0), couleur);
+                    text(t, &if tot == 0 { "lecture".to_string() } else { format!("{ok}/{tot} quiz") }, f.m(12.0), FAINT);
+                });
+            }
+        });
+        // Légende.
+        ligne(k, |r| {
+            for (coul, bord, lib) in [(GOLD, GOLD, "Terminé"), (fond, GOLD, "En cours"), (a_venir, bord_a_venir, "À venir")] {
+                r.spawn((
+                    Node { width: Val::Px(16.0), height: Val::Px(16.0), border: UiRect::all(Val::Px(3.0)), ..default() },
+                    BackgroundColor(coul),
+                    BorderColor(bord),
+                    BorderRadius::MAX,
+                ));
+                text(r, lib, f.r(14.0), MUTED);
+            }
+            espace(r);
+            text(r, "Clique sur un module pour voir ses leçons", f.r(14.0), FAINT);
+        });
+    });
+
+    // --- Les leçons du module choisi. ---
+    let Some(m) = modules.get(choisi) else { return };
+    let liste: Vec<(usize, &net::LessonDto)> = lessons.iter().enumerate().filter(|(_, l)| &l.module == m).collect();
+    ligne(c, |r| {
+        badge(r, f, &format!("MODULE {}", choisi + 1));
+        text(r, pages::module_label(m), f.b(24.0), WHITE);
+        espace(r);
+        let nb = liste.len();
+        text(r, &format!("{nb} leçon{} · {}/{} quiz validés", if nb > 1 { "s" } else { "" }, etats[choisi].0, etats[choisi].1), f.m(14.0), MUTED);
+    });
+    c.spawn(Node { flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(18.0), row_gap: Val::Px(18.0), align_items: AlignItems::FlexStart, ..default() })
+        .with_children(|grille| {
+            for (i, l) in liste {
+                let (lib, ton) = etat_lecon(&d.career, &l.code);
+                grille
+                    .spawn(Node { width: Val::Percent(31.5), min_width: Val::Px(320.0), flex_grow: 1.0, flex_direction: FlexDirection::Column, ..default() })
                     .with_children(|col| {
-                        ligne(col, |r| {
-                            text(r, pages::module_label(m), f.b(19.0), WHITE);
-                            espace(r);
-                            let n = liste.len();
-                            text(r, &format!("{n} leçon{}", if n > 1 { "s" } else { "" }), f.m(13.0), FAINT);
-                        });
-                        for (i, l) in liste {
-                            let (lib, ton) = etat_lecon(&d.career, &l.code);
-                            carte_cliquable(col, act(Act::OuvrirLecon(i)), LINE, |k| {
-                                ligne(k, |r| {
-                                    dashboard::icon(r, art.img("icon_book"), 16.0, MUTED);
-                                    badge(r, f, &lesson_badge(&lessons, i));
-                                    espace(r);
-                                    etat(r, f, &lib, ton);
-                                });
-                                text(k, &l.title, f.b(18.0), WHITE);
-                                let resume = l.summary.as_deref().or(l.content.as_deref()).unwrap_or("");
-                                text(k, &court(resume, 120), f.r(14.0), MUTED);
+                        carte_cliquable(col, act(Act::OuvrirLecon(i)), LINE, |k| {
+                            ligne(k, |r| {
+                                dashboard::icon(r, art.img("icon_book"), 16.0, MUTED);
+                                badge(r, f, &lesson_badge(&lessons, i));
+                                espace(r);
+                                etat(r, f, &lib, ton);
                             });
-                        }
+                            text(k, &l.title, f.b(18.0), WHITE);
+                            let resume = l.summary.as_deref().or(l.content.as_deref()).unwrap_or("");
+                            text(k, &court(resume, 120), f.r(14.0), MUTED);
+                        });
                     });
             }
         });
@@ -1712,6 +1863,23 @@ fn dev_actes(mut frame: Local<u32>, mut acts: EventWriter<Act>) {
 const CARTE_L: f32 = 1100.0;
 
 /// Prépare les images des cartes (première ouverture) et y redessine la route.
+/// Dessine le fond du graphe des modules (une fois par nombre de modules).
+fn preparer_graphe(
+    state: Res<State<AppState>>,
+    backend: Res<net::Backend>,
+    mut graphe: ResMut<crate::graphe_modules::GrapheModules>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    if *state.get() != AppState::Formation {
+        return;
+    }
+    let n = modules_du_programme(&pages::formation_lessons(&backend)).len();
+    if n != graphe.n {
+        graphe.n = n;
+        images.insert(&graphe.image, crate::graphe_modules::dessiner(n));
+    }
+}
+
 fn preparer_cartes(
     state: Res<State<AppState>>,
     ecrans: Res<Ecrans>,

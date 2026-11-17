@@ -21,6 +21,12 @@ use fdm::Simulation;
 
 mod net;
 mod portail;
+mod generique;
+mod tableau;
+mod graphe_modules;
+mod aeroclub;
+mod cinematique;
+mod personnage;
 mod pages;
 mod career;
 mod dashboard;
@@ -158,6 +164,11 @@ fn main() {
         .add_event::<SimCommand>()
         // Pages (connexion, menus, formation, carnet…) : un état Bevy par page.
         .add_plugins(pages::PagesPlugin)
+        .add_plugins(generique::GeneriquePlugin)
+        .add_plugins(cinematique::CinematiquePlugin)
+        .add_plugins(tableau::TableauPlugin)
+        .add_plugins(aeroclub::AeroclubPlugin)
+        .add_plugins(personnage::PersonnagePlugin)
         // Ciel, brume, HDR, ombres, préréglages graphiques, compteur F3.
         .add_plugins(sol_detail::SolDetailPlugin)
         .add_plugins(commandes::CommandesPlugin)
@@ -217,13 +228,13 @@ fn main() {
         .add_systems(Update, carte::ombres_chunks)
         .add_systems(Update, eclairage::maj_eclairage)
         .add_systems(Update, balisage::maj_balisage.after(update_camera))
-        .add_systems(Update, (carte::streamer_chunks, carte::maj_poi).run_if(in_state(AppState::Flight)).run_if(|| !std::env::var("ACADEMIE_SANS").unwrap_or_default().split(',').any(|x| x == "chunks")))
+        .add_systems(Update, (carte::streamer_chunks, carte::maj_poi).run_if(generique::scene_3d).run_if(|| !std::env::var("ACADEMIE_SANS").unwrap_or_default().split(',').any(|x| x == "chunks")))
         // Imagerie HD (dev) : sol drapé et toits, par chunk proche.
         .add_systems(Update, (hd::maj_hd, hd::classer_toits, hd::toits_hd, facades::appliquer_facades, facades::eclairer_facades).chain().run_if(in_state(AppState::Flight)).run_if(|| !std::env::var("ACADEMIE_SANS").unwrap_or_default().split(',').any(|x| x == "hd")))
         // Circulation sur les vraies routes (OSM), autour de la caméra.
-        .add_systems(Update, trafic::maj_trafic.after(update_camera).run_if(in_state(AppState::Flight)).run_if(|| !std::env::var("ACADEMIE_SANS").unwrap_or_default().split(',').any(|x| x == "trafic")))
-        .add_systems(Update, pietons::maj_pietons.after(update_camera).run_if(in_state(AppState::Flight)).run_if(|| !std::env::var("ACADEMIE_SANS").unwrap_or_default().split(',').any(|x| x == "pietons")))
+        .add_systems(Update, trafic::maj_trafic.after(update_camera).run_if(generique::scene_3d).run_if(|| !std::env::var("ACADEMIE_SANS").unwrap_or_default().split(',').any(|x| x == "trafic")))
+        .add_systems(Update, pietons::maj_pietons.after(update_camera).run_if(generique::scene_3d).run_if(|| !std::env::var("ACADEMIE_SANS").unwrap_or_default().split(',').any(|x| x == "pietons")))
         // Arbres réels (détectés sur l'imagerie, dev) autour de la caméra.
-        .add_systems(Update, arbres::maj_arbres.run_if(in_state(AppState::Flight)).run_if(|| !std::env::var("ACADEMIE_SANS").unwrap_or_default().split(',').any(|x| x == "arbres")))
+        .add_systems(Update, arbres::maj_arbres.run_if(generique::scene_3d).run_if(|| !std::env::var("ACADEMIE_SANS").unwrap_or_default().split(',').any(|x| x == "arbres")))
         .run();
 }

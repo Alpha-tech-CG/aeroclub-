@@ -25,8 +25,10 @@ use crate::net;
 // ---------------------------------------------------------------------------
 #[derive(States, Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum AppState {
-    /// Page d'accueil (portail APV Flight Academy) — voir `portail.rs`.
+    /// Générique de démarrage (logo, cinématique, écran-titre) — voir `generique.rs`.
     #[default]
+    Generique,
+    /// Page d'accueil (portail APV Flight Academy) — voir `portail.rs`.
     Accueil,
     Login,
     Register,
@@ -143,7 +145,8 @@ impl Plugin for PagesPlugin {
             Ok("parametres") => AppState::Options,
             Ok("libre") => AppState::Selection,
             Ok("debrief") => AppState::Debrief,
-            _ => AppState::Accueil,
+            Ok("accueil") => AppState::Accueil,
+            _ => AppState::Generique,
         };
         app.insert_resource(UiFonts { ui })
             .insert_state(initial)

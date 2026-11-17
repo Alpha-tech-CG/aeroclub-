@@ -10,3 +10,6 @@
 /assets/regions/*/chunks/
 /dist/
 /assets/regions/*/packs/
+
+# Téléchargements bruts (packs de personnages…), régénérés par les outils.
+/cache/

@@ -313,6 +313,55 @@ pub(super) enum Anim {
     Elt,
     /// Service d'alerte, signaux au sol, interception.
     Alerte,
+    // --- Phases 5 à 7 : réglementation, licences, facteurs humains. ---
+    /// Pyramide OACI / Europe / État ; étage mis en avant (0 : aucun).
+    Organismes(u8),
+    /// Enquête de sécurité après un accident.
+    Bea,
+    /// AIP, cartes, NOTAM.
+    Documentation,
+    /// Les deux licences de loisir.
+    LicenceCartes,
+    /// Les étapes jusqu'à la licence.
+    ParcoursLicence,
+    /// Les qualifications autour de la licence.
+    Qualifications,
+    /// Expérience récente sur 90 jours.
+    Recence,
+    /// Certificat médical.
+    Medical,
+    /// L'air se raréfie en altitude.
+    Altitude,
+    /// Ce qu'on ressent et ce qu'on peut vraiment, en hypoxie.
+    Hypoxie,
+    /// Respiration trop rapide, puis calmée.
+    Hyperventilation,
+    /// L'oreille moyenne et la pression.
+    Oreille,
+    /// Monoxyde de carbone par le chauffage cabine.
+    MonoxydeCarbone,
+    /// Le facteur de charge voile la vue.
+    Accelerations,
+    /// Vue, ouïe, équilibre.
+    Sens,
+    /// Balayer le ciel depuis le cockpit.
+    Vision,
+    /// L'oreille interne trompe dans les nuages.
+    OreilleInterne,
+    /// Faux horizon et piste trompeuse.
+    Illusions,
+    /// La représentation mentale de la situation.
+    RepresentationMentale,
+    /// Priorités : piloter, naviguer, communiquer.
+    Attention,
+    /// La vigilance sur 24 heures.
+    Circadien,
+    /// Stress et performance.
+    Stress,
+    /// Les barrières qui rattrapent l'erreur.
+    Erreur,
+    /// Savoir renoncer : dégagement, demi-tour.
+    Renoncer,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -514,6 +563,12 @@ pub(super) fn illustrations(code: &str) -> Option<Vec<Anim>> {
         "av-situations" => vec![VirageEngage, VirageEngage, Vrille, SortieVrille, VirageBas, Sillage, Vrille],
         "av-urgences" => vec![AtterrissageForce, PanneReflexes, ChoixTerrain, AtterrissageForce, PanneDecollage, Amerrissage, PanneReflexes],
         "av-securite" => vec![PlanVol, PlanVol, Cloture, Appel(false), Appel(true), Elt, Alerte, Appel(true)],
+        // --- Phases 5 à 7 ---
+        "inst-cadre" => vec![Organismes(0), Organismes(1), Organismes(2), Organismes(3), Bea, Documentation, Organismes(0)],
+        "lic-europeennes" => vec![LicenceCartes, LicenceCartes, ParcoursLicence, Qualifications, Recence, Medical, LicenceCartes],
+        "fh-physiologie" => vec![Altitude, Altitude, Hypoxie, Hyperventilation, Oreille, MonoxydeCarbone, Accelerations, Hypoxie],
+        "fh-perception" => vec![Sens, Sens, Vision, OreilleInterne, Illusions, Instrument(Instr::HorizonCap), Sens],
+        "fh-performances" => vec![RepresentationMentale, RepresentationMentale, Attention, Circadien, Stress, Erreur, Renoncer, RepresentationMentale],
         _ => return None,
     })
 }
@@ -619,6 +674,28 @@ pub(super) fn anime(a: Anim) -> bool {
             | Cloture
             | Appel(_)
             | Alerte
+            | Organismes(_)
+            | Bea
+            | Documentation
+            | LicenceCartes
+            | ParcoursLicence
+            | Qualifications
+            | Recence
+            | Medical
+            | Altitude
+            | Hypoxie
+            | Hyperventilation
+            | Oreille
+            | Accelerations
+            | Sens
+            | OreilleInterne
+            | Illusions
+            | RepresentationMentale
+            | Attention
+            | Circadien
+            | Stress
+            | Erreur
+            | Renoncer
     )
 }
 
@@ -784,6 +861,30 @@ pub(super) fn dessiner(a: Anim, tm: f32) -> Vec<u8> {
         Appel(mayday) => d_appel(t, mayday),
         Elt => d_elt(t, tm),
         Alerte => d_alerte(t),
+        Organismes(n) => d_organismes(t, n),
+        Bea => d_bea(t),
+        Documentation => d_documentation(t),
+        LicenceCartes => d_licence_cartes(t),
+        ParcoursLicence => d_parcours_licence(t),
+        Qualifications => d_qualifications(t),
+        Recence => d_recence(t),
+        Medical => d_medical(t),
+        Altitude => d_altitude(t),
+        Hypoxie => d_hypoxie(t),
+        Hyperventilation => d_hyperventilation(t),
+        Oreille => d_oreille(t),
+        MonoxydeCarbone => d_monoxyde(t, tm),
+        Accelerations => d_accelerations(t),
+        Sens => d_sens(t),
+        Vision => d_vision(t, tm),
+        OreilleInterne => d_oreille_interne(t),
+        Illusions => d_illusions(t),
+        RepresentationMentale => d_representation(t),
+        Attention => d_attention(t),
+        Circadien => d_circadien(t),
+        Stress => d_stress(t),
+        Erreur => d_erreur(t),
+        Renoncer => d_renoncer(t),
         Portance | Axes | Virage | Circuit => {}
     }
     t.octets()
@@ -1945,6 +2046,206 @@ pub(super) fn etiquettes(a: Anim) -> Vec<Etiq> {
             ec(520.0, 378.0, "V : BESOIN D'AIDE"),
             ec(705.0, 378.0, "X : AIDE MÉDICALE"),
             ec(200.0, 395.0, "SIGNAUX AU SOL SANS RADIO →").couleur(T_GRIS),
+        ],
+        // --- Phases 5 à 7. ---
+        Organismes(n) => {
+            let (c1, c2, c3) = match n {
+                1 => (T_ORANGE, T_TXT, T_TXT),
+                2 => (T_TXT, T_ORANGE, T_TXT),
+                3 => (T_TXT, T_TXT, T_ORANGE),
+                _ => (T_TXT, T_TXT, T_TXT),
+            };
+            vec![
+                eg(420.0, 110.0, "OACI : NORMES MONDIALES (CHICAGO, 1944)").couleur(c1),
+                eg(470.0, 205.0, "EUROPE : RÈGLES HARMONISÉES").couleur(c2),
+                eg(540.0, 310.0, "ÉTAT : DGAC EN FRANCE").couleur(c3),
+                ec(330.0, 395.0, "DU MONDIAL AU NATIONAL : LES MÊMES RÈGLES"),
+            ]
+        }
+        Bea => vec![
+            ec(410.0, 40.0, "BUT : COMPRENDRE POUR ÉVITER, PAS PUNIR").couleur(T_VERT),
+            ec(300.0, 160.0, "ENQUÊTE DE SÉCURITÉ (BEA)"),
+            ec(220.0, 380.0, "ACCIDENT OU INCIDENT GRAVE"),
+            ec(610.0, 355.0, "RAPPORT ET RECOMMANDATIONS"),
+        ],
+        Documentation => vec![
+            ec(165.0, 330.0, "AIP"),
+            ec(165.0, 355.0, "aérodromes, espaces, procédures"),
+            ec(410.0, 330.0, "CARTES"),
+            ec(665.0, 330.0, "NOTAM"),
+            ec(665.0, 355.0, "les changements récents"),
+            ec(410.0, 395.0, "ON VOLE À JOUR DE L'INFORMATION PUBLIÉE").couleur(T_BLEU),
+        ],
+        LicenceCartes => vec![
+            ec(230.0, 70.0, "LAPL"),
+            ec(590.0, 70.0, "PPL"),
+            ec(230.0, 310.0, "PILOTE D'AVION LÉGER"),
+            ec(230.0, 335.0, "cadre allégé"),
+            ec(590.0, 310.0, "PILOTE PRIVÉ"),
+            ec(590.0, 335.0, "reconnue à l'international"),
+            ec(410.0, 395.0, "LOISIR : ON NE PEUT PAS ÊTRE PAYÉ POUR PILOTER"),
+        ],
+        ParcoursLicence => vec![
+            ec(410.0, 60.0, "DANS UN ORGANISME DE FORMATION AGRÉÉ"),
+            ec(90.0, 270.0, "FORMATION"),
+            ec(90.0, 293.0, "théorique"),
+            ec(250.0, 270.0, "EXAMEN"),
+            ec(250.0, 293.0, "théorique"),
+            ec(410.0, 270.0, "FORMATION"),
+            ec(410.0, 293.0, "en vol"),
+            ec(570.0, 270.0, "TEST"),
+            ec(570.0, 293.0, "avec un examinateur"),
+            ec(730.0, 270.0, "LICENCE").couleur(T_VERT),
+            ec(410.0, 380.0, "UN MINIMUM D'EXPÉRIENCE AVANT LE TEST").couleur(T_GRIS),
+        ],
+        Qualifications => vec![
+            ec(150.0, 170.0, "VOL DE NUIT"),
+            ec(150.0, 360.0, "MONTAGNE"),
+            ec(670.0, 170.0, "TRAIN RENTRANT"),
+            ec(670.0, 360.0, "PAS VARIABLE"),
+            ec(410.0, 290.0, "LA LICENCE"),
+            ec(410.0, 395.0, "CHAQUE QUALIFICATION : UNE FORMATION DÉDIÉE"),
+        ],
+        Recence => vec![
+            ec(320.0, 60.0, "LES 90 DERNIERS JOURS"),
+            ec(690.0, 90.0, "EXPÉRIENCE RÉCENTE"),
+            ec(690.0, 240.0, "ex. 3 décollages et atterrissages").couleur(T_GRIS),
+            ec(320.0, 360.0, "PAS ASSEZ VOLÉ ? REMISE À NIVEAU AVEC UN INSTRUCTEUR"),
+        ],
+        Medical => vec![
+            ec(570.0, 92.0, "CERTIFICAT MÉDICAL").couleur([1.0, 1.0, 1.0]),
+            ec(570.0, 355.0, "EN COURS DE VALIDITÉ"),
+            ec(200.0, 330.0, "MÉDECIN AGRÉÉ"),
+            ec(410.0, 395.0, "INAPTE CE JOUR-LÀ ? ON NE VOLE PAS").couleur(T_ROUGE),
+        ],
+        Altitude => vec![
+            ec(430.0, 40.0, "EN MONTANT, L'AIR SE RARÉFIE"),
+            eg(140.0, 365.0, "NIVEAU DE LA MER"),
+            eg(140.0, 230.0, "≈ 10 000 ft"),
+            eg(140.0, 95.0, "≈ 20 000 ft"),
+            ec(690.0, 300.0, "MOINS D'OXYGÈNE"),
+            ec(690.0, 325.0, "à chaque inspiration"),
+        ],
+        Hypoxie => vec![
+            ec(410.0, 30.0, "L'HYPOXIE NE SE SENT PAS VENIR"),
+            eg(108.0, 55.0, "CAPACITÉS"),
+            ed(790.0, 95.0, "CE QU'ON RESSENT : TOUT VA BIEN").couleur(T_VERT),
+            ed(790.0, 335.0, "PERFORMANCES RÉELLES").couleur(T_ROUGE),
+            ec(520.0, 215.0, "ÉCART DANGEREUX").couleur(T_ORANGE),
+            ec(450.0, 400.0, "TEMPS EN ALTITUDE · AU DOUTE : REDESCENDRE"),
+        ],
+        Hyperventilation => vec![
+            ec(220.0, 40.0, "STRESS : RESPIRATION TROP RAPIDE").couleur(T_ROUGE),
+            ec(220.0, 345.0, "FOURMILLEMENTS, VERTIGES"),
+            ec(600.0, 40.0, "ON SE CALME, ON RALENTIT").couleur(T_VERT),
+            ec(600.0, 345.0, "TOUT RENTRE DANS L'ORDRE"),
+        ],
+        Oreille => vec![
+            eg(30.0, 120.0, "PRESSION QUI CHANGE").couleur(T_ROUGE),
+            ec(255.0, 140.0, "TYMPAN"),
+            ec(340.0, 210.0, "AIR"),
+            eg(450.0, 300.0, "TROMPE D'EUSTACHE"),
+            ec(565.0, 325.0, "GORGE"),
+            ec(410.0, 395.0, "EN DESCENTE : DÉGLUTIR · ENRHUMÉ, ON NE VOLE PAS").couleur(T_BLEU),
+        ],
+        MonoxydeCarbone => vec![
+            ec(150.0, 90.0, "MOTEUR"),
+            ec(250.0, 335.0, "ÉCHAPPEMENT"),
+            ec(430.0, 180.0, "CHAUFFAGE CABINE"),
+            eg(330.0, 255.0, "FUITE : CO INVISIBLE ET INODORE").couleur(T_ROUGE),
+            ec(650.0, 80.0, "CABINE"),
+            ec(650.0, 325.0, "MAUX DE TÊTE, NAUSÉES").couleur(T_ROUGE),
+            ec(410.0, 395.0, "COUPER LE CHAUFFAGE, AÉRER, SE POSER").couleur(T_VERT),
+        ],
+        Accelerations => vec![
+            ec(140.0, 330.0, "1 g : VUE NORMALE"),
+            ec(410.0, 330.0, "FACTEUR FORT : LA VUE SE VOILE").couleur(T_ORANGE),
+            ec(680.0, 330.0, "PLUS FORT : VISION EN TUNNEL").couleur(T_ROUGE),
+            ec(410.0, 395.0, "EN AVIATION LÉGÈRE : DES MANŒUVRES DOUCES").couleur(T_VERT),
+        ],
+        Sens => vec![
+            ec(150.0, 300.0, "LA VUE"),
+            ec(150.0, 325.0, "la plus fiable").couleur(T_VERT),
+            ec(410.0, 300.0, "L'OUÏE"),
+            ec(670.0, 300.0, "L'ÉQUILIBRE"),
+            ec(670.0, 325.0, "trompeur sans visibilité").couleur(T_ROUGE),
+            ec(410.0, 395.0, "EN VOL : LA VUE, CONFIRMÉE PAR LES INSTRUMENTS"),
+        ],
+        Vision => vec![
+            ec(410.0, 30.0, "ON EXPLORE LE CIEL PAR PETITS BALAYAGES"),
+            ec(410.0, 78.0, "ANGLE MORT : L'AILE ET LES MONTANTS").couleur([1.0, 1.0, 1.0]),
+            eg(580.0, 140.0, "UN AVION").couleur(T_ORANGE),
+            ec(410.0, 400.0, "DE NUIT, ÉBLOUI : ON VOIT MOINS BIEN").couleur(T_GRIS),
+        ],
+        OreilleInterne => vec![
+            ec(230.0, 30.0, "DANS LES NUAGES, L'AVION S'INCLINE…"),
+            ec(230.0, 345.0, "…MAIS ON CROIT ÊTRE À PLAT").couleur(T_ROUGE),
+            ec(620.0, 330.0, "L'HORIZON ARTIFICIEL DIT VRAI").couleur(T_VERT),
+            ec(410.0, 395.0, "CROIRE LES INSTRUMENTS, PAS SES SENSATIONS").couleur(T_BLEU),
+        ],
+        Illusions => vec![
+            ec(205.0, 40.0, "NUAGES INCLINÉS PRIS POUR L'HORIZON"),
+            eg(30.0, 252.0, "VRAI HORIZON").couleur(T_BLEU),
+            ec(615.0, 40.0, "PISTE EN PENTE OU ÉTROITE"),
+            ec(615.0, 335.0, "ON SE CROIT TROP HAUT : ON ARRIVE BAS").couleur(T_ROUGE),
+            ec(410.0, 395.0, "DE NUIT, LES ILLUSIONS SE MULTIPLIENT").couleur(T_GRIS),
+        ],
+        RepresentationMentale => vec![
+            ec(410.0, 25.0, "OÙ SUIS-JE ? LA POSITION"),
+            ed(238.0, 177.0, "LE TRAFIC"),
+            ed(285.0, 333.0, "LA MÉTÉO"),
+            eg(535.0, 333.0, "LE CARBURANT"),
+            eg(585.0, 177.0, "L'ÉTAT DE L'AVION"),
+            ec(410.0, 400.0, "ET ENSUITE ? UNE IMAGE À JOUR POUR BIEN DÉCIDER").couleur(T_BLEU),
+        ],
+        Attention => vec![
+            ec(520.0, 120.0, "3. COMMUNIQUER").couleur([1.0, 1.0, 1.0]),
+            ec(520.0, 215.0, "2. NAVIGUER").couleur([1.0, 1.0, 1.0]),
+            ec(520.0, 320.0, "1. PILOTER").couleur([1.0, 1.0, 1.0]),
+            ec(150.0, 300.0, "SE FIXER SUR UN DÉTAIL"),
+            ec(150.0, 325.0, "= PERDRE LA VUE D'ENSEMBLE").couleur(T_ROUGE),
+            ec(520.0, 395.0, "L'ATTENTION EST LIMITÉE : ON PRIORISE"),
+        ],
+        Circadien => vec![
+            ec(410.0, 30.0, "FATIGUÉ : ON NE PART PAS, OU ON ÉCOURTE").couleur(T_BLEU),
+            eg(108.0, 55.0, "VIGILANCE"),
+            ec(165.0, 330.0, "CREUX DE LA NUIT").couleur(T_ROUGE),
+            ec(500.0, 200.0, "BAISSE DE L'APRÈS-MIDI").couleur(T_ORANGE),
+            ec(100.0, 380.0, "0 h"),
+            ec(265.0, 380.0, "6 h"),
+            ec(430.0, 380.0, "12 h"),
+            ec(595.0, 380.0, "18 h"),
+            ec(760.0, 380.0, "24 h"),
+            ec(430.0, 405.0, "HEURE DE LA JOURNÉE"),
+        ],
+        Stress => vec![
+            eg(108.0, 30.0, "PERFORMANCE"),
+            ec(440.0, 50.0, "JUSTE CE QU'IL FAUT").couleur(T_VERT),
+            ec(170.0, 240.0, "TROP PEU : INATTENTION"),
+            ec(700.0, 240.0, "TROP : ON SE FIGE").couleur(T_ROUGE),
+            ec(440.0, 290.0, "NIVEAU DE STRESS"),
+            ec(220.0, 335.0, "ALERTE"),
+            ec(440.0, 335.0, "RÉSISTANCE"),
+            ec(660.0, 335.0, "ÉPUISEMENT").couleur([1.0, 1.0, 1.0]),
+            ec(440.0, 395.0, "PRÉPARATION ET ROUTINES : LE MEILLEUR ANTI-STRESS").couleur(T_BLEU),
+        ],
+        Erreur => vec![
+            ec(410.0, 40.0, "L'ERREUR EST NORMALE : DES BARRIÈRES LA RATTRAPENT"),
+            ec(90.0, 175.0, "ERREUR").couleur(T_ROUGE),
+            ec(745.0, 175.0, "RATTRAPÉE").couleur(T_VERT),
+            ec(220.0, 345.0, "CHECK-LIST"),
+            ec(360.0, 370.0, "VÉRIFICATION"),
+            ec(500.0, 345.0, "COLLATIONNEMENT"),
+            ec(640.0, 370.0, "REPÈRES"),
+            ec(410.0, 400.0, "LA DÉTECTER TÔT, PAS SE CROIRE INFAILLIBLE").couleur(T_GRIS),
+        ],
+        Renoncer => vec![
+            ec(200.0, 40.0, "MARGES : CARBURANT, MÉTÉO, PLAN B"),
+            ec(650.0, 155.0, "DESTINATION : ORAGES").couleur(T_ROUGE),
+            ec(690.0, 368.0, "DÉGAGEMENT").couleur(T_VERT),
+            ec(130.0, 170.0, "DEMI-TOUR").couleur(T_BLEU),
+            eg(350.0, 255.0, "DÉCIDER TÔT"),
+            ec(410.0, 400.0, "UNE DÉCISION PRUDENTE N'EST JAMAIS UNE MAUVAISE DÉCISION").couleur(T_VERT),
         ],
     }
 }
@@ -5582,4 +5883,554 @@ fn d_alerte(t: &mut Toile) {
     petit_avion(t, v(540.0, 120.0), 7.0, 0.0);
     let j = v(700.0, 100.0);
     forme(t, &[j + v(45.0, 0.0), j + v(-25.0, -28.0), j + v(-40.0, 0.0), j + v(-25.0, 28.0)], METAL, 2.0, ENCRE);
+}
+
+// ---------------------------------------------------------------------------
+// Phases 5 à 7 — Réglementation, licences, facteurs humains.
+// ---------------------------------------------------------------------------
+
+const MARINE: C = [0.05, 0.10, 0.25];
+const PEAU: C = [0.55, 0.38, 0.26];
+
+/// Pyramide OACI / Europe / État ; `n` : étage mis en avant (0 : aucun).
+fn d_organismes(t: &mut Toile, n: u8) {
+    let (sx, sy, base, hw) = (330.0f32, 40.0f32, 360.0f32, 230.0f32);
+    let demi = |y: f32| hw * (y - sy) / (base - sy);
+    let etages = [(sy, 147.0f32), (147.0, 253.0), (253.0, base)];
+    for (k, (y0, y1)) in etages.into_iter().enumerate() {
+        let on = n as usize == k + 1;
+        let pts = if k == 0 {
+            vec![v(sx, y0), v(sx + demi(y1), y1), v(sx - demi(y1), y1)]
+        } else {
+            vec![v(sx - demi(y0), y0), v(sx + demi(y0), y0), v(sx + demi(y1), y1), v(sx - demi(y1), y1)]
+        };
+        forme(t, &pts, if on { SURL } else { CLAIR }, if on { 3.5 } else { 2.0 }, if on { ORANGE } else { GRIS });
+    }
+    // OACI : le globe.
+    let g = v(sx, 112.0);
+    t.disque(g, 24.0, [0.45, 0.68, 0.92], 1.0);
+    ellipse(t, g, 11.0, 24.0, 1.2, BLANC);
+    ligne(t, g - v(24.0, 0.0), g + v(24.0, 0.0), 1.2, BLANC);
+    t.cercle(g, 24.0, 2.0, ENCRE, 1.0, false);
+    // Europe : des États sous une même règle.
+    rect(t, sx - 70.0, 182.0, sx + 70.0, 190.0, MARINE, 0.0, ENCRE);
+    for k in 0..5 {
+        let x = sx - 64.0 + k as f32 * 30.0;
+        rect(t, x, 198.0, x + 20.0, 222.0, BLANC, 1.5, BLEU);
+        ligne(t, v(x + 10.0, 190.0), v(x + 10.0, 198.0), 1.5, MARINE);
+    }
+    // État : le bâtiment de l'administration.
+    forme(t, &[v(sx - 60.0, 290.0), v(sx, 268.0), v(sx + 60.0, 290.0)], PALE, 1.5, ENCRE);
+    rect(t, sx - 55.0, 290.0, sx + 55.0, 335.0, BLANC, 1.5, ENCRE);
+    for k in 0..4 {
+        let x = sx - 42.0 + k as f32 * 26.0;
+        rect(t, x, 296.0, x + 8.0, 330.0, PALE, 0.0, ENCRE);
+    }
+}
+
+fn d_bea(t: &mut Toile) {
+    rect(t, 0.0, 330.0, 820.0, 420.0, HERBE_FOND, 0.0, ENCRE);
+    let r = Rep { c: v(220.0, 305.0), u: 14.0, a: -0.25 };
+    avion_profil(t, &r, &[], 0.0, 0.0, Train::Aucun);
+    for k in 0..3 {
+        t.disque(v(160.0 + k as f32 * 40.0, 330.0), 6.0, GRIS, 1.0);
+    }
+    let l = v(300.0, 235.0);
+    t.cercle(l, 55.0, 6.0, MARINE, 1.0, false);
+    t.disque(l, 50.0, CIEL_CLAIR, 0.35);
+    ligne(t, l + v(39.0, 39.0), l + v(85.0, 85.0), 10.0, MARINE);
+    fleche(t, v(400.0, 200.0), v(510.0, 200.0), 4.0, GRIS);
+    rect(t, 520.0, 80.0, 700.0, 330.0, BLANC, 2.0, ENCRE);
+    rect(t, 520.0, 80.0, 700.0, 110.0, MARINE, 0.0, ENCRE);
+    for k in 0..7 {
+        let y = 135.0 + k as f32 * 26.0;
+        ligne(t, v(540.0, y), v(680.0 - (k % 3) as f32 * 25.0, y), 2.0, PALE);
+    }
+}
+
+fn d_documentation(t: &mut Toile) {
+    // L'AIP : gros classeur.
+    rect(t, 80.0, 90.0, 250.0, 300.0, MARINE, 2.0, ENCRE);
+    rect(t, 92.0, 102.0, 238.0, 288.0, [0.12, 0.20, 0.42], 0.0, ENCRE);
+    rect(t, 115.0, 140.0, 215.0, 180.0, BLANC, 1.5, ENCRE);
+    for k in 0..3 {
+        t.disque(v(98.0, 140.0 + k as f32 * 60.0), 5.0, METAL, 1.0);
+    }
+    // Une carte pliée.
+    forme(t, &[v(300.0, 100.0), v(370.0, 90.0), v(450.0, 100.0), v(520.0, 90.0), v(520.0, 300.0), v(450.0, 310.0), v(370.0, 300.0), v(300.0, 310.0)], PAPIER, 2.0, ENCRE);
+    for x in [370.0f32, 450.0] {
+        tiret(t, v(x, 92.0), v(x, 308.0), 1.0, GRIS);
+    }
+    polyligne(t, &pts_bezier(v(305.0, 260.0), v(410.0, 150.0), v(515.0, 230.0), 16), 5.0, EAU);
+    t.cercle(v(420.0, 160.0), 22.0, 2.5, BLEU, 1.0, true);
+    // Le NOTAM.
+    rect(t, 570.0, 90.0, 760.0, 300.0, BLANC, 2.0, ENCRE);
+    forme(t, &[v(665.0, 110.0), v(700.0, 170.0), v(630.0, 170.0)], JAUNE, 2.0, ENCRE);
+    ligne(t, v(665.0, 128.0), v(665.0, 152.0), 4.0, ENCRE);
+    t.disque(v(665.0, 162.0), 3.0, ENCRE, 1.0);
+    for k in 0..5 {
+        let y = 195.0 + k as f32 * 20.0;
+        ligne(t, v(590.0, y), v(740.0 - (k % 2) as f32 * 30.0, y), 2.0, PALE);
+    }
+}
+
+/// Carte de licence (photo, lignes, en-tête de couleur).
+fn carte_licence(t: &mut Toile, x0: f32, y0: f32, w: f32, h: f32, tete: C) {
+    rect(t, x0, y0, x0 + w, y0 + h, BLANC, 2.5, ENCRE);
+    rect(t, x0, y0, x0 + w, y0 + h * 0.22, tete, 0.0, ENCRE);
+    rect(t, x0 + w * 0.07, y0 + h * 0.32, x0 + w * 0.32, y0 + h * 0.85, CLAIR, 1.5, GRIS);
+    t.disque(v(x0 + w * 0.195, y0 + h * 0.5), h * 0.09, PALE, 1.0);
+    for k in 0..4 {
+        let y = y0 + h * (0.38 + k as f32 * 0.13);
+        ligne(t, v(x0 + w * 0.4, y), v(x0 + w * 0.92 - (k % 2) as f32 * w * 0.12, y), 2.0, PALE);
+    }
+}
+
+fn d_licence_cartes(t: &mut Toile) {
+    carte_licence(t, 80.0, 90.0, 300.0, 190.0, CIEL);
+    carte_licence(t, 440.0, 90.0, 300.0, 190.0, MARINE);
+    petit_avion(t, v(330.0, 115.0), 4.0, 0.0);
+    let g = v(705.0, 110.0);
+    t.disque(g, 13.0, [0.45, 0.68, 0.92], 1.0);
+    ellipse(t, g, 6.0, 13.0, 1.0, BLANC);
+    ligne(t, g - v(13.0, 0.0), g + v(13.0, 0.0), 1.0, BLANC);
+}
+
+fn d_parcours_licence(t: &mut Toile) {
+    let xs = [90.0f32, 250.0, 410.0, 570.0, 730.0];
+    for w in xs.windows(2) {
+        fleche(t, v(w[0] + 55.0, 190.0), v(w[1] - 55.0, 190.0), 3.0, GRIS);
+    }
+    for (k, x) in xs.into_iter().enumerate() {
+        let c = v(x, 190.0);
+        let fin = k == 4;
+        t.disque(c, 50.0, if fin { [0.80, 0.94, 0.80] } else { BLANC }, 1.0);
+        t.cercle(c, 50.0, 3.0, if fin { VERT } else { MARINE }, 1.0, false);
+        match k {
+            0 => {
+                rect(t, x - 30.0, 168.0, x, 212.0, CIEL, 1.5, ENCRE);
+                rect(t, x, 168.0, x + 30.0, 212.0, CIEL, 1.5, ENCRE);
+            }
+            1 => {
+                rect(t, x - 22.0, 160.0, x + 22.0, 220.0, PAPIER, 1.5, ENCRE);
+                for j in 0..4 {
+                    let y = 172.0 + j as f32 * 12.0;
+                    rect(t, x - 16.0, y - 4.0, x - 8.0, y + 4.0, BLANC, 1.0, ENCRE);
+                    ligne(t, v(x - 4.0, y), v(x + 16.0, y), 1.5, GRIS);
+                }
+            }
+            2 => petit_avion(t, c, 7.0, 0.1),
+            3 => {
+                t.disque(c + v(-10.0, -16.0), 13.0, PEAU, 1.0);
+                forme(t, &[c + v(-30.0, 26.0), c + v(-24.0, 0.0), c + v(4.0, 0.0), c + v(10.0, 26.0)], MARINE, 0.0, ENCRE);
+                rect(t, x + 10.0, 170.0, x + 34.0, 205.0, PAPIER, 1.5, ENCRE);
+            }
+            _ => carte_licence(t, x - 34.0, 168.0, 68.0, 44.0, MARINE),
+        }
+    }
+}
+
+fn d_qualifications(t: &mut Toile) {
+    carte_licence(t, 300.0, 130.0, 220.0, 140.0, MARINE);
+    let badges = [v(150.0, 110.0), v(150.0, 300.0), v(670.0, 110.0), v(670.0, 300.0)];
+    let fond = [0.10, 0.15, 0.35];
+    for (k, b) in badges.into_iter().enumerate() {
+        tiret(t, b, v(410.0, 200.0), 1.5, PALE);
+        t.disque(b, 45.0, fond, 1.0);
+        t.cercle(b, 45.0, 3.0, JAUNE, 1.0, false);
+        match k {
+            0 => {
+                t.disque(b, 22.0, JAUNE, 1.0);
+                t.disque(b + v(10.0, -8.0), 20.0, fond, 1.0);
+            }
+            1 => {
+                forme(t, &[b + v(-30.0, 22.0), b + v(-5.0, -22.0), b + v(8.0, 0.0), b + v(16.0, -12.0), b + v(32.0, 22.0)], BLANC, 0.0, ENCRE);
+            }
+            2 => {
+                t.disque(b + v(0.0, 8.0), 16.0, NOIR, 1.0);
+                t.disque(b + v(0.0, 8.0), 7.0, METAL, 1.0);
+                fleche(t, b + v(24.0, 18.0), b + v(24.0, -24.0), 3.0, JAUNE);
+            }
+            _ => {
+                for a in [20.0f32, 200.0] {
+                    forme(t, &[b, sur(b, 32.0, a - 8.0), sur(b, 34.0, a), sur(b, 32.0, a + 8.0)], BLANC, 0.0, ENCRE);
+                }
+                t.disque(b, 7.0, JAUNE, 1.0);
+            }
+        }
+    }
+    // Carte cachée par les traits : on la repeint par-dessus.
+    carte_licence(t, 300.0, 130.0, 220.0, 140.0, MARINE);
+}
+
+fn d_recence(t: &mut Toile) {
+    rect(t, 80.0, 80.0, 560.0, 330.0, BLANC, 2.0, ENCRE);
+    let (nx, ny) = (13usize, 7usize);
+    let (cw, ch) = (480.0 / nx as f32, 250.0 / ny as f32);
+    for i in 0..=nx {
+        ligne(t, v(80.0 + i as f32 * cw, 80.0), v(80.0 + i as f32 * cw, 330.0), 1.0, PALE);
+    }
+    for j in 0..=ny {
+        ligne(t, v(80.0, 80.0 + j as f32 * ch), v(560.0, 80.0 + j as f32 * ch), 1.0, PALE);
+    }
+    for (i, j) in [(2usize, 3usize), (6, 1), (10, 5)] {
+        let c = v(80.0 + (i as f32 + 0.5) * cw, 80.0 + (j as f32 + 0.5) * ch);
+        t.disque(c, 13.0, VERT, 1.0);
+        petit_avion(t, c, 1.6, 0.0);
+    }
+    for k in 0..3 {
+        let c = v(640.0 + k as f32 * 50.0, 170.0);
+        t.disque(c, 20.0, VERT, 1.0);
+        polyligne(t, &[c + v(-9.0, 0.0), c + v(-2.0, 8.0), c + v(10.0, -8.0)], 4.0, BLANC);
+    }
+}
+
+fn d_medical(t: &mut Toile) {
+    // Stéthoscope.
+    let c = v(200.0, 190.0);
+    polyligne(t, &[c + v(-50.0, -110.0), c + v(-50.0, -40.0), c + v(0.0, 10.0), c + v(50.0, -40.0), c + v(50.0, -110.0)], 6.0, MARINE);
+    polyligne(t, &pts_bezier(c + v(0.0, 10.0), c + v(0.0, 80.0), c + v(60.0, 90.0), 14), 6.0, MARINE);
+    t.disque(c + v(70.0, 92.0), 22.0, METAL, 1.0);
+    t.disque(c + v(70.0, 92.0), 12.0, CLAIR, 1.0);
+    // Le certificat.
+    rect(t, 420.0, 70.0, 720.0, 330.0, BLANC, 2.0, ENCRE);
+    rect(t, 420.0, 70.0, 720.0, 115.0, MARINE, 0.0, ENCRE);
+    for k in 0..5 {
+        let y = 145.0 + k as f32 * 28.0;
+        ligne(t, v(445.0, y), v(640.0 - (k % 2) as f32 * 40.0, y), 2.0, PALE);
+    }
+    // Cœur (aptitude) et tampon.
+    let h = v(670.0, 160.0);
+    t.disque(h + v(-9.0, -4.0), 11.0, ROUGE, 1.0);
+    t.disque(h + v(9.0, -4.0), 11.0, ROUGE, 1.0);
+    forme(t, &[h + v(-19.0, 0.0), h + v(19.0, 0.0), h + v(0.0, 22.0)], ROUGE, 0.0, ENCRE);
+    t.cercle(v(660.0, 280.0), 30.0, 3.0, BLEU, 1.0, false);
+    t.cercle(v(660.0, 280.0), 22.0, 1.5, BLEU, 1.0, false);
+}
+
+fn d_altitude(t: &mut Toile) {
+    rect(t, 0.0, 0.0, 820.0, 380.0, [0.88, 0.93, 1.0], 0.0, ENCRE);
+    rect(t, 0.0, 380.0, 820.0, 420.0, EAU, 0.0, ENCRE);
+    forme(t, &[v(540.0, 380.0), v(660.0, 150.0), v(700.0, 200.0), v(740.0, 120.0), v(820.0, 260.0), v(820.0, 380.0)], RELIEF, 2.0, TERRE);
+    forme(t, &[v(645.0, 180.0), v(660.0, 150.0), v(675.0, 172.0)], BLANC, 0.0, ENCRE);
+    ligne(t, v(125.0, 380.0), v(125.0, 70.0), 2.0, ENCRE);
+    for y in [365.0f32, 230.0, 95.0] {
+        ligne(t, v(118.0, y), v(132.0, y), 2.0, ENCRE);
+    }
+    // L'air : des molécules de moins en moins serrées.
+    let mut graine = 7u32;
+    for k in 0..520 {
+        graine = graine.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        let x = 300.0 + (graine >> 8) as f32 % 220.0;
+        graine = graine.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        let u = ((graine >> 8) % 1000) as f32 / 1000.0;
+        // Densité qui décroît avec la hauteur : plus de points en bas.
+        let y = 375.0 - 300.0 * u * u * (1.0 + (k % 3) as f32 * 0.15).min(1.0);
+        t.disque(v(x, y), 2.6, if k % 5 == 0 { ROUGE } else { CIEL }, 1.0);
+    }
+}
+
+fn d_hypoxie(t: &mut Toile) {
+    let x = |s: f32| 110.0 + 660.0 * s;
+    fleche(t, v(110.0, 380.0), v(110.0, 60.0), 2.0, ENCRE);
+    fleche(t, v(100.0, 370.0), v(800.0, 370.0), 2.0, ENCRE);
+    let ressenti: Vec<Vec2> = (0..=40).map(|i| i as f32 / 40.0).map(|s| v(x(s), 110.0 - 10.0 * s)).collect();
+    let reel: Vec<Vec2> = (0..=40).map(|i| i as f32 / 40.0).map(|s| v(x(s), 110.0 + 210.0 * s * s)).collect();
+    let mut zone = ressenti.clone();
+    zone.extend(reel.iter().rev().copied());
+    t.remplir(&[zone], [1.0, 0.75, 0.45], 0.35);
+    for s in ressenti.windows(2) {
+        tiret(t, s[0], s[1], 3.0, VERT);
+    }
+    polyligne(t, &reel, 4.0, ROUGE);
+}
+
+/// Poumons stylisés ; `rapide` : respiration courte et rapide.
+fn poumons(t: &mut Toile, c: Vec2, rapide: bool) {
+    ligne(t, c + v(0.0, -80.0), c + v(0.0, -20.0), 8.0, CLAIR);
+    for s in [-1.0f32, 1.0] {
+        let pts: Vec<Vec2> = (0..24)
+            .map(|i| {
+                let a = i as f32 / 24.0 * std::f32::consts::TAU;
+                c + v(s * 42.0 + 30.0 * a.cos(), 20.0 + 55.0 * a.sin())
+            })
+            .collect();
+        forme(t, &pts, [0.95, 0.70, 0.70], 2.0, [0.60, 0.25, 0.25]);
+        ligne(t, c + v(0.0, -20.0), c + v(s * 30.0, 10.0), 4.0, [0.60, 0.25, 0.25]);
+    }
+    let (n, amp) = if rapide { (14.0, 10.0) } else { (3.0, 22.0) };
+    let onde: Vec<Vec2> = (0..=80).map(|i| i as f32 / 80.0).map(|s| v(c.x - 140.0 + 280.0 * s, c.y + 140.0 + amp * (s * n * std::f32::consts::TAU).sin())).collect();
+    polyligne(t, &onde, 3.0, if rapide { ROUGE } else { VERT });
+}
+
+fn d_hyperventilation(t: &mut Toile) {
+    poumons(t, v(220.0, 150.0), true);
+    poumons(t, v(600.0, 150.0), false);
+    fleche(t, v(370.0, 170.0), v(450.0, 170.0), 5.0, VERT);
+}
+
+fn d_oreille(t: &mut Toile) {
+    rect(t, 0.0, 150.0, 250.0, 270.0, [0.94, 0.80, 0.70], 0.0, ENCRE);
+    rect(t, 40.0, 190.0, 250.0, 230.0, [0.99, 0.94, 0.90], 0.0, ENCRE);
+    t.disque(v(340.0, 210.0), 72.0, [0.94, 0.80, 0.70], 1.0);
+    t.disque(v(340.0, 210.0), 62.0, [0.92, 0.95, 1.0], 1.0);
+    polyligne(t, &[v(380.0, 260.0), v(440.0, 310.0), v(520.0, 360.0)], 20.0, [0.94, 0.80, 0.70]);
+    polyligne(t, &[v(380.0, 260.0), v(440.0, 310.0), v(520.0, 360.0)], 9.0, [0.92, 0.95, 1.0]);
+    rect(t, 510.0, 340.0, 620.0, 400.0, [0.94, 0.80, 0.70], 0.0, ENCRE);
+    ellipse(t, v(256.0, 210.0), 6.0, 50.0, 4.0, [0.85, 0.45, 0.35]);
+    fleche(t, v(140.0, 160.0), v(240.0, 196.0), 4.0, ROUGE);
+    fleche(t, v(140.0, 262.0), v(240.0, 226.0), 4.0, ROUGE);
+    // Les osselets.
+    polyligne(t, &[v(262.0, 205.0), v(300.0, 190.0), v(330.0, 200.0), v(360.0, 185.0)], 4.0, [0.80, 0.75, 0.60]);
+}
+
+fn d_monoxyde(t: &mut Toile, tm: f32) {
+    rect(t, 60.0, 110.0, 240.0, 230.0, METAL, 2.0, ENCRE);
+    for k in 0..5 {
+        let y = 125.0 + k as f32 * 20.0;
+        ligne(t, v(70.0, y), v(230.0, y), 2.0, [0.35, 0.37, 0.40]);
+    }
+    let echappement = [v(200.0, 230.0), v(200.0, 300.0), v(400.0, 300.0)];
+    polyligne(t, &echappement, 14.0, [0.40, 0.40, 0.42]);
+    rect(t, 250.0, 283.0, 340.0, 317.0, [1.0, 0.85, 0.70], 3.0, ORANGE);
+    let conduit = [v(300.0, 283.0), v(300.0, 200.0), v(520.0, 200.0)];
+    polyligne(t, &conduit, 16.0, CLAIR);
+    rect(t, 520.0, 100.0, 780.0, 300.0, CIEL_CLAIR, 2.5, ENCRE);
+    t.disque(v(650.0, 175.0), 25.0, PEAU, 1.0);
+    forme(t, &[v(615.0, 260.0), v(625.0, 205.0), v(675.0, 205.0), v(685.0, 260.0)], MARINE, 0.0, ENCRE);
+    courant(t, &conduit, tm, [0.35, 0.35, 0.38]);
+    for k in 0..6 {
+        let p = v(560.0 + ((k * 37) % 180) as f32, 120.0 + ((k * 53) % 150) as f32 + 6.0 * (tm * 2.0 + k as f32).sin());
+        t.disque(p, 5.0, [0.40, 0.40, 0.43], 0.8);
+    }
+    etincelle(t, v(300.0, 300.0), 10.0);
+}
+
+/// Champ de vision : ciel, sol, et voile sombre depuis le bord (`voile` de 0 à 1).
+fn champ_vision(t: &mut Toile, c: Vec2, r: f32, voile: f32, noir: bool) {
+    let pts_ciel: Vec<Vec2> = (0..=18).map(|i| sur(c, r, i as f32 * 10.0)).collect();
+    forme(t, &pts_ciel, CIEL_CLAIR, 0.0, ENCRE);
+    let pts_sol: Vec<Vec2> = (0..=18).map(|i| sur(c, r, 180.0 + i as f32 * 10.0)).collect();
+    forme(t, &pts_sol, HERBE_FOND, 0.0, ENCRE);
+    ligne(t, c - v(r, 0.0), c + v(r, 0.0), 2.0, HERBE);
+    petit_avion(t, c + v(0.0, -r * 0.35), 3.0, 0.0);
+    let interieur = r * (1.0 - voile);
+    let mut rr = r;
+    while rr > interieur {
+        let k = (r - rr) / (r - interieur).max(1.0);
+        let col = if noir { NOIR } else { [0.45, 0.46, 0.50] };
+        t.cercle(c, rr, 4.0, col, (1.0 - k * 0.7).clamp(0.2, 1.0), false);
+        rr -= 3.0;
+    }
+    t.cercle(c, r, 3.0, ENCRE, 1.0, false);
+}
+
+fn d_accelerations(t: &mut Toile) {
+    champ_vision(t, v(140.0, 190.0), 90.0, 0.0, false);
+    champ_vision(t, v(410.0, 190.0), 90.0, 0.45, false);
+    champ_vision(t, v(680.0, 190.0), 90.0, 0.72, true);
+    for x in [520.0f32, 790.0] {
+        fleche(t, v(x, 120.0), v(x, 260.0), 4.0, ROUGE);
+    }
+}
+
+fn d_sens(t: &mut Toile) {
+    // L'œil.
+    let o = v(150.0, 190.0);
+    let haut: Vec<Vec2> = (0..=16).map(|i| i as f32 / 16.0).map(|s| v(o.x - 80.0 + 160.0 * s, o.y - 45.0 * (s * std::f32::consts::PI).sin())).collect();
+    let mut amande = haut.clone();
+    amande.extend((0..=16).rev().map(|i| i as f32 / 16.0).map(|s| v(o.x - 80.0 + 160.0 * s, o.y + 45.0 * (s * std::f32::consts::PI).sin())));
+    forme(t, &amande, BLANC, 3.0, ENCRE);
+    t.disque(o, 32.0, BLEU, 1.0);
+    t.disque(o, 14.0, NOIR, 1.0);
+    t.disque(o + v(-9.0, -9.0), 5.0, BLANC, 1.0);
+    // L'oreille.
+    let e = v(410.0, 190.0);
+    arc(t, e, 55.0, -100.0, 160.0, 14.0, PEAU);
+    arc(t, e + v(5.0, 0.0), 28.0, -60.0, 140.0, 6.0, [0.40, 0.26, 0.18]);
+    // L'équilibre : les canaux de l'oreille interne.
+    let b = v(670.0, 200.0);
+    for (dx, dy) in [(-28.0f32, -18.0f32), (25.0, -25.0), (0.0, 28.0)] {
+        t.cercle(b + v(dx, dy), 30.0, 7.0, CIEL, 1.0, false);
+    }
+    t.disque(b, 18.0, [0.85, 0.55, 0.45], 1.0);
+}
+
+fn d_vision(t: &mut Toile, tm: f32) {
+    rect(t, 60.0, 60.0, 760.0, 230.0, CIEL_CLAIR, 0.0, ENCRE);
+    rect(t, 60.0, 230.0, 760.0, 300.0, HERBE_FOND, 0.0, ENCRE);
+    petit_avion(t, v(560.0, 150.0), 3.5, 0.0);
+    // Les points du balayage, et le regard qui passe de l'un à l'autre.
+    let pts: Vec<Vec2> = (0..7).map(|k| v(140.0 + k as f32 * 90.0, 190.0 - 25.0 * ((k % 2) as f32))).collect();
+    for s in pts.windows(2) {
+        tiret(t, s[0], s[1], 1.5, ORANGE);
+    }
+    let actif = ((tm * 1.2) as usize) % pts.len();
+    for (k, p) in pts.iter().enumerate() {
+        t.cercle(*p, if k == actif { 26.0 } else { 9.0 }, 3.0, ORANGE, 1.0, false);
+    }
+    // Aile haute, montants, tableau de bord.
+    rect(t, 60.0, 60.0, 760.0, 95.0, GRIS, 0.0, ENCRE);
+    ligne(t, v(140.0, 300.0), v(90.0, 95.0), 10.0, GRIS);
+    ligne(t, v(680.0, 300.0), v(730.0, 95.0), 10.0, GRIS);
+    rect(t, 60.0, 300.0, 760.0, 380.0, [0.15, 0.16, 0.18], 0.0, ENCRE);
+    for k in 0..6 {
+        t.disque(v(160.0 + k as f32 * 100.0, 340.0), 24.0, NOIR, 1.0);
+    }
+}
+
+fn d_oreille_interne(t: &mut Toile) {
+    nuage(t, v(230.0, 210.0), 95.0);
+    avion_arriere(t, v(230.0, 220.0), 22.0, 0.45, 0.0, false);
+    // Ce que croit le pilote : l'avion à plat.
+    for (k, p) in [v(270.0, 160.0), v(300.0, 130.0)].into_iter().enumerate() {
+        t.disque(p, 5.0 + k as f32 * 3.0, BLANC, 1.0);
+        t.cercle(p, 5.0 + k as f32 * 3.0, 1.5, GRIS, 1.0, false);
+    }
+    let bulle: Vec<Vec2> = (0..32)
+        .map(|i| {
+            let a = i as f32 / 32.0 * std::f32::consts::TAU;
+            v(360.0 + 70.0 * a.cos(), 90.0 + 34.0 * a.sin())
+        })
+        .collect();
+    forme(t, &bulle, BLANC, 2.0, ROUGE);
+    avion_arriere(t, v(360.0, 95.0), 10.0, 0.0, 0.0, false);
+    f_horizon(t, v(620.0, 200.0), 95.0, 26.0, 0.0);
+}
+
+fn d_illusions(t: &mut Toile) {
+    // À gauche : la couche inclinée prise pour l'horizon.
+    rect(t, 20.0, 60.0, 390.0, 310.0, CIEL_CLAIR, 2.0, ENCRE);
+    forme(t, &[v(20.0, 140.0), v(390.0, 200.0), v(390.0, 232.0), v(20.0, 172.0)], [0.80, 0.82, 0.86], 0.0, ENCRE);
+    tiret(t, v(20.0, 235.0), v(390.0, 235.0), 2.5, BLEU);
+    rect(t, 20.0, 236.0, 390.0, 310.0, HERBE_FOND, 0.0, ENCRE);
+    avion_arriere(t, v(205.0, 110.0), 16.0, 0.16, 0.0, false);
+    // À droite : piste étroite et longue (en pente montante).
+    rect(t, 430.0, 60.0, 800.0, 310.0, HERBE_FOND, 2.0, ENCRE);
+    forme(t, &[v(585.0, 180.0), v(645.0, 180.0), v(720.0, 300.0), v(510.0, 300.0)], [0.70, 0.72, 0.75], 0.0, ENCRE);
+    forme(t, &[v(600.0, 110.0), v(630.0, 110.0), v(665.0, 300.0), v(565.0, 300.0)], BITUME, 0.0, ENCRE);
+    tiret(t, v(615.0, 120.0), v(615.0, 295.0), 1.5, BLANC);
+}
+
+fn d_representation(t: &mut Toile) {
+    let c = v(410.0, 220.0);
+    let noeuds: Vec<Vec2> = [90.0f32, 162.0, 234.0, 306.0, 18.0].iter().map(|a| sur(c, 140.0, *a)).collect();
+    for n in &noeuds {
+        ligne(t, c, *n, 2.0, PALE);
+    }
+    t.disque(c, 46.0, PEAU, 1.0);
+    t.cercle(c, 46.0, 3.0, ENCRE, 1.0, false);
+    for (k, n) in noeuds.iter().enumerate() {
+        t.disque(*n, 32.0, BLANC, 1.0);
+        t.cercle(*n, 32.0, 2.5, MARINE, 1.0, false);
+        match k {
+            0 => {
+                t.disque(*n + v(0.0, -6.0), 11.0, ROUGE, 1.0);
+                forme(t, &[*n + v(-9.0, 0.0), *n + v(9.0, 0.0), *n + v(0.0, 18.0)], ROUGE, 0.0, ENCRE);
+                t.disque(*n + v(0.0, -6.0), 4.0, BLANC, 1.0);
+            }
+            1 => avion_cap(t, *n, 3.5, v(1.0, -0.3).normalize(), &[]),
+            2 => nuage(t, *n, 13.0),
+            3 => f_jauge(t, *n + v(0.0, 6.0), 24.0, 0.6),
+            _ => petit_avion(t, *n, 3.2, 0.0),
+        }
+    }
+}
+
+fn d_attention(t: &mut Toile) {
+    let (sx, sy, base, hw) = (520.0f32, 30.0f32, 360.0f32, 250.0f32);
+    let demi = |y: f32| hw * (y - sy) / (base - sy);
+    for (k, (y0, y1, col)) in [(sy, 160.0f32, ORANGE), (160.0, 265.0, BLEU), (265.0, base, VERT)].into_iter().enumerate() {
+        let pts = if k == 0 {
+            vec![v(sx, y0), v(sx + demi(y1), y1), v(sx - demi(y1), y1)]
+        } else {
+            vec![v(sx - demi(y0), y0), v(sx + demi(y0), y0), v(sx + demi(y1), y1), v(sx - demi(y1), y1)]
+        };
+        forme(t, &pts, col, 2.0, BLANC);
+    }
+    // À gauche : le regard fixé sur un détail.
+    forme(t, &[v(100.0, 200.0), v(240.0, 182.0), v(240.0, 218.0)], [1.0, 0.95, 0.70], 0.0, ENCRE);
+    let oeil: Vec<Vec2> = (0..20)
+        .map(|i| {
+            let a = i as f32 / 20.0 * std::f32::consts::TAU;
+            v(80.0 + 28.0 * a.cos(), 200.0 + 14.0 * a.sin())
+        })
+        .collect();
+    forme(t, &oeil, BLANC, 2.0, ENCRE);
+    t.disque(v(88.0, 200.0), 8.0, NOIR, 1.0);
+    t.disque(v(240.0, 200.0), 9.0, ROUGE, 1.0);
+}
+
+fn d_circadien(t: &mut Toile) {
+    let x = |h: f32| 100.0 + h / 24.0 * 660.0;
+    let vig = |h: f32| 0.55 + 0.33 * ((h - 16.0) / 24.0 * std::f32::consts::TAU).cos() - 0.14 * (-((h - 14.5) / 1.4).powi(2)).exp();
+    let y = |val: f32| 360.0 - val * 300.0;
+    rect(t, x(1.5), 70.0, x(6.0), 360.0, [0.88, 0.90, 0.98], 0.0, ENCRE);
+    fleche(t, v(100.0, 370.0), v(100.0, 50.0), 2.0, ENCRE);
+    fleche(t, v(92.0, 360.0), v(790.0, 360.0), 2.0, ENCRE);
+    for h in (0..=24).step_by(3) {
+        ligne(t, v(x(h as f32), 360.0), v(x(h as f32), 367.0), 2.0, ENCRE);
+    }
+    let pts: Vec<Vec2> = (0..=96).map(|i| i as f32 / 4.0).map(|h| v(x(h), y(vig(h)))).collect();
+    polyligne(t, &pts, 4.0, MARINE);
+    t.disque(v(x(4.0), y(vig(4.0))), 8.0, ROUGE, 1.0);
+    t.disque(v(x(14.5), y(vig(14.5))), 8.0, ORANGE, 1.0);
+    // Lune et soleil.
+    t.disque(v(x(3.0), 90.0), 16.0, JAUNE, 1.0);
+    t.disque(v(x(3.0) + 7.0, 85.0), 14.0, [0.88, 0.90, 0.98], 1.0);
+    t.disque(v(x(13.0), 70.0), 14.0, JAUNE, 1.0);
+}
+
+fn d_stress(t: &mut Toile) {
+    let x = |s: f32| 110.0 + 660.0 * s;
+    let perf = |s: f32| (-((s - 0.5) / 0.22).powi(2)).exp();
+    rect(t, x(0.33), 60.0, x(0.67), 270.0, [0.86, 0.95, 0.86], 0.0, ENCRE);
+    fleche(t, v(110.0, 280.0), v(110.0, 40.0), 2.0, ENCRE);
+    fleche(t, v(100.0, 270.0), v(790.0, 270.0), 2.0, ENCRE);
+    let pts: Vec<Vec2> = (0..=60).map(|i| i as f32 / 60.0).map(|s| v(x(s), 265.0 - 195.0 * perf(s))).collect();
+    polyligne(t, &pts, 4.0, MARINE);
+    for (k, col) in [[0.98, 0.86, 0.55], [0.98, 0.70, 0.45], [0.80, 0.25, 0.20]].into_iter().enumerate() {
+        let x0 = 110.0 + k as f32 * 220.0;
+        rect(t, x0, 315.0, x0 + 220.0, 355.0, col, 1.5, ENCRE);
+    }
+}
+
+fn d_erreur(t: &mut Toile) {
+    let xs = [220.0f32, 360.0, 500.0, 640.0];
+    for (k, x) in xs.into_iter().enumerate() {
+        forme(t, &[v(x - 15.0, 100.0), v(x + 25.0, 92.0), v(x + 15.0, 320.0), v(x - 25.0, 328.0)], [0.98, 0.86, 0.45], 2.0, TERRE);
+        let trous: &[(f32, f32)] = match k {
+            0 => &[(0.0, 210.0), (-2.0, 140.0), (3.0, 280.0)],
+            1 => &[(0.0, 210.0), (2.0, 120.0)],
+            2 => &[(0.0, 210.0), (-3.0, 290.0)],
+            _ => &[(2.0, 140.0), (-2.0, 280.0)],
+        };
+        for (dx, y) in trous {
+            t.disque(v(x + dx, *y), 11.0, FOND, 1.0);
+            t.cercle(v(x + dx, *y), 11.0, 1.5, TERRE, 1.0, false);
+        }
+    }
+    fleche(t, v(40.0, 210.0), v(612.0, 210.0), 5.0, ROUGE);
+    let p = v(745.0, 210.0);
+    t.disque(p, 26.0, VERT, 1.0);
+    polyligne(t, &[p + v(-12.0, 0.0), p + v(-3.0, 10.0), p + v(13.0, -10.0)], 5.0, BLANC);
+}
+
+fn d_renoncer(t: &mut Toile) {
+    papier(t);
+    let d = v(330.0, 230.0);
+    tiret(t, v(100.0, 330.0), d, 2.5, MARINE);
+    polyligne(t, &[d, v(650.0, 105.0)], 3.0, ROUGE);
+    nuage(t, v(650.0, 90.0), 34.0);
+    for k in 0..10 {
+        let x = 620.0 + k as f32 * 7.0;
+        ligne(t, v(x, 112.0), v(x - 8.0, 140.0), 1.5, PLUIE);
+    }
+    polyligne(t, &[v(720.0, 75.0), v(708.0, 98.0), v(722.0, 100.0), v(710.0, 125.0)], 3.0, JAUNE);
+    tiret(t, d, v(690.0, 330.0), 3.0, VERT);
+    t.cercle(v(690.0, 330.0), 18.0, 3.0, VERT, 1.0, false);
+    ligne(t, v(678.0, 342.0), v(702.0, 318.0), 4.0, VERT);
+    bezier(t, d, v(240.0, 110.0), v(130.0, 200.0), 3.0, BLEU, true);
+    fleche(t, v(142.0, 192.0), v(130.0, 200.0), 3.0, BLEU);
+    avion_cap(t, d, 6.0, (v(650.0, 105.0) - d).normalize(), &[]);
 }

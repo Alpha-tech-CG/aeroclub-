@@ -185,6 +185,11 @@ fn slides_lecon(code: &str) -> Option<Vec<Slide>> {
         "av-situations" => Some(slides_av_situations()),
         "av-urgences" => Some(slides_av_urgences()),
         "av-securite" => Some(slides_av_securite()),
+        "inst-cadre" => Some(slides_inst_cadre()),
+        "lic-europeennes" => Some(slides_licences()),
+        "fh-physiologie" => Some(slides_fh_physiologie()),
+        "fh-perception" => Some(slides_fh_perception()),
+        "fh-performances" => Some(slides_fh_performances()),
         _ => None,
     }
 }
@@ -1708,6 +1713,227 @@ fn slides_av_securite() -> Vec<Slide> {
             "À retenir",
             &["Plan de vol : être suivi… et le clôturer à l'arrivée", "Urgence = PAN PAN · détresse = MAYDAY (×3) · transpondeur 7700", "Balise ELT, service d'alerte, signaux, interception", "Passe le quiz, puis entraîne-toi à un message de détresse"],
             "À retenir : le plan de vol vous fait suivre, à condition de le clôturer. L'urgence s'annonce par PAN PAN, la détresse par MAYDAY, trois fois, et l'on affiche sept sept zéro zéro. La balise ELT, le service d'alerte et les signaux complètent le dispositif. Passe le quiz, puis entraîne-toi à formuler un message de détresse. Bon vol, et bonne sécurité !",
+        ),
+    ]
+}
+
+// ---------------------------------------------------------------------------
+// Phases 5-6-7 — Cadre institutionnel, licences, facteurs humains
+// (plan du Manuel du pilote). Contenu original ; faits standard uniquement.
+// ---------------------------------------------------------------------------
+
+/// Phase 5 — « Le cadre réglementaire et ses organismes » : OACI, Europe, DGAC.
+fn slides_inst_cadre() -> Vec<Slide> {
+    vec![
+        diapo(
+            "Le cadre réglementaire",
+            &["Qui fait les règles, et qui veille à leur application", "Module : Réglementation · Phase 5",
+            ],
+            "Voler, c'est s'inscrire dans un cadre de règles communes. Voyons qui les établit, au niveau mondial, européen et national, et quels organismes veillent à la sécurité.",
+        ),
+        diapo(
+            "L'OACI et la convention de Chicago",
+            &["L'OACI : l'organisation mondiale de l'aviation civile", "Née de la convention de Chicago (1944)", "Elle fixe des normes communes à tous les États"],
+            "Au sommet, l'Organisation de l'aviation civile internationale, l'OACI, née de la convention de Chicago en mille neuf cent quarante-quatre. Elle réunit les États et établit des normes communes : règles de l'air, licences, communications, cartes. C'est grâce à elle qu'un pilote retrouve les mêmes repères d'un pays à l'autre.",
+        ),
+        diapo(
+            "Le niveau européen",
+            &["L'Europe harmonise les règles de l'aviation civile", "Une agence européenne encadre la sécurité (dont les licences)", "Les règles sont les mêmes dans tous les États membres"],
+            "Au niveau européen, les règles de l'aviation civile sont harmonisées, et une agence européenne de sécurité aérienne définit un cadre commun, notamment pour les licences et la navigabilité. Résultat : les mêmes règles s'appliquent dans tous les États membres, ce qui facilite les vols d'un pays à l'autre.",
+        ),
+        diapo(
+            "Le niveau national : la DGAC",
+            &["Chaque État applique et contrôle sur son territoire", "En France, la DGAC (direction générale de l'aviation civile)", "Elle gère la navigation aérienne, la surveillance et la sécurité"],
+            "Chaque État applique et contrôle ces règles chez lui. En France, c'est la Direction générale de l'aviation civile, la DGAC. Elle regroupe plusieurs services : la navigation aérienne, qui rend les services de contrôle et d'information, et la sécurité de l'aviation civile, qui surveille et délivre les autorisations.",
+        ),
+        diapo(
+            "Enquêtes et sécurité",
+            &["Après un accident, une enquête de sécurité est menée", "But : comprendre et éviter que cela se reproduise (pas punir)", "En France, c'est le rôle du BEA"],
+            "Quand survient un accident ou un incident grave, une enquête de sécurité est menée. Son but n'est pas de désigner un coupable, mais de comprendre ce qui s'est passé pour éviter que cela se reproduise. En France, cette mission revient au Bureau d'enquêtes et d'analyses, le BEA.",
+        ),
+        diapo(
+            "Les textes à connaître",
+            &["Règles de l'air, espaces, et documents de l'aéronautique", "La documentation d'information aéronautique (AIP, cartes, NOTAM)", "On vole à jour de l'information publiée"],
+            "Le pilote s'appuie sur des textes : les règles de l'air, la réglementation des espaces, et la documentation d'information aéronautique, qui décrit les aérodromes, les espaces et les procédures, complétée par les NOTAM, avis aux navigateurs, pour les changements de dernière minute. On vole toujours à jour de l'information publiée.",
+        ),
+        diapo(
+            "À retenir",
+            &["OACI (Chicago) : normes mondiales · Europe : règles harmonisées", "DGAC : application et contrôle en France · BEA : enquêtes de sécurité", "Voler à jour de l'information aéronautique (AIP, NOTAM)", "Passe le quiz pour valider la leçon"],
+            "À retenir : l'OACI, née de la convention de Chicago, pose les normes mondiales ; l'Europe les harmonise ; la DGAC les applique et les contrôle en France, et le BEA enquête sur les accidents pour la sécurité. On vole toujours à jour de l'information aéronautique. Passe le quiz pour valider la leçon. Bon vol !",
+        ),
+    ]
+}
+
+/// Phase 6 — « Les licences et l'aptitude médicale » : LAPL/PPL, qualifs, PART-MED.
+fn slides_licences() -> Vec<Slide> {
+    vec![
+        diapo(
+            "Les licences et l'aptitude médicale",
+            &["Quel titre pour voler, et comment le garder valide", "Module : Licences · Phase 6"],
+            "Pour emmener l'avion, il faut un titre, et rester apte. Voyons les licences du vol de loisir, comment on les obtient, les qualifications, et l'aptitude médicale.",
+        ),
+        diapo(
+            "LAPL et PPL",
+            &["Deux licences pour le vol de loisir en avion léger", "La LAPL : licence de pilote d'avion léger (cadre allégé)", "La PPL : licence de pilote privé (privilèges plus larges, reconnue à l'international)"],
+            "Deux licences permettent de voler pour le loisir en avion léger. La LAPL, licence de pilote d'avion léger, au cadre allégé, pensée pour l'aviation légère. Et la PPL, licence de pilote privé, aux privilèges plus larges et reconnue au niveau international. L'une et l'autre permettent de voler sans être rémunéré pour cela.",
+        ),
+        diapo(
+            "Comment on l'obtient",
+            &["Une formation théorique et une formation pratique en vol", "Un examen théorique et un examen en vol (le test)", "Un minimum d'expérience avant de se présenter"],
+            "On obtient sa licence au terme d'une formation théorique et d'une formation pratique en vol, dans un organisme agréé. Il faut valider un examen théorique, portant sur tout ce que nous étudions, et un examen en vol, le test, devant un examinateur. Un minimum d'expérience est exigé avant de se présenter.",
+        ),
+        diapo(
+            "Les qualifications",
+            &["La licence se complète de qualifications", "Par exemple : le vol de nuit, la montagne, le train rentrant, le variable", "Chaque extension demande une formation dédiée"],
+            "La licence seule ne permet pas tout : on y ajoute des qualifications selon les besoins. Par exemple la qualification de vol de nuit, la montagne, ou la mise en œuvre d'un train rentrant ou d'une hélice à pas variable. Chaque extension s'obtient par une formation dédiée et, souvent, un contrôle.",
+        ),
+        diapo(
+            "Garder ses privilèges",
+            &["Les privilèges ne sont pas acquis une fois pour toutes", "Il faut une expérience récente (vols, parfois un vol avec instructeur)", "Sans activité suffisante, on se remet à niveau avant de repartir"],
+            "Les privilèges d'une licence ne sont pas acquis définitivement : il faut une expérience récente pour les conserver, par exemple un certain nombre de vols ou d'heures sur une période donnée, parfois un vol avec un instructeur. Si l'on n'a pas assez volé, on se remet à niveau avant de reprendre seul.",
+        ),
+        diapo(
+            "L'aptitude médicale (PART-MED)",
+            &["Voler exige un certificat médical en cours de validité", "Il est délivré après un examen par un médecin agréé", "La LAPL demande un cadre médical allégé par rapport à la PPL"],
+            "Enfin, voler exige d'être médicalement apte : on détient un certificat médical en cours de validité, délivré après un examen par un médecin agréé, selon la réglementation dite PART-MED. La LAPL demande un cadre médical allégé, la PPL un certificat de classe deux. On ne vole jamais si l'on se sent inapte, même avec un certificat valide.",
+        ),
+        diapo(
+            "À retenir",
+            &["LAPL (léger) et PPL (privé, internationale) pour le loisir", "Théorie + pratique, deux examens · qualifications selon les besoins", "Expérience récente + certificat médical valide pour voler", "Passe le quiz pour valider la leçon"],
+            "À retenir : la LAPL et la PPL permettent de voler pour le loisir, après une formation théorique et pratique et deux examens, complétées de qualifications. On garde ses privilèges par une expérience récente, et l'on doit détenir un certificat médical valide. Passe le quiz pour valider la leçon. Bon vol !",
+        ),
+    ]
+}
+
+/// Phase 7 — « Physiologie du vol » : altitude, hypoxie, oreille, CO, accélérations.
+fn slides_fh_physiologie() -> Vec<Slide> {
+    vec![
+        diapo(
+            "Physiologie du vol",
+            &["Comment le vol agit sur le corps du pilote", "Module : Facteurs humains · Phase 7"],
+            "Le pilote fait partie de la machine. Voyons comment l'altitude, la pression et d'autres facteurs agissent sur le corps, et comment s'en protéger.",
+        ),
+        diapo(
+            "L'altitude et l'oxygène",
+            &["En montant, l'air se raréfie : moins d'oxygène disponible", "Le corps reçoit moins d'oxygène qu'il n'en faut", "L'effet grandit avec l'altitude et le temps passé"],
+            "En montant, l'air se raréfie : à chaque inspiration, on reçoit moins d'oxygène. Le corps peut alors manquer d'oxygène, d'autant plus qu'on monte haut et qu'on y reste longtemps. En aviation légère on vole bas, mais il faut connaître ce risque, notamment en montagne.",
+        ),
+        diapo(
+            "L'hypoxie",
+            &["Le manque d'oxygène : l'hypoxie", "Sournoise : euphorie, jugement altéré, gestes lents, vision qui baisse", "On ne la sent pas venir : c'est là le danger"],
+            "Le manque d'oxygène s'appelle l'hypoxie. Elle est sournoise : elle commence souvent par une impression de bien-être, mais le jugement se dégrade, les gestes ralentissent, la vision baisse. Le danger est qu'on ne se rend pas compte qu'on est atteint. En cas de doute en altitude, on redescend.",
+        ),
+        diapo(
+            "L'hyperventilation",
+            &["Respirer trop vite (stress) déséquilibre aussi l'organisme", "Fourmillements, vertiges, angoisse", "Remède : se calmer et ralentir sa respiration"],
+            "À l'inverse, sous l'effet du stress, on peut respirer trop vite : c'est l'hyperventilation. Elle donne des fourmillements, des vertiges, une sensation d'angoisse, qui peuvent ressembler à l'hypoxie. Le remède est simple : prendre conscience du phénomène, se calmer et ralentir volontairement sa respiration.",
+        ),
+        diapo(
+            "L'oreille et les barotraumatismes",
+            &["L'oreille et les sinus contiennent de l'air", "En montée/descente, la pression change : gêne ou douleur", "On aide l'oreille à s'équilibrer ; enrhumé, on évite de voler"],
+            "L'oreille moyenne et les sinus contiennent de l'air. Quand la pression change, en montée et surtout en descente, cet air doit s'équilibrer, sinon apparaît une gêne ou une douleur : ce sont les barotraumatismes. On aide l'oreille à s'équilibrer, par exemple en déglutissant. Enrhumé, quand les conduits sont bouchés, on évite de voler.",
+        ),
+        diapo(
+            "Le monoxyde de carbone",
+            &["Un gaz des gaz d'échappement : invisible, inodore, toxique", "Il peut entrer par le chauffage cabine (air réchauffé sur l'échappement)", "Maux de tête, nausées : on coupe le chauffage, on aère, on se pose"],
+            "Un danger discret : le monoxyde de carbone, présent dans les gaz d'échappement. Invisible et inodore, il peut s'infiltrer dans la cabine, souvent par le chauffage, qui réchauffe l'air sur l'échappement. Maux de tête, nausées, somnolence doivent alerter : on coupe le chauffage, on ouvre l'aération, et on se pose au plus tôt.",
+        ),
+        diapo(
+            "Les accélérations",
+            &["Les manœuvres créent des facteurs de charge ressentis par le corps", "Fortes valeurs : le sang quitte la tête, la vue se voile", "En aviation légère on reste doux : pas de manœuvres brutales"],
+            "Les manœuvres créent des accélérations, le facteur de charge, ressenties par le corps. À fortes valeurs, le sang a tendance à quitter la tête, la vue se voile, puis se rétrécit. En aviation légère et de loisir, on reste bien en deçà de ces limites : on évite simplement les manœuvres brutales et les forts facteurs de charge.",
+        ),
+        diapo(
+            "À retenir",
+            &["Altitude → hypoxie (sournoise) : au doute, redescendre", "Hyperventilation : se calmer, ralentir sa respiration", "Oreille/sinus : enrhumé, on ne vole pas · CO : couper le chauffage, aérer, se poser", "Passe le quiz pour valider la leçon"],
+            "À retenir : l'altitude peut causer une hypoxie sournoise, et au moindre doute on redescend. L'hyperventilation se calme en ralentissant la respiration. Enrhumé, on ne vole pas, et face à un soupçon de monoxyde de carbone, on coupe le chauffage, on aère et on se pose. Passe le quiz pour valider la leçon. Bon vol !",
+        ),
+    ]
+}
+
+/// Phase 7 — « Perception et illusions » : vision, audition, proprioception, illusions.
+fn slides_fh_perception() -> Vec<Slide> {
+    vec![
+        diapo(
+            "Perception et illusions",
+            &["Pourquoi nos sens peuvent nous tromper en vol", "Module : Facteurs humains · Phase 7"],
+            "En vol, on se fie à ses sens… mais ils peuvent tromper. Voyons comment on perçoit l'environnement, les limites de chaque sens, et les illusions qui en découlent.",
+        ),
+        diapo(
+            "Des sens complémentaires",
+            &["La vue, l'ouïe, et le sens de l'équilibre et des positions", "Au sol, ils se recoupent et nous renseignent bien", "En vol, certains deviennent trompeurs : la vue reste reine"],
+            "On perçoit le monde par plusieurs sens : la vue, l'ouïe, et le sens de l'équilibre et des positions du corps, la proprioception. Au sol, ils se recoupent et nous renseignent fidèlement. En vol, certains deviennent trompeurs ; c'est la vue, confirmée par les instruments, qui reste la plus fiable.",
+        ),
+        diapo(
+            "La vision",
+            &["Notre principale source d'information en vol", "Elle a ses limites : nuit, éblouissement, angles morts", "On explore activement le ciel, par petits balayages"],
+            "La vision est notre principale source d'information en vol : horizon, repères, autres avions. Mais elle a ses limites : de nuit la sensibilité baisse, l'éblouissement gêne, et l'avion crée des angles morts. Pour voir et éviter, on explore activement le ciel par petits balayages successifs, plutôt que de fixer un point.",
+        ),
+        diapo(
+            "L'équilibre peut tromper",
+            &["L'oreille interne sent les accélérations, pas la vérité du vol", "Sans visibilité, elle crée de fausses sensations", "La règle : croire les instruments, pas ses sensations"],
+            "Le sens de l'équilibre, dans l'oreille interne, détecte les accélérations, mais il ne sait pas ce que fait vraiment l'avion. Sans visibilité extérieure, dans les nuages par exemple, il crée de fausses sensations très convaincantes. La règle vitale : en l'absence de références, on croit les instruments, jamais ses sensations.",
+        ),
+        diapo(
+            "Les illusions sensorielles",
+            &["Une couche de nuages inclinée prise pour l'horizon", "Une piste en pente ou étroite fausse l'estimation du plan", "De nuit, peu de repères : les illusions se multiplient"],
+            "De là naissent des illusions. Une couche de nuages inclinée peut être prise pour l'horizon. Une piste en pente, étroite ou large, fausse l'estimation de la hauteur et du plan d'approche. De nuit, avec peu de repères, les illusions se multiplient. Les connaître, c'est déjà s'en méfier.",
+        ),
+        diapo(
+            "S'en protéger",
+            &["Croiser ses sens avec les instruments", "Ne pas s'engager sans visibilité si l'on n'est pas qualifié/entraîné", "Au doute, instruments, assiette stable, demander de l'aide"],
+            "Pour s'en protéger, on croise toujours ses sensations avec les instruments. On ne s'engage pas sans visibilité si l'on n'est ni qualifié ni entraîné pour le vol aux instruments. Et en cas de doute ou de désorientation, on se raccroche aux instruments, on tient une assiette stable, et on demande de l'aide.",
+        ),
+        diapo(
+            "À retenir",
+            &["Vue = sens le plus fiable ; on explore le ciel activement", "L'oreille interne trompe sans visibilité → croire les instruments", "Illusions (nuages, piste, nuit) : les connaître pour s'en méfier", "Passe le quiz pour valider la leçon"],
+            "À retenir : la vue est le sens le plus fiable, et l'on explore le ciel activement. Sans visibilité, l'oreille interne trompe : on croit les instruments. Les illusions, liées aux nuages, à la piste ou à la nuit, se déjouent en les connaissant et en croisant ses sens. Passe le quiz pour valider la leçon. Bon vol !",
+        ),
+    ]
+}
+
+/// Phase 7 — « Vigilance, stress et décision » : attention, fatigue, stress, erreur.
+fn slides_fh_performances() -> Vec<Slide> {
+    vec![
+        diapo(
+            "Vigilance, stress et décision",
+            &["Bien décider, gérer sa fatigue et son stress", "Module : Facteurs humains · Phase 7"],
+            "Piloter, c'est surtout décider. Voyons comment fonctionne l'attention, comment la fatigue et le stress la dégradent, et comment décider et se tromper le moins possible.",
+        ),
+        diapo(
+            "La représentation mentale",
+            &["Se faire une image juste de la situation (où, quoi, ensuite)", "Position, trafic, météo, carburant, état de l'avion", "Une bonne décision repose sur une représentation à jour"],
+            "Bien piloter, c'est se faire à chaque instant une image juste de la situation : où suis-je, que se passe-t-il, que va-t-il se passer ensuite. Cette représentation mentale réunit la position, le trafic, la météo, le carburant, l'état de l'avion. Une bonne décision repose toujours sur une représentation à jour ; quand on la perd, on reprend du recul.",
+        ),
+        diapo(
+            "L'attention, ressource limitée",
+            &["On ne peut pas tout surveiller à la fois", "Se fixer sur un détail fait perdre la vue d'ensemble", "On répartit : piloter d'abord, puis naviguer, puis communiquer"],
+            "L'attention est une ressource limitée : on ne peut pas tout surveiller en même temps. Se focaliser sur un petit problème, une lampe, une fréquence, fait perdre la vue d'ensemble, parfois le pilotage. D'où une règle de priorité : d'abord piloter l'avion, ensuite naviguer, enfin communiquer.",
+        ),
+        diapo(
+            "Vigilance, sommeil, fatigue",
+            &["Notre corps suit un rythme (le rythme circadien)", "La fatigue dégrade l'attention, la mémoire, le jugement", "Fatigué ou mal reposé : on ne part pas, ou on écourte"],
+            "Notre organisme suit un rythme sur vingt-quatre heures, le rythme circadien, avec des creux de vigilance. La fatigue, elle, dégrade l'attention, la mémoire et le jugement, souvent sans qu'on s'en aperçoive. Mal reposé, ou en petite forme, on prend une décision simple : on ne part pas, ou l'on écourte le vol.",
+        ),
+        diapo(
+            "Le stress",
+            &["Un peu de stress aide ; trop de stress paralyse", "Il monte par paliers : alerte, résistance, puis épuisement", "On le gère par la préparation et des routines connues"],
+            "Le stress, à petite dose, rend plus vif ; en excès, il fige et fait rétrécir l'attention. Il évolue par étapes : une alerte, une phase de résistance où l'on tient, puis, s'il dure, l'épuisement. On le gère surtout par la préparation en amont et par des routines bien connues, qui tiennent même quand la tête s'emballe.",
+        ),
+        diapo(
+            "L'erreur humaine",
+            &["L'erreur est normale : tout le monde en fait", "On la combat par la méthode : check-lists, vérifications croisées", "On cherche à la détecter tôt, pas à se croire infaillible"],
+            "L'erreur humaine est inévitable : tout le monde en commet. Plutôt que de viser l'infaillibilité, on met en place des barrières : check-lists, vérifications, collationnements, repères. L'important est de détecter l'erreur tôt et de la rattraper. Reconnaître qu'on peut se tromper est le début de la sécurité.",
+        ),
+        diapo(
+            "Décider en sécurité",
+            &["Anticiper, se garder des marges et des portes de sortie", "Savoir renoncer : reporter, se dérouter, faire demi-tour", "Une décision prudente n'est jamais une mauvaise décision"],
+            "Décider en sécurité, c'est anticiper, se garder des marges, et toujours une porte de sortie : un terrain de dégagement, assez de carburant, un plan B. C'est aussi savoir renoncer : reporter un vol, se dérouter, faire demi-tour. En aviation, une décision prudente n'est jamais une mauvaise décision.",
+        ),
+        diapo(
+            "À retenir",
+            &["Garder une représentation à jour · priorité : piloter, naviguer, communiquer", "Fatigue et stress dégradent le jugement : on s'écoute", "L'erreur est normale : méthode et check-lists pour la rattraper", "Passe le quiz — et bravo, tu as parcouru tout le programme !"],
+            "À retenir : on garde une représentation à jour, et l'on priorise piloter, naviguer, communiquer. La fatigue et le stress dégradent le jugement, alors on s'écoute. L'erreur est normale : la méthode et les check-lists aident à la rattraper, et savoir renoncer est une force. Passe le quiz. Et bravo : tu as parcouru tout le programme. Bon vol, et bonne sécurité !",
         ),
     ]
 }

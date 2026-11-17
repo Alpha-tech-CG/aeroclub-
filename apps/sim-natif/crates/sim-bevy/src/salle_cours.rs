@@ -161,46 +161,79 @@ fn slides_lecon(code: &str) -> Option<Vec<Slide>> {
     }
 }
 
-/// Cours « Portance et décrochage » (contenu original, réécrit et mieux
-/// expliqué ; faits standard d'aérodynamique). Deux diapos animées au tableau.
+/// Cours « Comment l'avion vole » : suit le plan du Manuel du pilote (écoulement,
+/// pression, portance, incidence, portance/traînée, traînée induite, effet de
+/// sol, sillage, décrochage, facteur de charge). Texte original, réécrit ; trois
+/// diapos animées au tableau.
 fn slides_portance() -> Vec<Slide> {
     vec![
         diapo(
-            "Portance et décrochage",
-            &["Pourquoi l'avion vole — et pourquoi il décroche", "Module : Aérodynamique · PPL / LAPL"],
-            "Bienvenue. Dans ce cours, nous allons comprendre d'où vient la portance qui porte l'avion, et ce qui se passe quand l'aile décroche.",
+            "Comment l'avion vole",
+            &["De la portance à la traînée, jusqu'au décrochage", "Module : Aérodynamique · plan du Manuel du pilote"],
+            "Bienvenue. Nous allons comprendre, pas à pas, comment l'air porte l'avion : d'où vient la portance, ce qu'est la traînée, et ce qui se passe au décrochage.",
         ),
         diapo(
-            "D'où vient la portance",
-            &["L'aile dévie l'air vers le bas…", "…l'air, en réaction, pousse l'aile vers le haut", "Dessus : air plus rapide, pression plus basse", "Dessous : air plus lent, pression plus haute"],
-            "La portance vient de l'aile qui dévie l'air vers le bas. En réaction, l'air pousse l'aile vers le haut. L'air passe plus vite sur le dessus, où la pression baisse, et plus lentement sous l'aile, où la pression est plus forte. Cette différence de pression soulève l'avion.",
+            "On étudie un profil d'aile",
+            &["On regarde l'aile en coupe : un « profil »", "Placé dans un courant d'air régulier", "Le vent relatif : l'air qui vient vers l'aile", "C'est lui qui compte, pas la vitesse par rapport au sol"],
+            "Pour comprendre, on regarde l'aile en coupe, ce qu'on appelle un profil, placé dans un courant d'air. Ce qui agit sur l'aile, c'est le vent relatif : l'air qui vient vers elle. C'est lui qui compte, pas la vitesse par rapport au sol.",
         ),
         diapo_anim(
-            "L'air autour de l'aile",
-            &["Regarde les filets d'air contourner l'aile", "Plus l'incidence monte, plus la portance monte", "L'incidence, c'est l'angle entre l'aile et le vent"],
-            "Regardons l'air autour de l'aile. L'incidence, c'est l'angle entre l'aile et le vent relatif. Tant qu'elle reste modérée, l'air suit bien le profil : plus l'incidence augmente, plus la portance augmente.",
+            "L'air contourne l'aile",
+            &["L'air se partage au bord d'attaque", "Il accélère sur le dessus, ralentit en dessous", "Puis se referme au bord de fuite"],
+            "Regardons l'écoulement. L'air se sépare au bord d'attaque, contourne l'aile, puis se referme au bord de fuite. Sur le dessus, il doit accélérer ; en dessous, il va plus lentement.",
             Anim::Portance,
         ),
         diapo(
-            "L'incidence, pas la vitesse seule",
-            &["Portance = vitesse² × surface × coefficient", "Le coefficient monte avec l'incidence…", "…jusqu'à une incidence critique", "Voler lentement = voler à forte incidence"],
-            "La portance dépend du carré de la vitesse, de la surface de l'aile, et d'un coefficient qui croît avec l'incidence. Pour voler lentement, il faut donc une forte incidence. Mais cette incidence a une limite, dite critique.",
+            "Vitesse et pression",
+            &["Là où l'air accélère, sa pression baisse", "Dessus de l'aile : air rapide → pression basse", "Dessous : air plus lent → pression plus haute", "L'aile est aspirée vers le haut"],
+            "Dans un écoulement, là où l'air accélère, sa pression baisse. Sur le dessus de l'aile, l'air est rapide, donc la pression y est basse ; en dessous, l'air est plus lent et la pression plus forte. L'aile est donc aspirée vers le haut.",
+        ),
+        diapo(
+            "La résultante aérodynamique",
+            &["L'aile dévie l'air vers le bas", "En réaction, l'air pousse l'aile : la résultante", "Elle grandit avec la vitesse et avec l'incidence"],
+            "Autre façon de le voir : l'aile dévie l'air vers le bas, et en réaction l'air pousse l'aile. Cette force, c'est la résultante aérodynamique. Elle grandit avec la vitesse de l'air et avec l'incidence.",
+        ),
+        diapo_anim(
+            "L'incidence",
+            &["L'angle entre l'aile (la corde) et le vent relatif", "Plus l'incidence monte, plus la portance monte", "…jusqu'à une limite : l'incidence critique"],
+            "L'incidence, c'est l'angle entre la corde de l'aile et le vent relatif. Tant qu'elle reste modérée, l'air suit bien le profil, et plus l'incidence augmente, plus la portance augmente. Mais il y a une limite, l'incidence critique.",
+            Anim::Portance,
+        ),
+        diapo(
+            "Portance et traînée",
+            &["La résultante se décompose en deux", "Portance : perpendiculaire au vent, elle porte l'avion", "Traînée : dans l'axe du vent, elle freine", "On cherche beaucoup de portance, peu de traînée"],
+            "On décompose cette résultante en deux. La portance, perpendiculaire au vent relatif, est la force qui porte l'avion. La traînée, dans l'axe du vent, est celle qui le freine. Tout l'art est d'avoir beaucoup de portance pour peu de traînée.",
+        ),
+        diapo(
+            "La traînée induite",
+            &["C'est le prix de la portance", "Aux bouts d'aile, l'air contourne : des tourbillons", "Forte à basse vitesse et forte incidence", "Les winglets la réduisent"],
+            "La portance a un prix : la traînée induite. Aux bouts d'aile, l'air sous pression contourne vers le dessus et crée des tourbillons. Cette traînée est d'autant plus forte qu'on vole lentement et à forte incidence. Les winglets, en bout d'aile, servent à la réduire.",
+        ),
+        diapo(
+            "L'effet de sol",
+            &["Près du sol (moins d'une envergure), les tourbillons sont gênés", "La traînée induite diminue : l'avion « flotte »", "Sensible à l'arrondi et juste après le décollage"],
+            "Près du sol, à moins d'une envergure de hauteur, les tourbillons de bout d'aile sont gênés par le sol. La traînée induite diminue, et l'avion a tendance à flotter. On le sent à l'arrondi, à l'atterrissage, et juste après le décollage.",
+        ),
+        diapo(
+            "La turbulence de sillage",
+            &["Chaque avion laisse derrière lui des tourbillons", "D'autant plus forts qu'il est lourd et lent", "Dangereux derrière un gros avion", "On attend, ou on reste au-dessus de son plan"],
+            "Ces tourbillons de bout d'aile restent dans l'air derrière l'avion : c'est la turbulence de sillage. Elle est d'autant plus forte que l'avion est lourd et lent. Derrière un gros avion, elle est dangereuse : on respecte un délai d'attente, ou on reste au-dessus de sa trajectoire.",
         ),
         diapo_anim(
             "Le décrochage",
-            &["Au-delà de l'incidence critique, l'air décolle de l'aile", "La portance s'effondre : c'est le décrochage", "Ça arrive à toute vitesse, à toute assiette", "On en sort en rendant la main : baisser l'incidence"],
-            "Si on augmente trop l'incidence, au-delà de la valeur critique, l'air n'arrive plus à suivre le dessus de l'aile : il décolle, et la portance s'effondre. C'est le décrochage. Il peut arriver à n'importe quelle vitesse. Pour en sortir, on rend la main pour baisser l'incidence et recoller l'air à l'aile.",
+            &["Au-delà de l'incidence critique, l'air décolle de l'aile", "La portance s'effondre : c'est le décrochage", "Il arrive à toute vitesse, à toute assiette", "On en sort en rendant la main : baisser l'incidence"],
+            "Si on dépasse l'incidence critique, l'air n'arrive plus à suivre le dessus de l'aile : il décolle, et la portance s'effondre. C'est le décrochage. Il peut arriver à n'importe quelle vitesse. Pour en sortir, on rend la main pour baisser l'incidence et recoller l'air à l'aile.",
             Anim::Portance,
         ),
         diapo(
-            "Reconnaître et éviter",
-            &["Signes : avion mou, assiette haute, alarme de décrochage", "Attention en virage serré et à basse vitesse", "Marges de vitesse en finale et au décollage", "La vitesse de décrochage augmente avec l'inclinaison"],
-            "Les signes du décrochage : les commandes deviennent molles, l'assiette est haute, et l'alarme sonne. On se méfie surtout à basse vitesse et en virage serré, car la vitesse de décrochage augmente avec l'inclinaison. D'où les marges de vitesse au décollage et en finale.",
+            "Facteur de charge et virage",
+            &["En virage, l'aile doit porter plus que le poids : le facteur de charge", "La vitesse de décrochage augmente avec l'inclinaison", "Virage serré à basse vitesse = piège", "D'où les marges de vitesse en finale et au décollage"],
+            "En virage, l'aile doit porter plus que le poids de l'avion : c'est le facteur de charge. Du coup, la vitesse à laquelle on décroche augmente avec l'inclinaison. Un virage serré à basse vitesse est donc un piège, ce qui justifie les marges de vitesse en finale et au décollage.",
         ),
         diapo(
             "À retenir",
-            &["La portance : l'aile dévie l'air, l'air pousse l'aile", "Elle augmente avec l'incidence… jusqu'au décrochage", "Décrochage = air décollé, portance effondrée", "On en sort en baissant l'incidence"],
-            "À retenir : la portance naît de l'aile qui dévie l'air. Elle augmente avec l'incidence, jusqu'à l'incidence critique où l'aile décroche. Pour récupérer, on baisse l'incidence. Passe le quiz, puis va l'essayer en vol en toute sécurité.",
+            &["Portance : l'aile dévie l'air, l'air pousse l'aile", "Elle croît avec la vitesse et l'incidence, jusqu'au décrochage", "Traînée induite · effet de sol · turbulence de sillage", "Décrochage : baisser l'incidence pour recoller l'air"],
+            "À retenir : la portance naît de l'aile qui dévie l'air et de la différence de pression. Elle croît avec la vitesse et l'incidence, jusqu'au décrochage. N'oublie pas la traînée induite, l'effet de sol et la turbulence de sillage. Passe le quiz, puis va l'essayer en vol en toute sécurité. Bon vol !",
         ),
     ]
 }

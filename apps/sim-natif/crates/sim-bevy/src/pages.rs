@@ -397,10 +397,18 @@ pub(crate) fn quiz_for(code: &str) -> Vec<LocalQuestion> {
                 1,
             ),
             q(
-                "De quoi dépend la pression dynamique ?",
-                &["De la couleur de l'avion", "Du carré de la vitesse-air", "De l'heure de la journée", "Du poids seul"],
+                "Où l'air est-il le plus rapide, et la pression la plus basse ?",
+                &["Sous l'aile", "Sur le dessus de l'aile", "Loin de l'aile", "Au bord de fuite seulement"],
                 1,
             ),
+            q(
+                "La résultante aérodynamique se décompose en :",
+                &["Poids et portance", "Portance et traînée", "Traînée et poussée", "Portance et poussée"],
+                1,
+            ),
+            q("La traînée induite est surtout forte :", &["À grande vitesse", "À basse vitesse et forte incidence", "En descente rapide", "Moteur coupé"], 1),
+            q("L'effet de sol se manifeste :", &["En haute altitude", "Loin de tout relief", "Près du sol, à moins d'une envergure", "Seulement la nuit"], 2),
+            q("En virage, la vitesse de décrochage :", &["Diminue", "Ne change pas", "Augmente avec l'inclinaison", "Devient nulle"], 2),
         ],
         "meteo-vent" => vec![
             q("Un vent debout rend la vitesse-air :", &["Plus faible", "Identique", "Plus élevée", "Nulle"], 2),
@@ -440,8 +448,8 @@ fn fallback_lessons() -> Vec<net::LessonDto> {
         scenario_code: scn.map(|s| s.to_string()),
     };
     vec![
-        l("aero-portance", "AERODYNAMIQUE", "Portance et décrochage",
-          "La portance dépend de la pression dynamique (½·ρ·V²), de la surface alaire et du coefficient de portance, qui croît avec l'incidence jusqu'à une valeur critique. Au-delà, l'écoulement décolle : la portance s'effondre (décrochage). On le repousse en abaissant l'incidence.",
+        l("aero-portance", "AERODYNAMIQUE", "Comment l'avion vole",
+          "Dans l'ordre du Manuel du pilote : l'écoulement de l'air autour du profil, la relation entre vitesse et pression, la naissance de la portance et sa décomposition en portance et traînée, la traînée induite, l'effet de sol et la turbulence de sillage, puis le décrochage (incidence critique) et le lien entre facteur de charge et vitesse de décrochage.",
           Some("FIRST_SOLO")),
         l("meteo-vent", "METEO", "Vent, QNH et vitesse-air",
           "Les forces dépendent de la vitesse-air (par rapport à l'air), pas de la vitesse sol : un vent debout l'augmente, un vent arrière la diminue. L'altimètre se cale sur une pression (QNH) ; mal calé, il indique une altitude fausse (environ 27 ft par hPa).",

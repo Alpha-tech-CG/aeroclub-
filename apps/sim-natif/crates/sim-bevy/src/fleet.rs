@@ -151,9 +151,21 @@ pub(crate) struct Animation {
     pub(crate) helice_rapide: Option<String>,
 }
 
+/// `modele.toml` d'un avion : celui de `assets/dev-only/aircraft/<CODE>/` s'il
+/// existe (modèle de travail, ex. généré par IA, jamais versionné), sinon celui
+/// du dépôt.
+fn chemin_modele(code: &str) -> PathBuf {
+    let code = code.to_ascii_uppercase();
+    let dev = asset_root().join("dev-only").join("aircraft").join(&code).join("modele.toml");
+    if dev.is_file() {
+        return dev;
+    }
+    asset_root().join("aircraft").join(code).join("modele.toml")
+}
+
 /// Modèle 3D d'un avion, s'il est décrit ET présent sur le disque.
 pub(crate) fn modele(code: &str) -> Option<ModelSpec> {
-    let path = asset_root().join("aircraft").join(code.to_ascii_uppercase()).join("modele.toml");
+    let path = chemin_modele(code);
     let text = std::fs::read_to_string(&path).ok()?;
     let spec: ModelSpec = match toml::from_str(&text) {
         Ok(s) => s,
@@ -184,7 +196,7 @@ pub(crate) fn credits() -> Vec<String> {
 
 /// Vrai si un modèle 3D est disponible pour cet avion (sans message dans le journal).
 pub(crate) fn a_un_modele(code: &str) -> bool {
-    let path = asset_root().join("aircraft").join(code.to_ascii_uppercase()).join("modele.toml");
+    let path = chemin_modele(code);
     std::fs::read_to_string(path)
         .ok()
         .and_then(|t| toml::from_str::<ModelSpec>(&t).ok())

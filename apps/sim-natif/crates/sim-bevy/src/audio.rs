@@ -108,11 +108,16 @@ pub(crate) fn setup_engine_audio(mut commands: Commands, mut sources: ResMut<Ass
     ));
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn update_engine_audio(
     sim: Res<Sim>,
     input: Res<FlightInput>,
     in_flight: Res<pages::InFlight>,
     opts: Res<pages::GameOptions>,
+    state: Res<State<pages::AppState>>,
+    cine: Res<crate::cinematique::Cinematique>,
+    avion: Query<&GlobalTransform, With<crate::aircraft_view::AircraftRoot>>,
+    camera: Query<&GlobalTransform, With<crate::camera::ChaseCam>>,
     q: Query<&AudioSink, With<EngineSound>>,
 ) {
     // Le sink n'existe qu'une fois la lecture démarrée (une image après le spawn).
@@ -120,24 +125,32 @@ pub(crate) fn update_engine_audio(
         return;
     };
 
-    let t = &sim.0.telemetry;
-    let airflow = (t.airspeed / 90.0).clamp(0.0, 1.0);
-
-    // Régime moteur AUDIBLE = régime disponible (0 en panne / panne sèche) × gaz.
-    // Même au ralenti (gaz 0) un moteur qui tourne fait du bruit (0.25).
-    let power = crate::flight::puissance_moteur(&sim.0);
-    let engine_rpm = power * (0.25 + 0.75 * input.throttle);
-    // Hélice en moulinet : léger souffle encore audible moteur coupé, en vol.
-    let windmill = 0.10 * airflow * (1.0 - power);
-    let level = (engine_rpm + windmill).clamp(0.0, 1.0);
-
-    let target_speed = 0.6 + 1.2 * level; // hauteur : ~0.6 (coupé) → ~1.8 (plein gaz)
-    // Silence hors du vol (pages, pause), son coupé en options, ou moteur
-    // arrêté ; sinon volume proportionnel au régime.
-    let target_vol = if !in_flight.0 || !opts.sound_on || level < 0.01 {
-        0.0
+    let (target_speed, target_vol) = if crate::cinematique::fond_video(*state.get()) {
+        // Générique / tableau de bord : l'avion scripté de la cinématique,
+        // entendu de la caméra (plus faible quand il est loin).
+        let level = cine.regime();
+        let d = match (avion.get_single(), camera.get_single()) {
+            (Ok(a), Ok(c)) => a.translation().distance(c.translation()),
+            _ => 100.0,
+        };
+        let vol = if opts.sound_on { (0.08 + 0.55 * level) * attenuation(d) } else { 0.0 };
+        (0.6 + 1.2 * level, vol)
     } else {
-        0.08 + 0.55 * level
+        let t = &sim.0.telemetry;
+        let airflow = (t.airspeed / 90.0).clamp(0.0, 1.0);
+
+        // Régime moteur AUDIBLE = régime disponible (0 en panne / panne sèche) × gaz.
+        // Même au ralenti (gaz 0) un moteur qui tourne fait du bruit (0.25).
+        let power = crate::flight::puissance_moteur(&sim.0);
+        let engine_rpm = power * (0.25 + 0.75 * input.throttle);
+        // Hélice en moulinet : léger souffle encore audible moteur coupé, en vol.
+        let windmill = 0.10 * airflow * (1.0 - power);
+        let level = (engine_rpm + windmill).clamp(0.0, 1.0);
+
+        // Silence hors du vol (pages, pause), son coupé en options, ou moteur
+        // arrêté ; sinon volume proportionnel au régime.
+        let vol = if !in_flight.0 || !opts.sound_on || level < 0.01 { 0.0 } else { 0.08 + 0.55 * level };
+        (0.6 + 1.2 * level, vol) // hauteur : ~0.6 (coupé) → ~1.8 (plein gaz)
     };
 
     // Lissage exponentiel : évite les sauts brusques de hauteur/volume.
@@ -145,4 +158,22 @@ pub(crate) fn update_engine_audio(
     let vol = sink.volume() + (target_vol - sink.volume()) * 0.08;
     sink.set_speed(speed.max(0.05));
     sink.set_volume(vol.max(0.0));
+}
+
+/// Affaiblissement avec la distance (m) : plein jusqu'à 25 m, puis en 1/d,
+/// jamais tout à fait muet (un avion qui décolle s'entend de loin).
+pub(crate) fn attenuation(d: f32) -> f32 {
+    (25.0 / d.max(1.0)).clamp(0.06, 1.0)
+}
+
+#[cfg(test)]
+mod tests_son {
+    use super::*;
+
+    #[test]
+    fn moteur_s_eloigne() {
+        assert_eq!(attenuation(10.0), 1.0);
+        assert!(attenuation(200.0) < 0.2);
+        assert!(attenuation(5000.0) > 0.0);
+    }
 }

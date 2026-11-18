@@ -22,7 +22,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use crate::career::{
-    format_day, missions, relative_day, today_epoch_day, ActiveMission, Career, FlightKind, LaunchRequest, ObjKind,
+    format_day, missions, relative_day, today_epoch_day, verrou_mission, ActiveMission, Career, FlightKind, LaunchRequest, ObjKind,
     PlannedFlight,
 };
 use crate::dashboard::{
@@ -250,6 +250,7 @@ fn entrer(
     backend: Res<net::Backend>,
     session: Res<net::Session>,
     career: Res<Career>,
+    mut launch: ResMut<LaunchRequest>,
     mut dev_lu: Local<bool>,
 ) {
     let s = *state.get();
@@ -262,6 +263,11 @@ fn entrer(
             open.0 = Some((code, std::env::var("ACADEMIE_QUIZ").is_ok()));
         }
         dev_mission = std::env::var("ACADEMIE_MISSION").ok().and_then(|v| v.parse::<usize>().ok());
+        // ACADEMIE_MISSION_VOL=<n> : lance directement le vol encadré n (sans verrou).
+        let vol = std::env::var("ACADEMIE_MISSION_VOL").ok().and_then(|v| v.parse::<usize>().ok());
+        if let Some(m) = vol.and_then(|n| missions().get(n).cloned()) {
+            launch.0 = Some(PlannedFlight { day: today_epoch_day(), hour: 9, kind: FlightKind::Mission(m.id), plan: None });
+        }
     }
     match s {
         AppState::Formation => {
@@ -407,14 +413,20 @@ fn traiter_actes(
             }
             Act::OuvrirMission(i) => ecrans.missions = VueMissions::Briefing(i),
             Act::RetourMissions => ecrans.missions = VueMissions::Liste,
-            Act::DemarrerMission(i) => {
-                if let Some(m) = missions().get(i) {
+            Act::DemarrerMission(i) | Act::PlanifierMission(i) => {
+                // Programme guidé : vol précédent validé et cours liés réussis.
+                if let Some(v) = verrou_mission(&career, i, &|c| titre_lecon(&lessons, c)) {
+                    ecrans.message = Some(v);
+                    ecrans.missions = VueMissions::Briefing(i);
+                    ecrans.rev += 1;
+                    continue;
+                }
+                if let Act::PlanifierMission(_) = *a {
+                    ecrans.plan.activite = i;
+                    next.set(AppState::Planner);
+                } else if let Some(m) = missions().get(i) {
                     launch.0 = Some(PlannedFlight { day: today_epoch_day(), hour: 9, kind: FlightKind::Mission(m.id.clone()), plan: None });
                 }
-            }
-            Act::PlanifierMission(i) => {
-                ecrans.plan.activite = i;
-                next.set(AppState::Planner);
             }
             Act::PlanActivite(d) => ecrans.plan.activite = wrap(ecrans.plan.activite, d, activites(&backend).len()),
             Act::PlanAvion(d) => ecrans.plan.avion = wrap(ecrans.plan.avion, d, pages::catalog_lists(&backend).0.len()),
@@ -456,7 +468,18 @@ fn traiter_actes(
                 let acts = activites(&backend);
                 let Some((label, id)) = acts.get(ecrans.plan.activite).cloned() else { continue };
                 let kind = match id {
-                    Some(id) => FlightKind::Mission(id),
+                    Some(id) => {
+                        let verrou = missions()
+                            .iter()
+                            .position(|m| m.id == id)
+                            .and_then(|i| verrou_mission(&career, i, &|c| titre_lecon(&lessons, c)));
+                        if let Some(v) = verrou {
+                            ecrans.message = Some(v);
+                            ecrans.rev += 1;
+                            continue;
+                        }
+                        FlightKind::Mission(id)
+                    }
                     None => {
                         let (al, ac) = pages::catalog_lists(&backend)
                             .0
@@ -763,6 +786,24 @@ fn etat_lecon(career: &Career, code: &str) -> (String, Ton) {
     }
 }
 
+/// Titre d'une leçon d'après son code (le code s'il est inconnu).
+fn titre_lecon(lessons: &[net::LessonDto], code: &str) -> String {
+    lessons.iter().find(|l| l.code == code).map(|l| l.title.clone()).unwrap_or_else(|| code.to_string())
+}
+
+/// Bandeau ambre du message en cours (leçon ou vol verrouillé…).
+fn bandeau_message(c: &mut ChildBuilder, f: &Fonts, d: &Donnees) {
+    if let Some(m) = &d.ecrans_etat.message {
+        c.spawn((
+            Node { padding: UiRect::axes(Val::Px(18.0), Val::Px(12.0)), border: UiRect::all(Val::Px(1.0)), ..default() },
+            BackgroundColor(AMBER_BG),
+            BorderColor(AMBER),
+            BorderRadius::all(Val::Px(12.0)),
+        ))
+        .with_children(|k| text(k, m, f.b(16.0), AMBER));
+    }
+}
+
 fn code_mission(i: usize) -> String {
     format!("M{:02}", i + 1)
 }
@@ -874,15 +915,7 @@ fn page_cours(c: &mut ChildBuilder, f: &Fonts, art: &DashArt, d: &Donnees) {
     let choisi = d.ecrans_etat.module.filter(|&k| k < n).unwrap_or(en_cours.min(n.saturating_sub(1)));
 
     // Message du parcours (leçon verrouillée…).
-    if let Some(m) = &d.ecrans_etat.message {
-        c.spawn((
-            Node { padding: UiRect::axes(Val::Px(18.0), Val::Px(12.0)), border: UiRect::all(Val::Px(1.0)), ..default() },
-            BackgroundColor(AMBER_BG),
-            BorderColor(AMBER),
-            BorderRadius::all(Val::Px(12.0)),
-        ))
-        .with_children(|k| text(k, m, f.b(16.0), AMBER));
-    }
+    bandeau_message(c, f, d);
 
     // Reprendre là où l'on en est.
     c.spawn(card(UiRect::all(Val::Px(20.0)))).with_children(|k| {
@@ -1314,8 +1347,11 @@ fn page_missions(c: &mut ChildBuilder, f: &Fonts, art: &DashArt, d: &Donnees) {
     let liste = missions();
     entete(c, f, Some((art, "icon_route")),
         "Vols encadrés",
-        "Des missions guidées, avec objectifs suivis en vol et une note à l'atterrissage. Réussis-les pour gagner XP et crédits.",
+        "Le programme en vol, avec l'instructeur : chaque vol met en pratique les cours qui le précèdent. \
+         Les exercices s'enchaînent en vol, notés à l'atterrissage ; valide un vol (70 / 100) pour ouvrir le suivant.",
     );
+    bandeau_message(c, f, d);
+    let lessons = pages::formation_lessons(&d.backend);
     let faites = liste.iter().filter(|m| d.career.has_completed(&m.id)).count();
     c.spawn(card(UiRect::all(Val::Px(20.0)))).with_children(|k| {
         k.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(10.0), ..default() }).with_children(|col| {
@@ -1331,6 +1367,7 @@ fn page_missions(c: &mut ChildBuilder, f: &Fonts, art: &DashArt, d: &Donnees) {
         .with_children(|g| {
             for (i, m) in liste.iter().enumerate() {
                 let ok = d.career.has_completed(&m.id);
+                let verrou = verrou_mission(&d.career, i, &|c| titre_lecon(&lessons, c));
                 g.spawn((
                     Node {
                         flex_grow: 1.0,
@@ -1343,31 +1380,36 @@ fn page_missions(c: &mut ChildBuilder, f: &Fonts, art: &DashArt, d: &Donnees) {
                         ..default()
                     },
                     BackgroundColor(PANEL),
-                    BorderColor(if ok { GREEN } else { LINE }),
+                    BorderColor(if ok { GREEN } else if verrou.is_none() { GOLD } else { LINE }),
                     BorderRadius::all(Val::Px(16.0)),
                 ))
                 .with_children(|k| {
                     ligne(k, |r| {
                         badge(r, f, &code_mission(i));
-                        text(r, &m.aircraft_label, f.r(14.0), MUTED);
+                        text(r, &format!("{} · {}", m.phase, m.aircraft_label), f.r(14.0), MUTED);
                         espace(r);
                         if ok {
                             etat(r, f, "Validée", Ton::Ok);
+                        } else if verrou.is_none() {
+                            etat(r, f, "Prochain vol", Ton::Attention);
                         } else {
-                            etat(r, f, "À faire", Ton::Info);
+                            etat(r, f, "Verrouillée", Ton::Neutre);
                         }
                     });
-                    text(k, &m.title, f.b(21.0), WHITE);
+                    text(k, &m.title, f.b(21.0), if verrou.is_some() && !ok { MUTED } else { WHITE });
                     text(k, &court(&m.brief, 170), f.r(15.0), SOFT);
                     ligne(k, |r| {
-                        puce(r, f, &format!("{} objectifs", m.objectives.len()));
+                        puce(r, f, &format!("{} exercices", m.objectives.len()));
                         puce(r, f, &format!("Cours : {}", m.theory));
                         text(r, &format!("{} XP · {} cr", m.reward_xp, m.reward_credits), f.b(15.0), GOLD);
                     });
+                    if let (Some(v), false) = (&verrou, ok) {
+                        text(k, v, f.r(14.0), FAINT);
+                    }
                     espace(k);
                     ligne(k, |r| {
                         bouton(r, f, "Briefing", act(Act::OuvrirMission(i)), false);
-                        bouton(r, f, "Démarrer", act(Act::DemarrerMission(i)), true);
+                        bouton(r, f, if verrou.is_some() && !ok { "Verrouillée" } else { "Démarrer" }, act(Act::DemarrerMission(i)), verrou.is_none() || ok);
                     });
                 });
             }
@@ -1378,8 +1420,23 @@ fn detail_objectif(k: &ObjKind) -> String {
     match *k {
         ObjKind::Takeoff => "Quitter le sol et poursuivre la montée".into(),
         ObjKind::Altitude(a) => format!("Atteindre {a:.0} ft à l'altimètre"),
-        ObjKind::Speed(v) => format!("Atteindre {v:.0} kt de vitesse-air"),
-        ObjKind::Heading(h, t) => format!("Tenir le cap {h:.0}° (± {t:.0}°) en vol"),
+        ObjKind::Heading(h, t) => format!("Prendre le cap {h:.0}° (± {t:.0}°) en vol"),
+        ObjKind::Palier { alt, tol, s } => {
+            format!("Altitude {alt:.0} ft à ± {tol:.0} ft, vario sous 300 ft/min, {s:.0} s d'affilée")
+        }
+        ObjKind::Montee { kt, tol, s } => format!("{kt:.0} kt à ± {tol:.0} kt en montant à plus de 300 ft/min, {s:.0} s d'affilée"),
+        ObjKind::Descente { kt, tol, s } => {
+            format!("{kt:.0} kt à ± {tol:.0} kt, descente entre 300 et 1 000 ft/min, {s:.0} s d'affilée")
+        }
+        ObjKind::Virage { incl, tol, tour } => format!("Inclinaison {incl:.0}° (± {tol:.0}°) jusqu'à avoir tourné de {tour:.0}°"),
+        ObjKind::VolLent { kt, tol, s } => format!("{kt:.0} kt à ± {tol:.0} kt sans perdre ni prendre plus de 150 ft, {s:.0} s"),
+        ObjKind::Decrochage { perte } => {
+            format!("Gaz réduits, tirer jusqu'au décrochage, puis récupérer en perdant moins de {perte:.0} ft")
+        }
+        ObjKind::RemiseDeGaz { h } => format!("En finale, descendre sous {h:.0} ft sol puis remonter de 300 ft sans toucher"),
+        ObjKind::Plane { kt, tol, s } => format!("Moteur coupé : tenir {kt:.0} kt (± {tol:.0} kt) pendant {s:.0} s"),
+        ObjKind::Survol { r, .. } => format!("Passer à moins de {r:.0} m du repère"),
+        ObjKind::Ils { s } => format!("Axe à ± 1° et plan de 3° à ± 0,6°, pendant {s:.0} s d'affilée"),
         ObjKind::Land(s) => format!("Toucher des roues avec un taux de chute inférieur à {s:.0} ft/min"),
     }
 }
@@ -1392,17 +1449,20 @@ fn page_briefing(c: &mut ChildBuilder, f: &Fonts, art: &DashArt, d: &Donnees, i:
     couverture(c, |k| {
         ligne(k, |r| {
             badge(r, f, &code_mission(i));
-            text(r, &format!("{} · vol encadré", m.aircraft_label), f.r(15.0), MUTED);
+            text(r, &format!("Phase {} · {} · vol encadré", m.phase, m.aircraft_label), f.r(15.0), MUTED);
+            let lessons = pages::formation_lessons(&d.backend);
             if ok {
                 etat(r, f, "Validée", Ton::Ok);
+            } else if verrou_mission(&d.career, i, &|c| titre_lecon(&lessons, c)).is_some() {
+                etat(r, f, "Verrouillée", Ton::Neutre);
             } else {
-                etat(r, f, "À faire", Ton::Info);
+                etat(r, f, "Prochain vol", Ton::Attention);
             }
         });
         text(k, &m.title, f.b(32.0), WHITE);
         text(k, &m.brief, f.r(17.0), MUTED);
         ligne(k, |r| {
-            puce(r, f, &format!("{} objectifs", m.objectives.len()));
+            puce(r, f, &format!("{} exercices", m.objectives.len()));
             puce(r, f, "Note de réussite : 70 / 100");
             puce(r, f, &format!("Récompense : {} XP · {} crédits", m.reward_xp, m.reward_credits));
         });
@@ -1449,27 +1509,33 @@ fn page_briefing(c: &mut ChildBuilder, f: &Fonts, art: &DashArt, d: &Donnees, i:
     });
 
     let lessons = pages::formation_lessons(&d.backend);
-    let cours = lessons.iter().position(|l| l.title == m.theory);
-    section(c, f, "PRÉPARATION", |k| {
-        ligne(k, |r| {
-            dashboard::icon(r, art.img("icon_book"), 22.0, GOLD);
-            r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(3.0), ..default() }).with_children(|t| {
-                text(t, &format!("Cours conseillé : {}", m.theory), f.b(16.0), WHITE);
-                let s = cours
-                    .and_then(|ci| lessons.get(ci))
-                    .map(|l| etat_lecon(&d.career, &l.code).0)
-                    .unwrap_or_else(|| "Cours non trouvé".into());
-                text(t, &format!("État : {s}"), f.r(14.0), MUTED);
-            });
-            espace(r);
-            if let Some(ci) = cours {
-                bouton(r, f, "Ouvrir le cours", DashAction::Lesson(ci, false), false);
+    section(c, f, "PRÉPARATION — COURS À VALIDER AVANT LE VOL", |k| {
+        k.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(12.0), ..default() }).with_children(|col| {
+            for code in &m.cours {
+                let ci = lessons.iter().position(|l| &l.code == code);
+                ligne(col, |r| {
+                    dashboard::icon(r, art.img("icon_book"), 22.0, GOLD);
+                    r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(3.0), ..default() }).with_children(|t| {
+                        text(t, &titre_lecon(&lessons, code), f.b(16.0), WHITE);
+                        let (s, _) = etat_lecon(&d.career, code);
+                        text(t, &format!("État : {s}"), f.r(14.0), MUTED);
+                    });
+                    espace(r);
+                    if let Some(ci) = ci {
+                        bouton(r, f, "Ouvrir le cours", DashAction::Lesson(ci, false), false);
+                    }
+                });
             }
         });
     });
 
+    let verrou = verrou_mission(&d.career, i, &|c| titre_lecon(&lessons, c));
+    bandeau_message(c, f, d);
+    if let (Some(v), None) = (&verrou, &d.ecrans_etat.message) {
+        text(c, v, f.r(15.0), FAINT);
+    }
     c.spawn(Node { column_gap: Val::Px(12.0), ..default() }).with_children(|r| {
-        bouton(r, f, "Démarrer la mission", act(Act::DemarrerMission(i)), true);
+        bouton(r, f, if verrou.is_some() { "Vol verrouillé" } else { "Démarrer la mission" }, act(Act::DemarrerMission(i)), verrou.is_none());
         bouton(r, f, "Planifier", act(Act::PlanifierMission(i)), false);
     });
 }

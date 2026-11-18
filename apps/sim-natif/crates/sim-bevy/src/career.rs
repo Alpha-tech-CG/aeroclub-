@@ -319,20 +319,53 @@ pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
 }
 
 // ===========================================================================
-// Missions (vols encadrés) : objectifs suivis en vol.
+// Missions (vols encadrés) : programme de vols liés aux cours théoriques.
 // ===========================================================================
-#[derive(Clone, Copy)]
+/// Exercice demandé en vol. Les objectifs d'une mission s'enchaînent dans
+/// l'ordre : seul l'exercice en cours est évalué (l'instructeur l'annonce).
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum ObjKind {
     /// Quitter le sol (décoller).
     Takeoff,
-    /// Atteindre une altitude (ft).
+    /// Atteindre une altitude (ft, altimètre).
     Altitude(f32),
-    /// Atteindre une vitesse-air (kt).
-    Speed(f32),
-    /// Tenir un cap (° ± tolérance) en vol.
+    /// Prendre un cap (° ± tolérance) en vol.
     Heading(f32, f32),
-    /// Se poser avec un taux de chute sous le seuil (ft/min). Déclenche la fin.
+    /// Palier : altitude (ft) ± `tol`, vario sous 300 ft/min, tenu `s` secondes d'affilée.
+    Palier { alt: f32, tol: f32, s: f32 },
+    /// Montée stabilisée : vitesse (kt) ± `tol` et vario > +300 ft/min, `s` secondes d'affilée.
+    Montee { kt: f32, tol: f32, s: f32 },
+    /// Descente stabilisée : vitesse ± `tol`, vario entre −300 et −1000 ft/min, `s` secondes.
+    Descente { kt: f32, tol: f32, s: f32 },
+    /// Virage : inclinaison (°) ± `tol` tenue jusqu'à avoir tourné de `tour` degrés.
+    Virage { incl: f32, tol: f32, tour: f32 },
+    /// Vol lent : vitesse ± `tol`, altitude tenue à ± 150 ft, `s` secondes d'affilée.
+    VolLent { kt: f32, tol: f32, s: f32 },
+    /// Décrochage franc puis récupération (vitesse revenue, vario positif) en
+    /// perdant moins de `perte` ft. En cas d'échec, l'exercice est à refaire.
+    Decrochage { perte: f32 },
+    /// Remise de gaz : descendre sous `h` ft sol près du terrain, puis remonter
+    /// de 300 ft sans avoir touché la piste.
+    RemiseDeGaz { h: f32 },
+    /// Plané moteur coupé : vitesse de finesse max ± `tol`, `s` secondes d'affilée.
+    Plane { kt: f32, tol: f32, s: f32 },
+    /// Survoler un repère (latitude, longitude) à moins de `r` m.
+    Survol { lat: f64, lon: f64, r: f32 },
+    /// ILS 05 : établi (axe à ± 1°, plan de 3° à ± 0,6°) pendant `s` secondes d'affilée.
+    Ils { s: f32 },
+    /// Se poser avec un taux de chute sous le seuil (ft/min). Termine la mission.
     Land(f32),
+}
+
+impl ObjKind {
+    /// Points de la note (le poser est noté à part, sur 35).
+    fn poids(self) -> u32 {
+        match self {
+            ObjKind::Takeoff | ObjKind::Altitude(_) | ObjKind::Heading(..) => 10,
+            ObjKind::Land(_) => 35,
+            _ => 20,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -344,81 +377,483 @@ pub(crate) struct Objective {
 #[derive(Clone)]
 pub(crate) struct Mission {
     pub(crate) id: String,
+    /// Phase du programme (« Maniabilité », « Circuit »…).
+    pub(crate) phase: String,
     pub(crate) title: String,
     pub(crate) aircraft_code: String,
     pub(crate) aircraft_label: String,
     pub(crate) brief: String,
-    /// Cours théorique recommandé avant la mission.
+    /// Cours théorique principal (titre affiché).
     pub(crate) theory: String,
+    /// Leçons à valider avant le vol (codes du programme).
+    pub(crate) cours: Vec<String>,
     pub(crate) objectives: Vec<Objective>,
     pub(crate) reward_xp: u32,
     pub(crate) reward_credits: u32,
+    /// Vent imposé au sol : provenance (°) et force (kt).
+    pub(crate) vent: Option<(f32, f32)>,
+    /// Départ en finale 05 au lieu du sol : distance au seuil (m), hauteur (m), vitesse (kt).
+    pub(crate) depart_finale: Option<(f32, f32, f32)>,
+    /// Panne moteur déclenchée quand cet objectif devient l'exercice en cours.
+    pub(crate) panne_a: Option<usize>,
 }
 
 fn obj(label: &str, kind: ObjKind) -> Objective {
     Objective { label: label.to_string(), kind }
 }
 
-/// Catalogue des vols encadrés. Progression pensée du plus simple au plus exigeant.
+#[allow(clippy::too_many_arguments)]
+fn mission(
+    id: &str,
+    phase: &str,
+    title: &str,
+    brief: &str,
+    theory: &str,
+    cours: &[&str],
+    objectives: Vec<Objective>,
+    reward_xp: u32,
+    reward_credits: u32,
+) -> Mission {
+    Mission {
+        id: id.into(),
+        phase: phase.into(),
+        title: title.into(),
+        aircraft_code: "C172".into(),
+        aircraft_label: "Cessna 172 Skyhawk".into(),
+        brief: brief.into(),
+        theory: theory.into(),
+        cours: cours.iter().map(|c| c.to_string()).collect(),
+        objectives,
+        reward_xp,
+        reward_credits,
+        vent: None,
+        depart_finale: None,
+        panne_a: None,
+    }
+}
+
+/// Programme des vols encadrés, dans l'ordre de la formation : chaque vol met
+/// en pratique les leçons qui le précèdent dans le programme théorique.
+/// Altitudes à l'altimètre (QNH) ; Maya-Maya est à 1 048 ft.
 pub(crate) fn missions() -> Vec<Mission> {
+    use ObjKind::*;
+    let decoller = || obj("Décoller", Takeoff);
     vec![
-        Mission {
-            id: "circuit".into(),
-            title: "Premier tour de piste".into(),
-            aircraft_code: "C172".into(),
-            aircraft_label: "Cessna 172 Skyhawk".into(),
-            brief: "Décolle, monte en palier, fais le tour et repose-toi en douceur. \
-                    Le b.a.-ba du pilote : gérer la montée, la vitesse et surtout l'arrondi \
-                    au poser."
-                .into(),
-            theory: "Portance et décrochage".into(),
-            objectives: vec![
-                obj("Décoller", ObjKind::Takeoff),
-                obj("Monter à 2000 ft (≈ 1000 ft sol)", ObjKind::Altitude(2000.0)),
-                obj("Atteindre 80 kt", ObjKind::Speed(80.0)),
-                obj("Se poser en douceur (< 400 ft/min)", ObjKind::Land(400.0)),
+        // ----- Phase 1 : maniabilité -----------------------------------------
+        mission(
+            "maniabilite",
+            "Maniabilité",
+            "Effets des commandes et vol rectiligne",
+            "Premier vol avec l'instructeur. Après le décollage, monte à 3 000 ft et découvre l'effet \
+             de chaque commande : le manche agit sur l'assiette et l'inclinaison, la manette des gaz sur \
+             la puissance. Exercice clé : tenir un palier parfait, ailes à plat, en compensant au trim.",
+            "Les commandes de vol",
+            &["cell-commandes", "inst-bord"],
+            vec![
+                decoller(),
+                obj("Monter à 3 000 ft", Altitude(3000.0)),
+                obj("Palier à 3 000 ft (± 100 ft) pendant 30 s", Palier { alt: 3000.0, tol: 100.0, s: 30.0 }),
+                obj("Prendre le cap 050° (± 10°)", Heading(50.0, 10.0)),
+                obj("Se poser (< 500 ft/min)", Land(500.0)),
             ],
-            reward_xp: 300,
-            reward_credits: 200,
-        },
-        Mission {
-            id: "montee".into(),
-            title: "Montée, cap et palier".into(),
-            aircraft_code: "C172".into(),
-            aircraft_label: "Cessna 172 Skyhawk".into(),
-            brief: "Monte franchement, tiens l'axe de piste 050° et stabilise la vitesse de croisière \
-                    avant de revenir te poser. On travaille la tenue de cap et la gestion de la montée."
-                .into(),
-            theory: "Vent, QNH et vitesse-air".into(),
-            objectives: vec![
-                obj("Décoller", ObjKind::Takeoff),
-                obj("Monter à 3500 ft (≈ 2500 ft sol)", ObjKind::Altitude(3500.0)),
-                obj("Atteindre 95 kt", ObjKind::Speed(95.0)),
-                obj("Tenir l'axe de piste 050° (± 25°)", ObjKind::Heading(50.0, 25.0)),
-                obj("Se poser (< 450 ft/min)", ObjKind::Land(450.0)),
+            250,
+            150,
+        ),
+        mission(
+            "montee",
+            "Maniabilité",
+            "Montée, palier et descente",
+            "Les trois trajectoires de base. En montée, puissance pleine et 74 kt (Vy) ; en palier, \
+             réduis et compense ; en descente, réduis encore et tiens 80 kt. Chaque changement suit la \
+             même règle : puissance, assiette, compensation.",
+            "Palier, montée et descente",
+            &["pil-trajectoires"],
+            vec![
+                decoller(),
+                obj("Montée stabilisée à 74 kt (± 5 kt) pendant 30 s", Montee { kt: 74.0, tol: 5.0, s: 30.0 }),
+                obj("Monter à 3 500 ft", Altitude(3500.0)),
+                obj("Palier à 3 500 ft (± 100 ft) pendant 30 s", Palier { alt: 3500.0, tol: 100.0, s: 30.0 }),
+                obj("Descente stabilisée à 80 kt (± 8 kt) pendant 30 s", Descente { kt: 80.0, tol: 8.0, s: 30.0 }),
+                obj("Se poser (< 450 ft/min)", Land(450.0)),
             ],
-            reward_xp: 420,
-            reward_credits: 260,
-        },
-        Mission {
-            id: "approche".into(),
-            title: "Approche de précision".into(),
-            aircraft_code: "C172".into(),
-            aircraft_label: "Cessna 172 Skyhawk".into(),
-            brief: "Un tour plus court, mais le poser doit être propre : vise un arrondi tout \
-                    en finesse, moteur réduit, pour toucher les roues le plus doucement possible."
-                .into(),
-            theory: "Approche ILS".into(),
-            objectives: vec![
-                obj("Décoller", ObjKind::Takeoff),
-                obj("Monter à 2500 ft (≈ 1500 ft sol)", ObjKind::Altitude(2500.0)),
-                obj("Atteindre 90 kt", ObjKind::Speed(90.0)),
-                obj("Poser de précision (< 300 ft/min)", ObjKind::Land(300.0)),
+            320,
+            200,
+        ),
+        mission(
+            "virages",
+            "Maniabilité",
+            "Virages en palier",
+            "Le virage se fait aux ailerons et se coordonne au palonnier ; en palier, il faut tirer un \
+             peu sur le manche pour compenser la perte de portance verticale. Fais un tour complet à 30° \
+             d'inclinaison, puis un grand virage à 45°.",
+            "Le virage",
+            &["pil-virage", "pil-effets"],
+            vec![
+                decoller(),
+                obj("Monter à 3 000 ft", Altitude(3000.0)),
+                obj("Virage de 360° à 30° d'inclinaison (± 5°)", Virage { incl: 30.0, tol: 5.0, tour: 360.0 }),
+                obj("Grand virage de 360° à 45° (± 7°)", Virage { incl: 45.0, tol: 7.0, tour: 360.0 }),
+                obj("Revenir en palier à 3 000 ft (± 150 ft) pendant 20 s", Palier { alt: 3000.0, tol: 150.0, s: 20.0 }),
+                obj("Se poser (< 450 ft/min)", Land(450.0)),
             ],
-            reward_xp: 540,
-            reward_credits: 320,
+            380,
+            230,
+        ),
+        mission(
+            "vol-lent",
+            "Maniabilité",
+            "Vol lent et décrochage",
+            "À bonne hauteur (4 000 ft, soit 3 000 ft sol), réduis et vole lentement à 60 kt en tenant \
+             l'altitude : les commandes deviennent molles. Puis provoque le décrochage, gaz réduits : \
+             l'avion vibre, le nez tombe. Récupère : rends la main, pleine puissance, ailes à plat, sans \
+             perdre plus de 300 ft.",
+            "Comment l'avion vole",
+            &["aero-portance", "pil-trajectoires"],
+            vec![
+                decoller(),
+                obj("Monter à 4 000 ft (sécurité)", Altitude(4000.0)),
+                obj("Vol lent à 60 kt (± 5 kt) pendant 30 s", VolLent { kt: 60.0, tol: 5.0, s: 30.0 }),
+                obj("Décrocher puis récupérer (perte < 300 ft)", Decrochage { perte: 300.0 }),
+                obj("Se poser (< 450 ft/min)", Land(450.0)),
+            ],
+            420,
+            250,
+        ),
+        // ----- Phase 2 : décollage, circuit, atterrissage --------------------
+        mission(
+            "decollage",
+            "Circuit",
+            "Décollage et montée initiale",
+            "Aligné sur la 05, pleine puissance, garde l'axe au palonnier. Rotation à 55 kt, puis tiens \
+             74 kt dans l'axe de piste ; à 500 ft sol, rentre les volets. Monte jusqu'à l'altitude du \
+             circuit (2 000 ft), puis reviens te poser.",
+            "Le décollage",
+            &["pil-decollage"],
+            vec![
+                decoller(),
+                obj("Tenir l'axe de piste 050° (± 10°)", Heading(50.0, 10.0)),
+                obj("Montée initiale à 74 kt (± 5 kt) pendant 30 s", Montee { kt: 74.0, tol: 5.0, s: 30.0 }),
+                obj("Monter à 2 000 ft (circuit)", Altitude(2000.0)),
+                obj("Se poser (< 450 ft/min)", Land(450.0)),
+            ],
+            400,
+            240,
+        ),
+        mission(
+            "circuit",
+            "Circuit",
+            "Tour de piste complet",
+            "Le tour de piste de Maya-Maya : montée dans l'axe, virage à gauche en vent traversier, \
+             vent arrière au cap 230° à 2 000 ft, puis étape de base et finale. Descends stabilisé à \
+             70 kt et pose-toi en douceur dans la zone de toucher.",
+            "L'aérodrome et le circuit de piste",
+            &["pil-atterrissage", "pil-aerodrome"],
+            vec![
+                decoller(),
+                obj("Monter à 2 000 ft (circuit)", Altitude(2000.0)),
+                obj("Vent arrière : prendre le cap 230° (± 20°)", Heading(230.0, 20.0)),
+                obj("Vent arrière en palier à 2 000 ft (± 100 ft), 20 s", Palier { alt: 2000.0, tol: 100.0, s: 20.0 }),
+                obj("Finale stabilisée à 70 kt (± 8 kt) pendant 20 s", Descente { kt: 70.0, tol: 8.0, s: 20.0 }),
+                obj("Se poser en douceur (< 350 ft/min)", Land(350.0)),
+            ],
+            450,
+            270,
+        ),
+        mission(
+            "remise-gaz",
+            "Circuit",
+            "Approche interrompue et remise de gaz",
+            "Une approche mal engagée se termine toujours par une remise de gaz. Fais un tour de piste, \
+             descends en finale sous 200 ft sol, puis remets les gaz : pleine puissance, assiette de \
+             montée, volets rentrés par crans. Annonce-le à la tour, refais un circuit et pose-toi.",
+            "L'approche et l'atterrissage",
+            &["pil-atterrissage", "comm-radio"],
+            vec![
+                decoller(),
+                obj("Monter à 2 000 ft (circuit)", Altitude(2000.0)),
+                obj("Remise de gaz sous 200 ft sol, en finale", RemiseDeGaz { h: 200.0 }),
+                obj("Remonter à 2 000 ft", Altitude(2000.0)),
+                obj("Se poser (< 350 ft/min)", Land(350.0)),
+            ],
+            480,
+            280,
+        ),
+        // ----- Phase 3 : navigation -------------------------------------------
+        mission(
+            "nav-ville",
+            "Navigation",
+            "Navigation à vue au-dessus de Brazzaville",
+            "Première navigation : repère-toi à la carte et au paysage. Survole le stade \
+             Massamba-Débat, puis le pont du 15-Août sur la Corniche et la basilique Sainte-Anne, avant \
+             de revenir à Maya-Maya. Reste côté Brazzaville : l'autre rive du fleuve, c'est Kinshasa, \
+             un autre pays et un autre espace aérien.",
+            "Naviguer : cheminement et estime",
+            &["nav-cartes", "nav-principes", "nav-methodes"],
+            vec![
+                decoller(),
+                obj("Monter à 2 500 ft", Altitude(2500.0)),
+                obj("Survoler le stade Massamba-Débat", Survol { lat: -4.2734, lon: 15.24872, r: 700.0 }),
+                obj("Survoler le pont du 15-Août (Corniche)", Survol { lat: -4.285433, lon: 15.269197, r: 700.0 }),
+                obj("Survoler la basilique Sainte-Anne", Survol { lat: -4.26837, lon: 15.28453, r: 700.0 }),
+                obj("Se poser à Maya-Maya (< 450 ft/min)", Land(450.0)),
+            ],
+            550,
+            320,
+        ),
+        {
+            let mut m = mission(
+                "approche",
+                "Navigation",
+                "Approche ILS piste 05",
+                "Tu démarres en finale, à 9 km du seuil, sur l'axe. Garde les deux aiguilles de l'ILS \
+                 centrées : le localizer pour l'axe, le glide pour le plan de 3°. Corrige par petites \
+                 touches, réduis pour descendre à 500 ft/min et pose-toi avec précision.",
+                "Approche ILS",
+                &["nav-radio", "proc-ils"],
+                vec![
+                    obj("Rester établi sur l'ILS pendant 40 s", Ils { s: 40.0 }),
+                    obj("Poser de précision (< 300 ft/min)", Land(300.0)),
+                ],
+                540,
+                320,
+            );
+            m.depart_finale = Some((9000.0, 470.0, 90.0));
+            m
         },
+        {
+            let mut m = mission(
+                "vent-travers",
+                "Navigation",
+                "Atterrissage par vent de travers",
+                "Vent du 140° pour 12 kt : plein travers de la piste 05. En finale, l'avion dérive : \
+                 crabe pour garder l'axe, puis à l'arrondi décrabe au palonnier et incline légèrement \
+                 l'aile au vent. Garde un peu de vitesse en plus.",
+                "Vent, QNH et vitesse-air",
+                &["meteo-atmosphere", "meteo-vent"],
+                vec![
+                    decoller(),
+                    obj("Monter à 2 000 ft (circuit)", Altitude(2000.0)),
+                    obj("Vent arrière : prendre le cap 230° (± 20°)", Heading(230.0, 20.0)),
+                    obj("Finale stabilisée à 75 kt (± 8 kt) pendant 20 s", Descente { kt: 75.0, tol: 8.0, s: 20.0 }),
+                    obj("Se poser malgré le vent (< 400 ft/min)", Land(400.0)),
+                ],
+                560,
+                330,
+            );
+            m.vent = Some((140.0, 12.0));
+            m
+        },
+        // ----- Phase 4 : situations anormales et test --------------------------
+        {
+            let mut m = mission(
+                "panne-moteur",
+                "Situations anormales",
+                "Panne moteur en vol",
+                "À 1 500 ft sol, l'instructeur coupe le moteur. Réflexe : tenir la vitesse de meilleure \
+                 finesse, 68 kt, choisir un terrain dans le vent, faire la check-list de panne, puis se \
+                 poser, sur la piste si elle est à portée, sinon dans un champ dégagé.",
+                "Pannes et atterrissages d'urgence",
+                &["av-moteur-reduit", "av-urgences"],
+                vec![
+                    decoller(),
+                    obj("Monter à 2 600 ft (≈ 1 500 ft sol)", Altitude(2600.0)),
+                    obj("Plané à 68 kt (± 5 kt) pendant 20 s", Plane { kt: 68.0, tol: 5.0, s: 20.0 }),
+                    obj("Atterrissage forcé (< 600 ft/min)", Land(600.0)),
+                ],
+                650,
+                380,
+            );
+            m.panne_a = Some(2);
+            m
+        },
+        mission(
+            "test-en-vol",
+            "Situations anormales",
+            "Test en vol (vérification de progression)",
+            "Le vol de vérification avant le lâcher : l'examinateur enchaîne tout le programme. Montée \
+             stabilisée, palier, virage à 30°, vol lent, décrochage, descente et un poser précis. \
+             Prends ton temps entre les exercices : c'est la précision qui compte.",
+            "Les licences et l'aptitude médicale",
+            &["lic-europeennes", "fh-performances"],
+            vec![
+                decoller(),
+                obj("Montée stabilisée à 74 kt (± 5 kt) pendant 20 s", Montee { kt: 74.0, tol: 5.0, s: 20.0 }),
+                obj("Monter à 4 000 ft", Altitude(4000.0)),
+                obj("Palier à 4 000 ft (± 100 ft) pendant 30 s", Palier { alt: 4000.0, tol: 100.0, s: 30.0 }),
+                obj("Virage de 360° à 30° (± 5°)", Virage { incl: 30.0, tol: 5.0, tour: 360.0 }),
+                obj("Vol lent à 60 kt (± 5 kt) pendant 20 s", VolLent { kt: 60.0, tol: 5.0, s: 20.0 }),
+                obj("Décrocher puis récupérer (perte < 300 ft)", Decrochage { perte: 300.0 }),
+                obj("Descente stabilisée à 80 kt (± 8 kt) pendant 20 s", Descente { kt: 80.0, tol: 8.0, s: 20.0 }),
+                obj("Poser de précision (< 300 ft/min)", Land(300.0)),
+            ],
+            1200,
+            600,
+        ),
     ]
+}
+
+/// Raison pour laquelle la mission `i` n'est pas encore ouverte (`None` = ouverte).
+/// Règle : la mission précédente validée (70/100) et les leçons liées réussies
+/// (quiz à 70 %, une leçon sans quiz ne bloque pas). Dev : `ACADEMIE_PARCOURS_LIBRE=1`.
+pub(crate) fn verrou_mission(career: &Career, i: usize, titres: &dyn Fn(&str) -> String) -> Option<String> {
+    if std::env::var("ACADEMIE_PARCOURS_LIBRE").is_ok() {
+        return None;
+    }
+    let liste = missions();
+    let m = liste.get(i)?;
+    // Un vol déjà validé reste ouvert (on peut le refaire pour s'entraîner).
+    if career.has_completed(&m.id) {
+        return None;
+    }
+    if i > 0 && !career.has_completed(&liste[i - 1].id) {
+        return Some(format!("Valide d'abord le vol précédent : « {} ».", liste[i - 1].title));
+    }
+    let manque: Vec<String> = m
+        .cours
+        .iter()
+        .filter(|c| pages::quiz_len(c) > 0 && !career.quiz_passed(c))
+        .map(|c| format!("« {} »", titres(c)))
+        .collect();
+    if manque.is_empty() {
+        None
+    } else {
+        Some(format!("Cours à valider avant ce vol (quiz à 70 %) : {}.", manque.join(", ")))
+    }
+}
+
+/// Suivi de l'exercice en cours (remis à zéro à chaque nouvel exercice).
+#[derive(Default, Clone, Copy, Debug)]
+pub(crate) struct Suivi {
+    /// Temps tenu d'affilée dans les tolérances (s).
+    pub(crate) chrono: f32,
+    /// Degrés tournés (virage).
+    pub(crate) cumul: f32,
+    cap_prec: Option<f32>,
+    /// Altitude de référence (vol lent) ou de début de décrochage (ft).
+    ref_alt: Option<f32>,
+    /// Altitude mini atteinte depuis le décrochage (ft).
+    min_alt: f32,
+    /// Phase armée (décroché / passé sous la hauteur de remise de gaz).
+    arme: bool,
+}
+
+/// Ce que l'exercice observe à chaque image.
+#[derive(Default, Clone, Copy, Debug)]
+pub(crate) struct Mesure {
+    pub(crate) au_sol: bool,
+    pub(crate) alt_ft: f32,
+    pub(crate) hauteur_ft: f32,
+    pub(crate) kt: f32,
+    pub(crate) vario: f32,
+    pub(crate) cap: f32,
+    pub(crate) incl: f32,
+    pub(crate) decroche: bool,
+    pub(crate) nord: f32,
+    pub(crate) est: f32,
+    pub(crate) alt_m: f32,
+    pub(crate) air_secs: f32,
+}
+
+/// Chrono d'un exercice « tenu d'affilée » : avance si `ok`, repart à zéro sinon.
+fn tenir(su: &mut Suivi, ok: bool, dt: f32, s: f32) -> bool {
+    su.chrono = if ok { su.chrono + dt } else { 0.0 };
+    su.chrono >= s
+}
+
+/// Évalue l'exercice en cours ; vrai quand il est réussi.
+pub(crate) fn evaluer(kind: ObjKind, su: &mut Suivi, me: &Mesure, dt: f32) -> bool {
+    let vol = !me.au_sol;
+    match kind {
+        ObjKind::Takeoff => vol && me.air_secs > 1.0,
+        ObjKind::Altitude(a) => me.alt_ft >= a,
+        ObjKind::Heading(h, tol) => vol && heading_diff(me.cap, h) <= tol,
+        ObjKind::Palier { alt, tol, s } => {
+            tenir(su, vol && (me.alt_ft - alt).abs() <= tol && me.vario.abs() < 300.0, dt, s)
+        }
+        ObjKind::Montee { kt, tol, s } => tenir(su, vol && (me.kt - kt).abs() <= tol && me.vario > 300.0, dt, s),
+        ObjKind::Descente { kt, tol, s } => {
+            tenir(su, vol && (me.kt - kt).abs() <= tol && (-1000.0..=-300.0).contains(&me.vario), dt, s)
+        }
+        ObjKind::Plane { kt, tol, s } => tenir(su, vol && (me.kt - kt).abs() <= tol, dt, s),
+        ObjKind::VolLent { kt, tol, s } => {
+            // L'altitude de référence est prise dès que la vitesse est atteinte.
+            let dans_vitesse = vol && (me.kt - kt).abs() <= tol && !me.decroche;
+            if dans_vitesse && su.ref_alt.is_none() {
+                su.ref_alt = Some(me.alt_ft);
+            }
+            let alt_ok = su.ref_alt.is_some_and(|r| (me.alt_ft - r).abs() <= 150.0);
+            if !dans_vitesse || !alt_ok {
+                su.ref_alt = if dans_vitesse { Some(me.alt_ft) } else { None };
+            }
+            tenir(su, dans_vitesse && alt_ok, dt, s)
+        }
+        ObjKind::Virage { incl, tol, tour } => {
+            if let Some(p) = su.cap_prec {
+                let d = crate::aerodrome::heading_delta(me.cap, p);
+                // Plus de 30° en une image : saut de position (rechargement), pas un virage.
+                if vol && (me.incl.abs() - incl).abs() <= tol && d.abs() < 30.0 {
+                    su.cumul += d;
+                }
+            }
+            su.cap_prec = Some(me.cap);
+            su.cumul.abs() >= tour
+        }
+        ObjKind::Decrochage { perte } => {
+            if !vol {
+                return false;
+            }
+            if me.decroche && !su.arme {
+                su.arme = true;
+                su.ref_alt = Some(me.alt_ft);
+                su.min_alt = me.alt_ft;
+            }
+            if su.arme {
+                su.min_alt = su.min_alt.min(me.alt_ft);
+                // Récupéré : plus décroché, vitesse revenue, avion qui remonte.
+                if !me.decroche && me.kt > 60.0 && me.vario > 0.0 {
+                    let perdu = su.ref_alt.unwrap_or(me.alt_ft) - su.min_alt;
+                    su.arme = false;
+                    su.ref_alt = None;
+                    return perdu <= perte;
+                }
+            }
+            false
+        }
+        ObjKind::RemiseDeGaz { h } => {
+            let pres_terrain = crate::aerodrome::airfield_distance(me.nord, me.est) < 4000.0;
+            if vol && pres_terrain && me.hauteur_ft < h && me.air_secs > 20.0 {
+                su.arme = true;
+            }
+            su.arme && vol && me.hauteur_ft > h + 300.0 && me.vario > 0.0
+        }
+        ObjKind::Survol { lat, lon, r } => {
+            let (n, e) = crate::region::geo_to_local(lat, lon);
+            vol && Vec2::new(me.nord - n, me.est - e).length() <= r
+        }
+        ObjKind::Ils { s } => {
+            let a = crate::aerodrome::approach05(me.nord, me.est, me.alt_m);
+            let axe = a.lat.atan2(a.to_loc.max(1.0)).to_degrees();
+            let ok = vol && a.to_td > 300.0 && axe.abs() <= 1.0 && (a.slope_deg - 3.0).abs() <= 0.6;
+            tenir(su, ok, dt, s)
+        }
+        ObjKind::Land(_) => false, // évalué au toucher des roues
+    }
+}
+
+/// Avancement de l'exercice en cours, pour le panneau (« 12 / 30 s »).
+pub(crate) fn avancement(kind: ObjKind, su: &Suivi) -> Option<String> {
+    match kind {
+        ObjKind::Palier { s, .. }
+        | ObjKind::Montee { s, .. }
+        | ObjKind::Descente { s, .. }
+        | ObjKind::Plane { s, .. }
+        | ObjKind::VolLent { s, .. }
+        | ObjKind::Ils { s } => Some(format!("{:.0} / {s:.0} s", su.chrono.min(s))),
+        ObjKind::Virage { tour, .. } => Some(format!("{:.0} / {tour:.0}°", su.cumul.abs().min(tour))),
+        ObjKind::Decrochage { .. } if su.arme => Some("décroché : récupère !".into()),
+        ObjKind::RemiseDeGaz { .. } if su.arme => Some("remets les gaz !".into()),
+        _ => None,
+    }
 }
 
 /// État du vol encadré en cours (et résultat une fois posé).
@@ -430,6 +865,10 @@ pub(crate) struct ActiveMission {
     pub(crate) active: bool,
     /// Objectif accompli ? (même indexation que `mission.objectives`).
     pub(crate) done: Vec<bool>,
+    /// Suivi de l'exercice en cours et dernier exercice annoncé.
+    pub(crate) suivi: Suivi,
+    pub(crate) annonce: Option<usize>,
+    pub(crate) panne_faite: bool,
     /// Temps écoulé en vol depuis le décollage (s).
     pub(crate) air_secs: f32,
     pub(crate) prev_ground: bool,
@@ -446,6 +885,13 @@ pub(crate) struct ActiveMission {
     pub(crate) lettre: String,
     pub(crate) observations: Vec<(String, u32)>,
     pub(crate) penalite_instructeur: u32,
+}
+
+impl ActiveMission {
+    /// Exercice en cours : le premier objectif non accompli.
+    pub(crate) fn courant(&self) -> Option<usize> {
+        self.done.iter().position(|d| !d)
+    }
 }
 
 // ===========================================================================
@@ -525,6 +971,7 @@ fn launch_requested_flight(
     let Some(p) = req.0.take() else { return };
     career.cancel_flight(&p);
 
+    let mut mission_lancee = None;
     let (code, label) = match &p.kind {
         FlightKind::Mission(id) => {
             let list = missions();
@@ -535,10 +982,11 @@ fn launch_requested_flight(
                 idx: Some(idx),
                 active: true,
                 done: vec![false; m.objectives.len()],
-                prev_ground: true,
+                prev_ground: m.depart_finale.is_none(),
                 ..Default::default()
             };
             sel.chosen_scenario = format!("Mission : {}", m.title);
+            mission_lancee = Some(m.clone());
             (m.aircraft_code.clone(), m.aircraft_label.clone())
         }
         FlightKind::Free { aircraft_code, aircraft_label, scenario } => {
@@ -551,9 +999,38 @@ fn launch_requested_flight(
     sel.chosen_aircraft = label;
     sel.chosen_aircraft_code = code.clone();
 
+    // Météo : celle du jour, ou le vent imposé par la mission (vent de travers…).
+    let meteo = match mission_lancee.as_ref().and_then(|m| m.vent) {
+        Some((dir, kt)) => fdm::Weather::from_bearing(
+            dir,
+            kt / MS_TO_KT,
+            2.0,
+            0.2,
+            crate::world::FIELD_ELEV_M + 1500.0,
+            crate::world::FIELD_ELEV_M + 2800.0,
+            0.5,
+        ),
+        None => crate::default_weather(),
+    };
+    // Départ en finale (approche ILS) : en vol, moteur tournant, sans visite prévol.
+    if let Some((dist, h, kt)) = mission_lancee.as_ref().and_then(|m| m.depart_finale) {
+        sim.0 = Simulation::new(
+            crate::fleet::aircraft(&code),
+            crate::aerodrome::final_approach_state(dist, h, kt / MS_TO_KT),
+        )
+        .with_weather(meteo);
+        *route = crate::plan_vol::RouteActive::default();
+        *flight = crate::FlightInput { throttle: 0.45, parking: false, mixture_cmd: 1.0, ..Default::default() };
+        flight.feux.nav = true;
+        flight.feux.balise = true;
+        *landing = crate::Landing::default();
+        clock.hours = p.hour as f32;
+        next.set(AppState::Flight);
+        return;
+    }
+
     // Nouveau vol propre, au sol, à l'heure prévue.
-    sim.0 = Simulation::new(crate::fleet::aircraft(&code), crate::aerodrome::runway_start_state())
-        .with_weather(crate::default_weather());
+    sim.0 = Simulation::new(crate::fleet::aircraft(&code), crate::aerodrome::runway_start_state()).with_weather(meteo);
     // Plan de vol déposé : carburant embarqué et masse (instructeur à bord en mission).
     if let Some(pv) = &p.plan {
         crate::plan_vol::appliquer(pv, &mut sim.0, p.is_mission());
@@ -614,9 +1091,9 @@ fn heading_diff(a: f32, b: f32) -> f32 {
 }
 
 fn track_mission(
-    sim: Res<crate::Sim>,
+    mut sim: ResMut<crate::Sim>,
     time: Res<Time>,
-    ins: Res<crate::instructeur::Instructeur>,
+    mut ins: ResMut<crate::instructeur::Instructeur>,
     mut am: ResMut<ActiveMission>,
     mut career: ResMut<Career>,
     mut next: ResMut<NextState<AppState>>,
@@ -625,33 +1102,50 @@ fn track_mission(
         return;
     }
     let m = missions()[am.idx.unwrap()].clone();
+    let dt = time.delta_secs();
 
     let on_ground = sim.0.telemetry.on_ground;
-    let alt_ft = sim.0.indicated_altitude() * M_TO_FT;
-    let spd_kt = sim.0.telemetry.airspeed * MS_TO_KT;
-    let hdg = sim.0.state.heading_deg();
+    let alt_m = sim.0.state.altitude();
     if sim.0.telemetry.stalled {
         am.stalled_ever = true;
     }
     if !on_ground {
-        am.air_secs += time.delta_secs();
+        am.air_secs += dt;
     }
+    let me = Mesure {
+        au_sol: on_ground,
+        alt_ft: sim.0.indicated_altitude() * M_TO_FT,
+        hauteur_ft: (alt_m - crate::world::FIELD_ELEV_M) * M_TO_FT,
+        kt: sim.0.telemetry.airspeed * MS_TO_KT,
+        vario: sim.0.state.vertical_speed() * MS_TO_FPM,
+        cap: sim.0.state.heading_deg(),
+        incl: sim.0.state.roll_deg(),
+        decroche: sim.0.telemetry.stalled,
+        nord: sim.0.state.position.x,
+        est: sim.0.state.position.y,
+        alt_m,
+        air_secs: am.air_secs,
+    };
 
-    // Objectifs à accomplissement « verrouillé » (une fois atteints, acquis).
-    for (i, o) in m.objectives.iter().enumerate() {
-        if am.done[i] {
-            continue;
+    // Exercices dans l'ordre : seul l'exercice en cours est évalué.
+    if let Some(i) = am.courant() {
+        if am.annonce != Some(i) {
+            am.annonce = Some(i);
+            am.suivi = Suivi::default();
+            if m.panne_a == Some(i) && !am.panne_faite {
+                am.panne_faite = true;
+                sim.0.fail_engine();
+                ins.annoncer("Panne moteur ! Tiens soixante-huit nœuds, choisis un terrain, check-list de panne.");
+            } else if i > 0 && !matches!(m.objectives[i].kind, ObjKind::Land(_)) {
+                ins.annoncer(&format!("Exercice suivant : {}.", m.objectives[i].label));
+            }
         }
-        let reached = match o.kind {
-            ObjKind::Takeoff => !on_ground && am.air_secs > 1.0,
-            ObjKind::Altitude(a) => alt_ft >= a,
-            ObjKind::Speed(s) => spd_kt >= s,
-            ObjKind::Heading(h, tol) => !on_ground && heading_diff(hdg, h) <= tol,
-            ObjKind::Land(_) => false, // évalué au toucher des roues
-        };
-        if reached {
+        let kind = m.objectives[i].kind;
+        let mut su = am.suivi;
+        if evaluer(kind, &mut su, &me, dt) {
             am.done[i] = true;
         }
+        am.suivi = su;
     }
 
     // Toucher des roues après un vrai vol → débriefing.
@@ -668,20 +1162,31 @@ fn update_mission_hud(
     mut q: Query<(&mut Text, &Parent), With<MissionHud>>,
     mut panels: Query<&mut Node>,
 ) {
-    let s = if am.active && !am.finished {
-        if let Some(idx) = am.idx {
+    let s = match (am.active && !am.finished).then_some(am.idx).flatten() {
+        Some(idx) => {
             let m = missions()[idx].clone();
-            let mut s = format!("MISSION\n{}\n\n", m.title);
+            let courant = am.courant();
+            let mut s = format!("VOL ENCADRÉ · {}\n{}\n\n", m.phase.to_uppercase(), m.title);
             for (i, o) in m.objectives.iter().enumerate() {
-                let box_ = if am.done.get(i).copied().unwrap_or(false) { "✔" } else { "○" };
-                s.push_str(&format!("{}  {}\n", box_, o.label));
+                let fait = am.done.get(i).copied().unwrap_or(false);
+                let puce = if fait {
+                    "✔"
+                } else if Some(i) == courant {
+                    "▶"
+                } else {
+                    "○"
+                };
+                s.push_str(&format!("{puce}  {}", o.label));
+                if Some(i) == courant {
+                    if let Some(a) = avancement(o.kind, &am.suivi) {
+                        s.push_str(&format!("  ({a})"));
+                    }
+                }
+                s.push('\n');
             }
             s
-        } else {
-            String::new()
         }
-    } else {
-        String::new()
+        None => String::new(),
     };
     for (mut t, parent) in &mut q {
         if t.0 != s {
@@ -697,6 +1202,41 @@ fn update_mission_hud(
     }
 }
 
+/// Note sur 100 : chaque exercice réussi rapporte ses points, le poser est noté
+/// sur sa douceur ; décrochage involontaire et corrections de l'instructeur
+/// retirent des points.
+pub(crate) fn noter(m: &Mission, done: &mut [bool], sink: f32, decroche_involontaire: bool, penalite: u32) -> u32 {
+    let mut got = 0u32;
+    let mut max = 0u32;
+    for (i, o) in m.objectives.iter().enumerate() {
+        let p = o.kind.poids();
+        let g = match o.kind {
+            ObjKind::Land(target) => {
+                done[i] = sink <= target;
+                // Qualité du poser (indépendante du seuil de la mission).
+                if sink < 150.0 {
+                    35
+                } else if sink < 300.0 {
+                    28
+                } else if sink < 500.0 {
+                    16
+                } else {
+                    6
+                }
+            }
+            _ if done[i] => p,
+            _ => 0,
+        };
+        got += g;
+        max += p;
+    }
+    let mut note = (got * 100 / max.max(1)).min(100);
+    if decroche_involontaire {
+        note = note.saturating_sub(10);
+    }
+    note.saturating_sub(penalite)
+}
+
 /// Calcule la note, la mention et les récompenses, et les applique à la carrière.
 fn finalize_mission(
     am: &mut ActiveMission,
@@ -705,39 +1245,16 @@ fn finalize_mission(
     sink: f32,
     observations: &std::collections::HashMap<crate::instructeur::Correction, u32>,
 ) {
-    let mut got = 0u32;
-    let mut max = 0u32;
-    for (i, o) in m.objectives.iter().enumerate() {
-        let (g, mx) = match o.kind {
-            ObjKind::Takeoff => (if am.done[i] { 15 } else { 0 }, 15),
-            ObjKind::Altitude(_) => (if am.done[i] { 25 } else { 0 }, 25),
-            ObjKind::Speed(_) => (if am.done[i] { 15 } else { 0 }, 15),
-            ObjKind::Heading(_, _) => (if am.done[i] { 15 } else { 0 }, 15),
-            ObjKind::Land(target) => {
-                am.done[i] = sink <= target;
-                // Qualité du poser (indépendante du seuil de la mission).
-                let lp = if sink < 150.0 {
-                    35
-                } else if sink < 300.0 {
-                    28
-                } else if sink < 500.0 {
-                    16
-                } else {
-                    6
-                };
-                (lp, 35)
-            }
-        };
-        got += g;
-        max += mx;
-    }
-    let mut note = (got * 100 / max.max(1)).min(100);
-    if am.stalled_ever {
-        note = note.saturating_sub(10);
-    }
-    // Corrections de l'instructeur en vol (§6.3 : sécurité, vitesse, altitude…).
-    let penalite = crate::instructeur::penalite(observations);
-    note = note.saturating_sub(penalite);
+    use crate::instructeur::Correction;
+    // Décrochage et vol lent demandés : ce ne sont pas des fautes.
+    let exercice_lent = m.objectives.iter().any(|o| matches!(o.kind, ObjKind::Decrochage { .. } | ObjKind::VolLent { .. }));
+    let observations: std::collections::HashMap<Correction, u32> = observations
+        .iter()
+        .filter(|(c, _)| !(exercice_lent && matches!(c, Correction::Decrochage | Correction::VitesseFaible)))
+        .map(|(c, n)| (*c, *n))
+        .collect();
+    let penalite = crate::instructeur::penalite(&observations);
+    let note = noter(m, &mut am.done, sink, am.stalled_ever && !exercice_lent, penalite);
 
     let (lettre, libelle) = crate::instructeur::lettre(note);
     let mention = if note >= 70 { format!("{libelle} — mission validée") } else { format!("{libelle} — à refaire") };
@@ -754,7 +1271,7 @@ fn finalize_mission(
 
     career.add_xp(gained_xp);
     career.credits += gained_credits;
-    if note >= 70 && !career.completed.contains(&m.id) {
+    if first {
         career.completed.push(m.id.clone());
     }
     career.save();
@@ -762,7 +1279,7 @@ fn finalize_mission(
     am.finished = true;
     am.sink_fpm = sink;
     am.note = note;
-    am.mention = mention.to_string();
+    am.mention = mention;
     am.gained_xp = gained_xp;
     am.gained_credits = gained_credits;
     am.first_time = first;
@@ -771,4 +1288,133 @@ fn finalize_mission(
 /// Fin de mission (sortie du débriefing) : plus de suivi d'objectifs.
 fn end_mission(mut am: ResMut<ActiveMission>) {
     am.active = false;
+}
+
+#[cfg(test)]
+mod tests_programme {
+    use super::*;
+
+    fn mesure() -> Mesure {
+        Mesure { alt_ft: 3000.0, hauteur_ft: 1950.0, kt: 95.0, cap: 50.0, air_secs: 60.0, ..Default::default() }
+    }
+
+    #[test]
+    fn programme_coherent() {
+        let liste = missions();
+        assert!(liste.len() >= 12);
+        let codes: Vec<String> = pages::fallback_lessons().into_iter().map(|l| l.code).collect();
+        let mut ids = std::collections::HashSet::new();
+        for m in &liste {
+            assert!(ids.insert(m.id.clone()), "identifiant en double : {}", m.id);
+            assert!(!m.cours.is_empty(), "{} : aucune leçon liée", m.id);
+            for c in &m.cours {
+                assert!(codes.contains(c), "{} : leçon inconnue {c}", m.id);
+            }
+            assert!(matches!(m.objectives.last().map(|o| o.kind), Some(ObjKind::Land(_))), "{} : doit finir par un poser", m.id);
+            if let Some(p) = m.panne_a {
+                assert!(p < m.objectives.len());
+            }
+        }
+        // Les anciens identifiants restent valides (carrières déjà enregistrées).
+        for id in ["circuit", "montee", "approche"] {
+            assert!(liste.iter().any(|m| m.id == id));
+        }
+    }
+
+    #[test]
+    fn missions_ouvertes_dans_l_ordre() {
+        let titre = |c: &str| c.to_string();
+        let mut c = Career::default();
+        // Rien de validé : la 1re attend ses cours, la 2e le vol précédent.
+        assert!(verrou_mission(&c, 0, &titre).is_some());
+        assert!(verrou_mission(&c, 1, &titre).unwrap().contains("vol précédent"));
+        for l in &missions()[0].cours {
+            c.quiz_best.push((l.clone(), 80));
+        }
+        assert!(verrou_mission(&c, 0, &titre).is_none());
+        c.completed.push(missions()[0].id.clone());
+        assert!(!verrou_mission(&c, 1, &titre).unwrap_or_default().contains("vol précédent"));
+    }
+
+    #[test]
+    fn palier_tenu_d_affilee() {
+        let k = ObjKind::Palier { alt: 3000.0, tol: 100.0, s: 30.0 };
+        let mut su = Suivi::default();
+        let mut me = mesure();
+        for _ in 0..20 {
+            assert!(!evaluer(k, &mut su, &me, 1.0));
+        }
+        me.alt_ft = 3200.0; // sorti des tolérances : le chrono repart de zéro
+        evaluer(k, &mut su, &me, 1.0);
+        assert_eq!(su.chrono, 0.0);
+        me.alt_ft = 3050.0;
+        let ok = (0..31).any(|_| evaluer(k, &mut su, &me, 1.0));
+        assert!(ok);
+    }
+
+    #[test]
+    fn virage_compte_les_degres_a_la_bonne_inclinaison() {
+        let k = ObjKind::Virage { incl: 30.0, tol: 5.0, tour: 360.0 };
+        let mut su = Suivi::default();
+        let mut me = mesure();
+        me.incl = 10.0; // trop peu incliné : ne compte pas
+        for i in 0..100 {
+            me.cap = (50.0 + i as f32 * 2.0) % 360.0;
+            evaluer(k, &mut su, &me, 0.1);
+        }
+        assert!(su.cumul.abs() < 1.0);
+        me.incl = -31.0; // virage à gauche, cap décroissant
+        let mut fini = false;
+        for i in 0..400 {
+            me.cap = (50.0 - i as f32 * 1.0).rem_euclid(360.0);
+            fini |= evaluer(k, &mut su, &me, 0.1);
+        }
+        assert!(fini);
+    }
+
+    #[test]
+    fn decrochage_recupere_ou_a_refaire() {
+        let k = ObjKind::Decrochage { perte: 300.0 };
+        let mut su = Suivi::default();
+        let mut me = Mesure { alt_ft: 4000.0, kt: 45.0, decroche: true, air_secs: 99.0, ..Default::default() };
+        assert!(!evaluer(k, &mut su, &me, 0.1));
+        me.alt_ft = 3600.0; // 400 ft perdus
+        me.decroche = false;
+        me.kt = 70.0;
+        me.vario = 200.0;
+        assert!(!evaluer(k, &mut su, &me, 0.1), "trop d'altitude perdue : à refaire");
+        // Deuxième essai propre.
+        me.decroche = true;
+        me.kt = 45.0;
+        evaluer(k, &mut su, &me, 0.1);
+        me.alt_ft = 3450.0;
+        me.decroche = false;
+        me.kt = 70.0;
+        assert!(evaluer(k, &mut su, &me, 0.1));
+    }
+
+    #[test]
+    fn remise_de_gaz_apres_passage_bas() {
+        let k = ObjKind::RemiseDeGaz { h: 200.0 };
+        let mut su = Suivi::default();
+        let (n, e) = crate::aerodrome::rwy_to_ned(-1500.0, 0.0);
+        let mut me = Mesure { nord: n, est: e, hauteur_ft: 600.0, vario: 500.0, air_secs: 300.0, ..Default::default() };
+        assert!(!evaluer(k, &mut su, &me, 0.1), "pas encore descendu");
+        me.hauteur_ft = 150.0;
+        me.vario = -500.0;
+        evaluer(k, &mut su, &me, 0.1);
+        me.hauteur_ft = 520.0;
+        me.vario = 600.0;
+        assert!(evaluer(k, &mut su, &me, 0.1));
+    }
+
+    #[test]
+    fn note_du_poser_et_des_exercices() {
+        let m = &missions()[0];
+        let mut done = vec![true; m.objectives.len()];
+        assert_eq!(noter(m, &mut done, 100.0, false, 0), 100);
+        let mut done = vec![false; m.objectives.len()];
+        done[0] = true;
+        assert!(noter(m, &mut done, 100.0, false, 0) < 70);
+    }
 }

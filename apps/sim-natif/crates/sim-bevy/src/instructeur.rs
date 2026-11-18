@@ -240,6 +240,11 @@ impl Instructeur {
         *self = Self { voix, voix_essayee: essayee, ..Self::default() };
     }
 
+    /// Annonce d'un vol encadré (exercice suivant, panne simulée…).
+    pub(crate) fn annoncer(&mut self, texte: &str) {
+        self.dire(texte, false);
+    }
+
     fn dire(&mut self, texte: &str, alerte: bool) {
         self.texte = texte.to_string();
         self.alerte = alerte;

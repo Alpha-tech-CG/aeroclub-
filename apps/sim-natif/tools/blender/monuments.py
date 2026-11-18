@@ -41,6 +41,7 @@ COULEURS = {
     "tuiles_rouges": ((0.55, 0.20, 0.14), 0.7, 0.0),
     "creme": ((0.90, 0.84, 0.70), 0.8, 0.0),
     "metal": ((0.70, 0.71, 0.72), 0.35, 0.8),
+    "toit_argent": ((0.86, 0.87, 0.88), 0.32, 0.55),
     "pierre": ((0.46, 0.35, 0.27), 0.9, 0.0),
     "turquoise": ((0.06, 0.52, 0.44), 0.35, 0.1),
     "brique_orange": ((0.78, 0.40, 0.20), 0.8, 0.0),
@@ -299,35 +300,107 @@ def pont_du_15_aout():
                     barre((sx * 3.0, py, zt), (sx * 10.5, py + sens * d, 0.2), 0.12, "blanc", n=4)
 
 
+def balayage(chemin, profil, nom):
+    """Extrude un profil (d, z) le long d'un chemin en plan [(P, N)] :
+    sommet = P + N·d à la hauteur z (N = normale extérieure, unitaire)."""
+    v, f = [], []
+    m = len(profil)
+    for (px, py), (nx, ny) in chemin:
+        for d, z in profil:
+            v.append((px + nx * d, py + ny * d, z))
+    for i in range(len(chemin) - 1):
+        for j in range(m - 1):
+            a, b = i * m + j, (i + 1) * m + j
+            f.append((a, b, b + 1, a + 1))
+    return maillage("balayage", v, f, nom)
+
+
+def voute_fermee(cx, cy, z0, long_x, r, nom, n=16):
+    """Berceau (axe X) fermé par deux pignons en demi-disque."""
+    voute(cx, cy, z0, long_x, r, nom, n)
+    for x in (cx - long_x / 2, cx + long_x / 2):
+        v = [(x, cy, z0)] + [(x, cy + r * math.cos(math.pi * i / n), z0 + r * math.sin(math.pi * i / n))
+                             for i in range(n + 1)]
+        f = [(0, i + 1, i + 2) for i in range(n)]
+        maillage("pignon", v, f, nom)
+
+
 def aerogare_maya_maya():
     """Aérogare de Maya-Maya (empreinte OSM 251 × 134 m, axe au 050°, parallèle
-    à la piste) : grande façade vitrée vert d'eau incurvée côté pistes (−X),
-    toit blanc en berceaux successifs, socle blanc, trois passerelles."""
-    L = 230.0
-    boite(10, 0, 0, 100, L, 10, "beton_blanc")                    # socle / hall
-    # Façade vitrée incurvée côté pistes : quart de cylindre couché (axe Y).
-    v, f = [], []
-    n = 10
-    for i in range(n + 1):
-        t = (math.pi / 2) * i / n
-        for y in (-L / 2, L / 2):
-            v.append((-40 - 14 * math.cos(t), y, 2 + 14 * math.sin(t)))
-    for i in range(n):
-        a = 2 * i
-        f.append((a, a + 1, a + 3, a + 2))
-    maillage("facade_vitree", v, f, "verre_teal")
-    boite(-30, 0, 16, 30, L, 0.8, "blanc")                        # bandeau de rive
-    # Toit : berceaux blancs transversaux (axe X) le long du bâtiment.
-    nb = 6
+    à la piste ; tracé avec les pistes en −X puis retourné : pistes en +X dans
+    le fichier exporté). D'après photos aériennes (références) :
+    - façade côté pistes en verre vert d'eau, bombée vers l'extérieur, rayée de
+      lisses horizontales, qui s'arrondit autour de l'extrémité −Y ;
+    - au-dessus, un auvent blanc continu en fort débord ;
+    - derrière, un grand volume de toiture argentée en berceaux successifs
+      perpendiculaires à la façade (silhouette ondulée), avec verrières ;
+    - quatre passerelles fixes obliques vers l'aire de trafic, rotondes et
+      tunnels télescopiques ; jetée basse prolongeant l'aérogare côté −Y ;
+    - côté ville, viaduc d'accès surélevé."""
+    X_PISTE, X_VILLE = -35.0, 55.0
+    Y_NORD, Y_ARC = 115.0, -70.0
+    R = (X_VILLE - X_PISTE) / 2                      # demi-largeur : extrémité arrondie
+    C = (X_PISTE + R, Y_ARC)
+    # Chemin de la façade en plan : droite côté pistes puis demi-cercle autour de −Y.
+    chemin = []
+    for k in range(19):
+        chemin.append(((X_PISTE, Y_NORD - (Y_NORD - Y_ARC) * k / 18), (-1.0, 0.0)))
+    for k in range(1, 25):
+        t = math.pi + math.pi * k / 24
+        chemin.append(((C[0] + R * math.cos(t), C[1] + R * math.sin(t)), (math.cos(t), math.sin(t))))
+    H = 16.0                                          # hauteur du vitrage
+
+    def bombe(z):                                     # débord du verre à la hauteur z
+        return 4.5 * math.sin(0.5 * math.pi * z / H)
+
+    # Hall (volume intérieur opaque, en retrait du verre).
+    interieur = [(p[0] - n[0] * 1.0, p[1] - n[1] * 1.0) for p, n in chemin] + [(X_VILLE - 1.0, Y_NORD)]
+    prisme(interieur, 0, H + 1, "beton_blanc")
+    balayage(chemin, [(bombe(H * j / 8), H * j / 8) for j in range(9)], "verre_teal")
+    for j in range(1, 8):                             # lisses horizontales
+        z = H * j / 8
+        d = bombe(z) + 0.12
+        balayage(chemin, [(d, z - 0.18), (d + 0.12, z), (d, z + 0.18)], "metal")
+    # Auvent : bandeau de rive blanc en débord, puis dalle de toiture.
+    balayage(chemin, [(bombe(H) - 0.5, H), (8.0, H + 0.6), (8.5, H + 2.6), (bombe(H) - 0.5, H + 3.0)], "blanc")
+    rive = [(p[0] + n[0] * 8.0, p[1] + n[1] * 8.0) for p, n in chemin] + [(X_VILLE + 8.0, Y_NORD)]
+    prisme(rive, H + 2.0, H + 2.8, "toit_argent")
+    # Grand volume de toiture : berceaux argentés perpendiculaires à la façade.
+    nb, y0, y1 = 6, -82.0, 108.0
+    larg = (y1 - y0) / nb
     for k in range(nb):
-        y = -L / 2 + L * (k + 0.5) / nb
-        voute(5, y, 12, 90, L / nb / 2 - 1.0, "blanc")
-    # Passerelles vers l'aire de trafic.
-    for y in (-70, 0, 70):
-        boite(-62, y, 5, 26, 4, 3.5, "verre_teal")
-        boite(-75, y, 0, 3, 3, 5, "beton_gris")
-    # Bâtiment annexe bas (côté seuil 05).
-    boite(-10, -L / 2 - 30, 0, 50, 40, 7, "beton_blanc")
+        y = y0 + larg * (k + 0.5)
+        voute_fermee(14.0, y, H + 2.0, 72.0, larg / 2 - 0.2, "toit_argent")
+        boite(14.0, y, H + 2.0 + larg / 2 - 1.2, 54.0, 3.0, 1.6, "verre_teal")     # verrière de faîtage
+        for x in (-22.1, 50.1):                                                    # oculus des pignons
+            boite(x, y, H + 4.0, 0.6, larg * 0.45, 6.0, "verre_teal")
+    # Passerelles : couloir fixe oblique, rotonde, tunnel télescopique.
+    for y in (-40.0, 0.0, 40.0, 80.0):
+        dx, dy = -math.cos(math.radians(40)), -math.sin(math.radians(40))
+        x0 = X_PISTE - bombe(6.0)
+        cx, cy = x0 + dx * 12, y + dy * 12
+        boite(cx, cy, 5.0, 24.0, 3.2, 3.2, "verre_teal", rot=math.atan2(dy, dx))
+        boite(cx, cy, 8.2, 24.6, 3.8, 0.5, "blanc", rot=math.atan2(dy, dx))
+        rx, ry = x0 + dx * 24, y + dy * 24
+        cylindre(rx, ry, 0, 2.2, 8.6, "blanc", n=16)
+        boite(rx - 10, ry, 4.4, 20.0, 3.4, 3.4, "blanc")
+        cylindre(rx - 19, ry, 0, 0.5, 4.4, "beton_gris", n=8)
+    # Jetée basse prolongeant l'aérogare côté −Y (vitrée côté pistes).
+    boite(-27.0, -152.0, 0, 26.0, 80.0, 9.0, "beton_blanc")
+    boite(-40.3, -152.0, 2.0, 0.6, 78.0, 5.0, "verre_teal")
+    boite(-27.0, -152.0, 9.0, 30.0, 84.0, 0.8, "toit_argent")
+    for y in (-135.0, -170.0):
+        boite(-50.0, y, 4.0, 18.0, 3.2, 3.4, "blanc")
+        cylindre(-58.0, y, 0, 0.5, 4.0, "beton_gris", n=8)
+    # Côté ville : viaduc d'accès surélevé sur piles.
+    boite(X_VILLE + 14.0, 20.0, 7.0, 14.0, 170.0, 1.2, "beton_gris")
+    boite(X_VILLE + 7.5, 20.0, 8.2, 0.5, 170.0, 1.1, "blanc")
+    for k in range(9):
+        cylindre(X_VILLE + 14.0, -65.0 + k * 21.25, 0, 0.8, 7.0, "beton_gris", n=10)
+    # Construit avec les pistes en −X ; dans le jeu, les pistes sont du côté +X
+    # du repère monument (vérifié en capture) : demi-tour autour du centre.
+    for ob in bpy.context.scene.objects:
+        ob.matrix_world = mathutils.Matrix.Rotation(math.pi, 4, "Z") @ ob.matrix_world
 
 
 def cathedrale_sacre_coeur():

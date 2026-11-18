@@ -526,9 +526,19 @@ pub(crate) fn placer_monuments(
             Monument { zone: poi.zone.clone() },
             Name::new(poi.nom.clone()),
         ));
-        let fichier = poi.modele.as_ref().filter(|m| crate::fleet::asset_root().join(m).is_file());
+        // Modèle de travail (ex. généré par IA, licence non commerciale) dans
+        // assets/dev-only/ : prioritaire, jamais versionné ni distribué.
+        let fichier = poi.modele.as_ref().and_then(|m| {
+            let dev = format!("dev-only/{m}");
+            if crate::fleet::asset_root().join(&dev).is_file() {
+                info!("monument {} : modèle de travail {dev} (développement seulement)", poi.nom);
+                Some(dev)
+            } else {
+                crate::fleet::asset_root().join(m).is_file().then(|| m.clone())
+            }
+        });
         if let Some(m) = fichier {
-            ent.insert(SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(m.clone()))));
+            ent.insert(SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(m))));
             n_modeles += 1;
         } else {
             let pieces = forme_monument(&poi.kind, h);

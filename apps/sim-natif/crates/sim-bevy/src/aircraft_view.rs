@@ -437,16 +437,21 @@ pub(crate) fn animate_aircraft(
     time: Res<Time>,
     sim: Res<Sim>,
     input: Res<FlightInput>,
+    state: Res<State<crate::pages::AppState>>,
+    cine: Res<crate::cinematique::Cinematique>,
     mut courant: ResMut<ModeleCourant>,
     mut q: Query<(&mut Transform, &mut Visibility)>,
 ) {
     if courant.pieces.is_empty() {
         return;
     }
-    let t = &sim.0.telemetry;
-    let power = crate::flight::puissance_moteur(&sim.0);
-    let rpm = power * (0.25 + 0.75 * input.throttle);
-    let _ = t; // 0 = arrêté, 1 = plein régime
+    // 0 = arrêté, 1 = plein régime. En fond de générique / tableau de bord,
+    // l'avion est scripté : le régime vient de la cinématique.
+    let rpm = if crate::cinematique::fond_video(*state.get()) {
+        cine.regime()
+    } else {
+        crate::flight::puissance_moteur(&sim.0) * (0.25 + 0.75 * input.throttle)
+    };
     courant.angle_helice = (courant.angle_helice + rpm * 140.0 * time.delta_secs()) % std::f32::consts::TAU;
     let spin = courant.angle_helice;
     let deg = f32::to_radians;

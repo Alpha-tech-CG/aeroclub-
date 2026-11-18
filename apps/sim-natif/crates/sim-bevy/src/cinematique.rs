@@ -92,6 +92,17 @@ const PENTE: f32 = 0.0524;
 const ARRONDI_M: f32 = 9.0;
 
 impl Cinematique {
+    /// Régime moteur affiché (0..1) : l'avion scripté n'est pas simulé, son
+    /// hélice suit la scène (plein gaz au décollage, réduit en finale).
+    pub(crate) fn regime(&self) -> f32 {
+        match self.scene {
+            _ if self.en_pause => 0.3,
+            Scene::Decollage => 1.0,
+            Scene::Atterrissage if self.toucher.is_some() => 0.3,
+            Scene::Atterrissage => 0.55,
+        }
+    }
+
     fn depart(&mut self, scene: Scene) {
         self.scene = scene;
         self.s = 0.0;

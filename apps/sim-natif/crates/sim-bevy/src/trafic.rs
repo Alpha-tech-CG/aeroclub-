@@ -83,9 +83,49 @@ pub(crate) fn lire_routes(b: &[u8]) -> Vec<Voie> {
         for k in 1..np {
             cum.push(cum[k - 1] + pts[k].distance(pts[k - 1]));
         }
-        voies.push(Voie { classe, sens_unique: un, pts, cum });
+        voies.push(Voie::nouvelle(classe, un, pts));
     }
     voies
+}
+
+impl Voie {
+    fn nouvelle(classe: u8, sens_unique: bool, pts: Vec<Vec2>) -> Self {
+        let mut cum = vec![0.0];
+        for k in 1..pts.len() {
+            cum.push(cum[k - 1] + pts[k].distance(pts[k - 1]));
+        }
+        Self { classe, sens_unique, pts, cum }
+    }
+}
+
+/// Le terrain de l'aéroport (pistes, herbe, aires) est clos : aucune voiture
+/// n'y roule. On coupe les rues OSM qui le traversent ; leurs bouts deviennent
+/// des culs-de-sac (même limite que les lampadaires, `eclairage.rs`).
+fn hors_aerodrome(voies: Vec<Voie>) -> Vec<Voie> {
+    let dehors = |p: Vec2| crate::aerodrome::airfield_distance(p.y, p.x) > 30.0;
+    let mut out = Vec::with_capacity(voies.len());
+    for v in voies {
+        let mut morceau: Vec<Vec2> = Vec::new();
+        for s in v.pts.windows(2) {
+            let (a, b) = (s[0], s[1]);
+            // Segment gardé s'il reste entièrement dehors (sondé tous les 10 m).
+            let n = (a.distance(b) / 10.0).ceil().max(1.0) as usize;
+            if (0..=n).all(|i| dehors(a.lerp(b, i as f32 / n as f32))) {
+                if morceau.is_empty() {
+                    morceau.push(a);
+                }
+                morceau.push(b);
+            } else if morceau.len() >= 2 {
+                out.push(Voie::nouvelle(v.classe, v.sens_unique, std::mem::take(&mut morceau)));
+            } else {
+                morceau.clear();
+            }
+        }
+        if morceau.len() >= 2 {
+            out.push(Voie::nouvelle(v.classe, v.sens_unique, morceau));
+        }
+    }
+    out
 }
 
 fn cle_noeud(p: Vec2) -> (i32, i32) {
@@ -107,7 +147,7 @@ pub(crate) struct Reseau {
 
 impl Default for Reseau {
     fn default() -> Self {
-        let voies = lire_routes(ROUTES);
+        let voies = hors_aerodrome(lire_routes(ROUTES));
         let mut noeuds: HashMap<_, Vec<_>> = HashMap::new();
         let mut mailles: HashMap<_, Vec<u32>> = HashMap::new();
         for (i, v) in voies.iter().enumerate() {
@@ -398,6 +438,23 @@ mod tests {
         assert!(km > 500.0, "{km} km");
         // Des grands axes existent.
         assert!(voies.iter().any(|v| v.classe == 0));
+    }
+
+    #[test]
+    fn aucune_voiture_sur_le_terrain_d_aviation() {
+        let brut = lire_routes(ROUTES);
+        let voies = hors_aerodrome(lire_routes(ROUTES));
+        // Les rues hors de l'aéroport restent : on ne perd que quelques km.
+        let km = |v: &[Voie]| v.iter().map(|v| v.longueur()).sum::<f32>() / 1000.0;
+        assert!(km(&voies) > 0.97 * km(&brut), "{} / {} km", km(&voies), km(&brut));
+        for v in &voies {
+            let mut s = 0.0;
+            while s <= v.longueur() {
+                let (p, _) = v.point(s);
+                assert!(crate::aerodrome::airfield_distance(p.y, p.x) > 29.0, "{p:?}");
+                s += 5.0;
+            }
+        }
     }
 
     #[test]

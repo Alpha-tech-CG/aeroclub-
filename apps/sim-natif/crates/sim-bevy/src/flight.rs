@@ -263,6 +263,12 @@ pub(crate) fn step_flight(time: Res<Time>, input: Res<FlightInput>, mut sim: Res
         brake: if input.parking { 1.0 } else { 0.0 },
     };
     pose.prev = Some(pose.curr.unwrap_or_else(|| pose_of(&sim)));
+    // Outil de capture : `ACADEMIE_FIGER=1` laisse l'avion immobile là où
+    // `ACADEMIE_DEPART` l'a posé (vues d'un lieu précis).
+    if std::env::var("ACADEMIE_FIGER").is_ok() {
+        pose.curr = Some(pose_of(&sim));
+        return;
+    }
     sim.0.step_with_terrain(dt, controls, ground_height);
     pose.curr = Some(pose_of(&sim));
 }

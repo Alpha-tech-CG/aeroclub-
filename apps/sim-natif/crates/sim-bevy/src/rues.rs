@@ -5,6 +5,7 @@
 //! (u = 0..1 en travers, v = longueur / 10 m ; trottoirs et bordures : mètres / 2).
 //! Ce module remplace leurs couleurs unies par des textures procédurales :
 //!
+//! - `chaussee_nue` : carrefours et ronds-points — bitume sans marquage ;
 //! - `chaussee_axe` : grands axes — bitume, lignes de rive, axe discontinu,
 //!   traces d'usure, sable rabattu sur les bords ;
 //! - `chaussee_rue` : rues goudronnées de quartier — bitume usé, fissures,
@@ -31,12 +32,14 @@ pub(crate) const TROTTOIR_HAUT: f32 = 0.15;
 /// du relief, moins l'écart du sol photo sur l'aérodrome (`hd::dessus_hd`,
 /// +0,14 m au lieu de +0,7 m ; même règle dans osm_vers_glb.py).
 pub(crate) fn hauteur_chaussee(north: f32, east: f32) -> f32 {
-    crate::world::terrain_height(north, east) + CHAUSSEE_DESSUS - (0.7 - crate::hd::dessus_hd(north, east))
+    // Sur le relief affiché, comme le sol photo (hd.rs) et les routes de Blender.
+    crate::world::terrain_mesh_height(north, east) + CHAUSSEE_DESSUS - (0.7 - crate::hd::dessus_hd(north, east))
 }
 
 #[derive(Resource)]
 pub(crate) struct TexturesRues {
     axe: Handle<Image>,
+    nue: Handle<Image>,
     rue: Handle<Image>,
     piste: Handle<Image>,
     trottoir: Handle<Image>,
@@ -48,6 +51,7 @@ impl FromWorld for TexturesRues {
         let mut images = world.resource_mut::<Assets<Image>>();
         Self {
             axe: images.add(image_axe()),
+            nue: images.add(image_nue()),
             rue: images.add(image_rue()),
             piste: images.add(image_piste()),
             trottoir: images.add(image_trottoir()),
@@ -60,6 +64,7 @@ impl FromWorld for TexturesRues {
 fn texture_rue<'a>(t: &'a TexturesRues, nom: &str) -> Option<(&'a Handle<Image>, f32)> {
     match nom {
         "chaussee_axe" => Some((&t.axe, 0.82)),
+        "chaussee_nue" => Some((&t.nue, 0.82)),
         "chaussee_rue" => Some((&t.rue, 0.88)),
         "piste" => Some((&t.piste, 0.97)),
         "trottoir" => Some((&t.trottoir, 0.9)),
@@ -80,12 +85,33 @@ pub(crate) fn texturer_rues(
     tex: Res<TexturesRues>,
     mut cache: ResMut<MateriauxRues>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut q: Query<(Entity, &GltfMaterialName, &mut MeshMaterial3d<StandardMaterial>), Without<RueFaite>>,
+    mut q: Query<(Entity, &GltfMaterialName, &mut MeshMaterial3d<StandardMaterial>, Option<&Mesh3d>), Without<RueFaite>>,
+    mut meshes: ResMut<Assets<Mesh>>,
 ) {
-    for (e, nom, mut mat) in &mut q {
+    for (e, nom, mut mat, mesh) in &mut q {
         commands.entity(e).insert(RueFaite);
         if let Some(h) = materiau_rue(&nom.0, &tex, &mut cache, &mut materials) {
             mat.0 = h;
+            // Dessus des chaussées et trottoirs : normales verticales. Les quads
+            // posés sur le relief ne sont pas plans, chaque triangle avait sa
+            // propre normale et le goudron se couvrait de triangles plus ou
+            // moins sombres. (Les flancs de bordure gardent les leurs.)
+            if nom.0 != "bordure" {
+                if let Some(m) = mesh.and_then(|m| meshes.get_mut(&m.0)) {
+                    redresser_normales(m);
+                }
+            }
+        }
+    }
+}
+
+/// Normales tournées vers le haut (> 30° d'inclinaison seulement) → verticales.
+fn redresser_normales(m: &mut Mesh) {
+    if let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(n)) = m.attribute_mut(Mesh::ATTRIBUTE_NORMAL) {
+        for v in n.iter_mut() {
+            if v[1] > 0.5 {
+                *v = [0.0, 1.0, 0.0];
+            }
         }
     }
 }
@@ -122,12 +148,13 @@ fn melange(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
 }
 
-/// Bitume : gris sombre, granulats, nuances. `usure` éclaircit (vieux bitume).
+/// Bitume : gris sombre uniforme, granulats fins. `usure` éclaircit (vieux bitume).
 fn bitume(x: u32, y: u32, usure: f32, graine: u32) -> [f32; 3] {
     let (u, v) = uv(x, y);
     let n = fbm(u, v, 4, 5, graine);
     let fin = hash(x as i32, y as i32, graine + 1);
-    let mut g = 0.20 + usure * 0.10 + 0.07 * (n - 0.5) + 0.05 * (fin - 0.5);
+    // Nuances très légères : de loin, un goudron d'un seul ton.
+    let mut g = 0.19 + usure * 0.05 + 0.02 * (n - 0.5) + 0.04 * (fin - 0.5);
     if fin > 0.982 {
         g += 0.09; // granulat clair
     }
@@ -152,11 +179,7 @@ fn image_axe() -> Image {
         // Traces de roulement (plus sombres, lissées) dans chaque voie.
         let trace = |c0: f32| (-((u - c0) / 0.05).powi(2)).exp();
         let t = trace(0.22) + trace(0.32) + trace(0.68) + trace(0.78);
-        c = c.map(|k| k * (1.0 - 0.12 * t));
-        // Rapiéçages (plaques plus sombres).
-        if fbm(u, v, 3, 2, 105) > 0.68 {
-            c = c.map(|k| k * 0.82);
-        }
+        c = c.map(|k| k * (1.0 - 0.05 * t));
         // Marquage blanc usé.
         let usure = fbm(u * 2.0, v * 4.0, 8, 3, 107);
         let blanc = [0.86, 0.86, 0.82];
@@ -165,8 +188,14 @@ fn image_axe() -> Image {
         if (rive || axe) && usure > 0.28 {
             c = melange(c, blanc, 0.9);
         }
-        melange(c, SABLE, 0.8 * ensablement(u, v, 0.03, 109))
+        melange(c, SABLE, 0.5 * ensablement(u, v, 0.02, 109))
     })
+}
+
+/// Goudron sans marquage (carrefours, ronds-points) : même bitume que les
+/// grands axes, d'un seul ton, pour que les rubans qui s'y croisent se fondent.
+fn image_nue() -> Image {
+    make_image(S, |x, y| bitume(x, y, 0.0, 101))
 }
 
 /// Rue de quartier : bitume usé, fissures, nids-de-poule, bords ensablés.
@@ -179,14 +208,8 @@ fn image_rue() -> Image {
         if (f - 0.5).abs() < 0.006 {
             c = c.map(|k| k * 0.55);
         }
-        // Rapiéçages et nids-de-poule (terre au fond).
-        let p = fbm(u, v, 5, 2, 205);
-        if p > 0.72 {
-            c = melange(c, LATERITE, 0.55);
-        } else if p > 0.66 {
-            c = c.map(|k| k * 0.8);
-        }
-        melange(c, melange(SABLE, LATERITE, 0.4), ensablement(u, v, 0.12, 207))
+        // Bitume d'un seul ton (pas de plaques) ; un peu de sable sur les bords.
+        melange(c, melange(SABLE, LATERITE, 0.4), 0.6 * ensablement(u, v, 0.05, 207))
     })
 }
 
@@ -211,34 +234,39 @@ fn image_piste() -> Image {
     })
 }
 
-/// Trottoir (2 m × 2 m) : dalles de béton de 50 cm, joints, salissures.
+/// Trottoir (2 m × 2 m) : dalles de béton clair de 50 cm, joints marqués,
+/// salissures : bien plus clair et plus chaud que le goudron.
 fn image_trottoir() -> Image {
     make_image(S, |x, y| {
         let (u, v) = uv(x, y);
         let (cx, cy) = ((u * 4.0) as i32, (v * 4.0) as i32);
-        let joint = (u * 4.0).fract() < 0.025 || (v * 4.0).fract() < 0.025;
-        let dalle = 0.56 + 0.10 * hash(cx, cy, 401);
+        let joint = (u * 4.0).fract() < 0.035 || (v * 4.0).fract() < 0.035;
+        let dalle = 0.70 + 0.06 * hash(cx, cy, 401);
         let n = fbm(u, v, 4, 4, 403);
         let fin = hash(x as i32, y as i32, 404);
         let mut g = dalle + 0.08 * (n - 0.5) + 0.04 * (fin - 0.5);
         if joint {
             g *= 0.6;
         }
-        let c = [g * 1.01, g, g * 0.95];
+        let c = [g * 1.03, g, g * 0.90];
         // Poussière rouge dans les joints et par plaques.
-        melange(c, LATERITE, 0.35 * (fbm(u, v, 3, 2, 405) - 0.45).max(0.0) * 3.0)
+        melange(c, LATERITE, 0.25 * (fbm(u, v, 3, 2, 405) - 0.5).max(0.0) * 3.0)
     })
 }
 
-/// Bordure : béton clair, salissures vers le bas (v = 0 au pied).
+/// Bordure : éléments de 1 m peints en noir et blanc, comme le long des
+/// avenues de Brazzaville ; salissures vers le bas (v = 0 au pied).
 fn image_bordure() -> Image {
     make_image(S, |x, y| {
         let (u, v) = uv(x, y);
         let n = fbm(u, v, 4, 4, 501);
         let fin = hash(x as i32, y as i32, 502);
-        let mut g = 0.70 + 0.08 * (n - 0.5) + 0.04 * (fin - 0.5);
-        if (u * 2.0).fract() < 0.02 {
-            g *= 0.7; // joint entre éléments de 1 m
+        // u en mètres / 2 : une répétition = un élément blanc de 1 m, un noir de 1 m.
+        let blanc = u.fract() < 0.5;
+        let base = if blanc { 0.84 } else { 0.10 };
+        let mut g = base + 0.05 * (n - 0.5) + 0.03 * (fin - 0.5);
+        if (u * 2.0).fract() < 0.02 || ((u * 2.0).fract() - 0.5).abs() < 0.01 {
+            g *= 0.7; // joint entre éléments
         }
         let c = [g, g * 0.99, g * 0.96];
         melange(c, [0.30, 0.24, 0.20], (0.35 - v).max(0.0) * 1.6)
@@ -254,15 +282,45 @@ mod tests {
         let mut images = Assets::<Image>::default();
         let t = TexturesRues {
             axe: images.add(Image::default()),
+            nue: images.add(Image::default()),
             rue: images.add(Image::default()),
             piste: images.add(Image::default()),
             trottoir: images.add(Image::default()),
             bordure: images.add(Image::default()),
         };
-        for n in ["chaussee_axe", "chaussee_rue", "piste", "trottoir", "bordure"] {
+        for n in ["chaussee_axe", "chaussee_nue", "chaussee_rue", "piste", "trottoir", "bordure"] {
             assert!(texture_rue(&t, n).is_some(), "{n}");
         }
         assert!(texture_rue(&t, "mur_1").is_none());
+    }
+
+    #[test]
+    fn normales_de_chaussee_redressees() {
+        let mut m = Mesh::new(bevy::render::mesh::PrimitiveTopology::TriangleList, bevy::render::render_asset::RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.1, 0.99, 0.05], [0.0, 0.0, 1.0]]);
+        redresser_normales(&mut m);
+        let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(n)) = m.attribute(Mesh::ATTRIBUTE_NORMAL) else { panic!() };
+        assert_eq!(n[0], [0.0, 1.0, 0.0]);
+        assert_eq!(n[1], [0.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn goudron_uniforme_et_trottoir_bien_plus_clair() {
+        let lum = |img: &Image, x0: f32, x1: f32| {
+            let v: Vec<f32> = (0..S)
+                .step_by(4)
+                .flat_map(|y| ((x0 * S as f32) as u32..(x1 * S as f32) as u32).step_by(4).map(move |x| (x, y)))
+                .map(|(x, y)| img.data[((y * S + x) * 4) as usize] as f32)
+                .collect();
+            let m = v.iter().sum::<f32>() / v.len() as f32;
+            (m, (v.iter().map(|a| (a - m).powi(2)).sum::<f32>() / v.len() as f32).sqrt())
+        };
+        // Milieu de la chaussée : écart-type faible (pas de plaques).
+        let (m_rue, e_rue) = lum(&image_rue(), 0.3, 0.7);
+        let (_, e_axe) = lum(&image_axe(), 0.1, 0.45);
+        assert!(e_rue < 14.0 && e_axe < 14.0, "rue {e_rue} axe {e_axe}");
+        let (m_trot, _) = lum(&image_trottoir(), 0.0, 1.0);
+        assert!(m_trot > m_rue + 60.0, "trottoir {m_trot} rue {m_rue}");
     }
 
     #[test]

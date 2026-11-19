@@ -911,7 +911,7 @@ fn piloter(
     sim: Res<Sim>,
     maisons: Option<Res<crate::maisons::MaisonsVille>>,
     mut murs: ResMut<MursProches>,
-    (circulation, mut joueur): (Res<crate::trafic::Circulation>, ResMut<crate::trafic::VoitureJoueur>),
+    (circulation, mut joueur, mats): (Res<crate::trafic::Circulation>, ResMut<crate::trafic::VoitureJoueur>, Option<Res<crate::eclairage::PiedsLampadaires>>),
 ) {
     if !t.actif() {
         joueur.0 = None;
@@ -936,7 +936,19 @@ fn piloter(
                 Phase::AuVolant => {
                     // Point visé à 6-12 m devant, le long de l'itinéraire.
                     let devant = 6.0 + t.voiture_vitesse.max(0.0) * 0.5;
-                    let vise = if t.route.len() > 1 { point_devant(&t.route, t.progres, t.voiture, devant) } else { b };
+                    let mut vise = if t.route.len() > 1 { point_devant(&t.route, t.progres, t.voiture, devant) } else { b };
+                    // On roule à droite : au milieu de sa demi-chaussée sur une rue
+                    // à double sens (l'itinéraire suit l'axe de la rue).
+                    if t.route.len() > 1 {
+                        let i = troncon_courant(&t.route, t.progres, t.voiture);
+                        if let Some(v) = t.route_voies.get(i).and_then(|&iv| reseau.voies.get(iv as usize)) {
+                            if !v.sens_unique() && !v.giratoire {
+                                let avant_vise = point_devant(&t.route, t.progres, t.voiture, (devant - 1.5).max(0.5));
+                                let dir = (vise - avant_vise).normalize_or_zero();
+                                vise += Vec2::new(dir.y, -dir.x) * v.largeur / 4.0;
+                            }
+                        }
+                    }
                     let d = vise - t.voiture;
                     let ecart = (d.x.atan2(d.y) - t.voiture_cap + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
                     let pres = t.voiture.distance(b) < 18.0;
@@ -1078,7 +1090,11 @@ fn piloter(
             for &(p, d, l) in circulation.0.iter().filter(|(p, _, _)| p.distance(t.voiture) < 15.0) {
                 obs.push(Pave { centre: monde(p, h + 0.9), rot: Quat::from_rotation_y(d.y.atan2(d.x)), demi: Vec3::new(l, 0.9, 0.95) });
             }
-            let iles = crate::ronds_points::iles_proches(t.voiture, 40.0);
+            let mut iles = crate::ronds_points::iles_proches(t.voiture, 40.0);
+            // Mâts des lampadaires (Ø 30 cm).
+            if let Some(m) = &mats {
+                iles.extend(m.0.iter().filter(|p| p.distance(t.voiture) < 8.0).map(|&p| (p, 0.15)));
+            }
             let axe = dir(t.voiture_cap);
             let mut total = Vec2::ZERO;
             for _ in 0..2 {

@@ -49,6 +49,7 @@ mod rues;
 mod maisons;
 mod murs;
 mod ronds_points;
+mod passants;
 mod trajet;
 mod balisage;
 mod aircraft_view;
@@ -241,7 +242,8 @@ fn main() {
         // Carte : progression, monuments, chunks OSM (LOD) et POI interactifs.
         .add_systems(Update, (carte::maj_progression, carte::visibilite_monuments).chain())
         .add_systems(Update, carte::ombres_chunks)
-        .add_systems(Startup, ronds_points::setup_ronds_points)
+        .add_systems(Startup, (ronds_points::setup_ronds_points, passants::setup_passants))
+        .add_systems(Update, (passants::maj_passants.after(update_camera).run_if(generique::scene_3d), passants::habiller_passants))
         .add_systems(Update, (eclairage::maj_eclairage, eclairage::poser_mats, trafic::habiller_vehicules, rues::texturer_rues, maisons::maj_maisons, maisons::masquer_boites, murs::maj_murs))
         .add_systems(Update, balisage::maj_balisage.after(update_camera))
         .add_systems(Update, (carte::streamer_chunks, carte::maj_poi).run_if(generique::scene_3d).run_if(|| !std::env::var("ACADEMIE_SANS").unwrap_or_default().split(',').any(|x| x == "chunks")))

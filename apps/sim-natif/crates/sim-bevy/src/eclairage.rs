@@ -28,6 +28,10 @@ pub(crate) struct Eclairage {
 #[derive(Component)]
 pub(crate) struct Lampes;
 
+/// Pied des mâts de lampadaires (est, nord) : obstacles de la voiture du joueur.
+#[derive(Resource, Default)]
+pub(crate) struct PiedsLampadaires(pub(crate) Vec<Vec2>);
+
 /// Ajoute un petit cube (lampe) centré en `c`, côté `s`.
 fn cube(pos: &mut Vec<[f32; 3]>, nor: &mut Vec<[f32; 3]>, idx: &mut Vec<u32>, c: Vec3, s: f32) {
     let h = s / 2.0;
@@ -76,7 +80,10 @@ pub(crate) fn lampadaires(reseau: &Reseau) -> Vec<(Vec2, Vec2)> {
                 // chaussée d'osm_vers_glb.py), lanterne au-dessus de la voie.
                 let mat = v.largeur / 2.0 + 0.6;
                 let q = p + n * k * (mat - CROSSE);
-                if crate::aerodrome::airfield_distance(q.y, q.x) > 30.0 {
+                // Jamais de mât sur une chaussée (rue qui débouche, carrefour,
+                // rond-point) : les voitures le traversaient.
+                let pied = p + n * k * mat;
+                if crate::aerodrome::airfield_distance(q.y, q.x) > 30.0 && !reseau.sur_chaussee(pied, 0.5) {
                     out.push((q, -n * k));
                 }
             }
@@ -101,6 +108,7 @@ pub(crate) fn setup_eclairage(
     // Lampadaires, regroupés par tuile.
     let mut tuiles: HashMap<(i32, i32), (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<u32>)> = HashMap::new();
     let pts = lampadaires(&reseau);
+    commands.insert_resource(PiedsLampadaires(pts.iter().map(|(p, d)| *p - *d * CROSSE).collect()));
     for (p, _) in &pts {
         let k = ((p.x / TUILE).floor() as i32, (p.y / TUILE).floor() as i32);
         let t = tuiles.entry(k).or_default();

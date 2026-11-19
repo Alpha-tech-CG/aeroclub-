@@ -127,7 +127,7 @@ COULEURS = {
     "vegetation": ((0.20, 0.33, 0.14), 1.0), "herbe": ((0.38, 0.50, 0.24), 1.0), "cultures": ((0.48, 0.50, 0.28), 1.0),
     "sable": ((0.86, 0.80, 0.62), 1.0), "terrain_sport": ((0.30, 0.55, 0.25), 1.0),
     "feuillage": ((0.16, 0.30, 0.10), 1.0), "tronc": ((0.30, 0.22, 0.15), 1.0),
-    "chaussee_axe": ((0.26, 0.26, 0.27), 0.85), "chaussee_rue": ((0.33, 0.32, 0.31), 0.9),
+    "chaussee_axe": ((0.26, 0.26, 0.27), 0.85), "chaussee_nue": ((0.26, 0.26, 0.27), 0.85), "chaussee_rue": ((0.33, 0.32, 0.31), 0.9),
     "piste": ((0.62, 0.40, 0.27), 1.0), "trottoir": ((0.62, 0.61, 0.58), 0.9),
     "bordure": ((0.70, 0.70, 0.68), 0.85),
 }
@@ -451,7 +451,9 @@ def generer(osm, rep, relief, cx, cy, lod):
         cls = t.get("highway", "").replace("_link", "")
         if cls in ROUTES and el["type"] == "way" and el.get("geometry"):
             larg = ROUTES[cls][0] * (0.7 if t.get("highway", "").endswith("_link") else 1.0)
-            index_routes.ajouter(el["id"], densifier([loc(p) for p in el["geometry"]]), larg / 2)
+            index_routes.ajouter(el["id"], densifier([loc(p) for p in el["geometry"]]), larg / 2, cls == "service",
+                                 RANG.get(cls, 0), type_chaussee(t, cls, False)[1])
+    carrefours = Carrefours(osm["elements"], loc)
 
     for el in osm["elements"]:
         t = el.get("tags", {})
@@ -523,6 +525,10 @@ def generer(osm, rep, relief, cx, cy, lod):
             if hw.endswith("_link"):
                 larg *= 0.7
             mat, revetue = type_chaussee(t, cls, rail)
+            # Dans un carrefour ou autour d'un rond-point : goudron sans marquage
+            # (les lignes des rubans qui s'y croisent faisaient des morceaux
+            # blancs dans tous les sens).
+            mat_nu = "chaussee_nue" if revetue else mat
             dens = densifier([loc(p) for p in el["geometry"]])
             if not any(-50 <= x < T + 50 and -50 <= y < T + 50 for x, y in dens):
                 continue
@@ -557,6 +563,15 @@ def generer(osm, rep, relief, cx, cy, lod):
 
             # Trottoirs : rues revêtues, au sol (pas sur les ponts), LOD 0.
             l_trot = TROTTOIRS.get(cls, 0.0) if (revetue and not pont and lod == 0 and not hw.endswith("_link")) else 0.0
+            # Rond-point : pas de trottoir côté intérieur de l'anneau, c'est le
+            # terre-plein central (crates/sim-bevy/src/ronds_points.rs) ; on
+            # repère ce côté avec le centre des points du tronçon (côté de la corde).
+            interieur = None
+            if t.get("junction") in ("roundabout", "circular") and len(dens) >= 3:
+                gx = sum(x for x, _ in dens) / len(dens)
+                gy = sum(y for _, y in dens) / len(dens)
+                m = len(dens) // 2
+                interieur = 1.0 if (gx - dens[m][0]) * nrm[m][0] + (gy - dens[m][1]) * nrm[m][1] > 0 else -1.0
             for i in range(len(dens) - 1):
                 mx, my = (dens[i][0] + dens[i + 1][0]) / 2, (dens[i][1] + dens[i + 1][1]) / 2
                 if hors_routes(mx + ox, my + oy):
@@ -565,15 +580,25 @@ def generer(osm, rep, relief, cx, cy, lod):
                 d0, d1 = cote(i, -larg / 2), cote(i + 1, -larg / 2)
                 g0, g1 = cote(i, larg / 2), cote(i + 1, larg / 2)
                 z0, z1 = zs[i], zs[i + 1]
-                routes.face([(*d0, z0), (*d1, z1), (*g1, z1), (*g0, z0)], mat,
-                            uvf=[(0.0, v0), (0.0, v1), (1.0, v1), (1.0, v0)])
+                mseg = mat_nu if carrefours.nu(mx, my) else mat
+                for (t0, t1) in portions_libres(index_routes, dens[i], dens[i + 1], oid, RANG.get(cls, 0), revetue):
+                    def lp(p, q, t):
+                        return (p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t)
+                    za, zb = z0 + (z1 - z0) * t0, z0 + (z1 - z0) * t1
+                    va, vb = v0 + (v1 - v0) * t0, v0 + (v1 - v0) * t1
+                    routes.face([(*lp(d0, d1, t0), za), (*lp(d0, d1, t1), zb), (*lp(g0, g1, t1), zb), (*lp(g0, g1, t0), za)], mseg,
+                                uvf=[(0.0, va), (0.0, vb), (1.0, vb), (1.0, va)])
                 if l_trot <= 0:
                     continue
                 for k in (-1.0, 1.0):
+                    if k == interieur:
+                        continue
                     # Coupé là où il passerait sur une autre chaussée (carrefours).
                     q0, q1 = cote(i, k * (larg / 2 + l_trot / 2)), cote(i + 1, k * (larg / 2 + l_trot / 2))
                     qm = ((q0[0] + q1[0]) / 2, (q0[1] + q1[1]) / 2)
-                    if index_routes.sur_autre(qm, oid, 0.6) or index_routes.sur_autre(q0, oid, 0.3) or index_routes.sur_autre(q1, oid, 0.3):
+                    dirn = (-nrm[i][1], nrm[i][0])
+                    if carrefours.dans(*qm) or (index_routes.sur_autre(qm, oid, 0.6, dirn) or index_routes.sur_autre(q0, oid, 0.3, dirn)
+                            or index_routes.sur_autre(q1, oid, 0.3, dirn)):
                         continue
                     i0, i1 = cote(i, k * larg / 2), cote(i + 1, k * larg / 2)
                     e0, e1 = cote(i, k * (larg / 2 + l_trot)), cote(i + 1, k * (larg / 2 + l_trot))
@@ -620,9 +645,92 @@ def generer(osm, rep, relief, cx, cy, lod):
                                         arbre(arbres, tx, ty, H(tx, ty), 3.0 + 4.0 * h32(oid, k, int(gx)))
                         gy += pas
                     gx += pas
+    if lod == 0:
+        carrefours.poser(routes, H, T, ox, oy)
     objs = [o for o in (bat.objet("batiments"), routes.objet("routes"), sols.objet("zones"), arbres.objet("arbres")) if o]
     objs += [o for (i, j), m in sorted(cellules.items()) if (o := m.objet(f"maisons_{i}_{j}"))]
     return objs, n_bat, n_route
+
+
+class Carrefours:
+    """Carrefours (nœuds OSM partagés par plusieurs rues) et ronds-points du
+    chunk : zones de goudron sans marquage, et une pièce de goudron qui comble
+    les angles entre les rubans qui s'y rejoignent."""
+
+    M = 25.0
+
+    def __init__(self, elements, loc):
+        par_noeud = {}  # id → (x, y, [(demi-largeur, revêtue, rang)])
+        anneaux = []    # (ids, points) des tronçons de rond-point
+        for el in elements:
+            t = el.get("tags", {})
+            hw = t.get("highway", "")
+            cls = hw.replace("_link", "")
+            if el["type"] != "way" or cls not in ROUTES or not el.get("geometry") or not el.get("nodes"):
+                continue
+            larg = ROUTES[cls][0] * (0.7 if hw.endswith("_link") else 1.0)
+            revetue = type_chaussee(t, cls, False)[1]
+            pts = [loc(p) for p in el["geometry"]]
+            for nid, (x, y) in zip(el["nodes"], pts):
+                par_noeud.setdefault(nid, (x, y, []))[2].append((larg / 2, revetue, RANG.get(cls, 0)))
+            if t.get("junction") in ("roundabout", "circular"):
+                anneaux.append((set(el["nodes"]), pts))
+        # Carrefour : nœud d'au moins deux rues.
+        self.noeuds = [(x, y, max(d for d, _, _ in w) + 0.6, any(r for _, r, _ in w), max(k for _, _, k in w))
+                       for (x, y, w) in par_noeud.values() if len(w) >= 2]
+        self.g = {}
+        for k, (x, y, r, _, _) in enumerate(self.noeuds):
+            for cx in range(int(math.floor((x - r - 4) / self.M)), int(math.floor((x + r + 4) / self.M)) + 1):
+                for cy in range(int(math.floor((y - r - 4) / self.M)), int(math.floor((y + r + 4) / self.M)) + 1):
+                    self.g.setdefault((cx, cy), []).append(k)
+        # Ronds-points : tronçons reliés par leurs nœuds → centre et rayon.
+        groupes = []
+        for ids, pts in anneaux:
+            lies = [g for g in groupes if g[0] & ids]
+            for g in lies:
+                groupes.remove(g)
+                ids = ids | g[0]
+                pts = pts + g[1]
+            groupes.append((ids, pts))
+        self.ronds = []
+        for _, pts in groupes:
+            cx = sum(x for x, _ in pts) / len(pts)
+            cy = sum(y for _, y in pts) / len(pts)
+            r = sum(math.hypot(x - cx, y - cy) for x, y in pts) / len(pts)
+            if 3.0 < r < 70.0:
+                self.ronds.append((cx, cy, r))
+
+    def nu(self, x, y):
+        """Le point est-il dans un carrefour (rayon + 4 m) ou près d'un rond-point ?"""
+        for k in self.g.get((int(math.floor(x / self.M)), int(math.floor(y / self.M))), ()):
+            nx, ny, r, _, _ = self.noeuds[k]
+            if math.hypot(x - nx, y - ny) < r + 4.0:
+                return True
+        return any(math.hypot(x - cx, y - cy) < r + 15.0 for cx, cy, r in self.ronds)
+
+    def dans(self, x, y):
+        """Le point est-il dans le carrefour lui-même (pas de trottoir) ?"""
+        for k in self.g.get((int(math.floor(x / self.M)), int(math.floor(y / self.M))), ()):
+            nx, ny, r, _, _ = self.noeuds[k]
+            if math.hypot(x - nx, y - ny) < r + 1.5:
+                return True
+        return any(math.hypot(x - cx, y - cy) < r + 8.0 for cx, cy, r in self.ronds)
+
+    def poser(self, m, H, T, ox, oy, n=16):
+        """Une pièce de goudron (disque) par carrefour du chunk, juste au-dessus
+        de la plus haute chaussée qui s'y rejoint."""
+        for (x, y, r, revetue, rang) in self.noeuds:
+            if not (0 <= x < T and 0 <= y < T) or hors_routes(x + ox, y + oy):
+                continue
+            bas = DESSUS_PHOTO_VILLE - DESSUS_PHOTO_AERODROME if aeroport_fcbb(x + ox, y + oy) else 0.0
+            dessus = CHAUSSEE_DESSUS + 0.012 * rang + 0.006 - bas
+            mat = "chaussee_nue" if revetue else "piste"
+            bord = [(x + r * math.cos(2 * math.pi * k / n), y + r * math.sin(2 * math.pi * k / n)) for k in range(n)]
+            c = (x, y, H(x, y) + dessus)
+            for k in range(n):
+                (ax, ay), (bx, by) = bord[k], bord[(k + 1) % n]
+                m.face([c, (ax, ay, H(ax, ay) + dessus), (bx, by, H(bx, by) + dessus)], mat,
+                       uvf=[(0.5, 0.0), (0.5 + (ax - x) / (2 * r), (ay - y) / 10.0), (0.5 + (bx - x) / (2 * r), (by - y) / 10.0)])
 
 
 def type_chaussee(t, cls, rail):
@@ -655,23 +763,74 @@ class IndexRoutes:
     def __init__(self):
         self.g = {}
 
-    def ajouter(self, oid, pts, demi):
+    def ajouter(self, oid, pts, demi, desserte=False, rang=0, revetue=False):
         for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
             for cx in range(int(math.floor((min(x0, x1) - demi) / self.M)), int(math.floor((max(x0, x1) + demi) / self.M)) + 1):
                 for cy in range(int(math.floor((min(y0, y1) - demi) / self.M)), int(math.floor((max(y0, y1) + demi) / self.M)) + 1):
-                    self.g.setdefault((cx, cy), []).append((oid, x0, y0, x1, y1, demi))
+                    self.g.setdefault((cx, cy), []).append((oid, x0, y0, x1, y1, demi, desserte, rang, revetue))
 
-    def sur_autre(self, p, oid, marge):
+    def sur_autre(self, p, oid, marge, direction=None):
+        """Le point `p` est-il sur une autre chaussée ? Une voie de desserte
+        (service : allée, parking) tracée presque parallèlement ne compte pas :
+        c'est souvent un doublon OSM du bord de l'avenue, et elle supprimait le
+        trottoir sur des centaines de mètres."""
         x, y = p
-        for (o, x0, y0, x1, y1, demi) in self.g.get((int(math.floor(x / self.M)), int(math.floor(y / self.M))), ()):
+        for (o, x0, y0, x1, y1, demi, desserte, _, _) in self.g.get((int(math.floor(x / self.M)), int(math.floor(y / self.M))), ()):
             if o == oid:
                 continue
+            if desserte and direction is not None:
+                L = math.hypot(x1 - x0, y1 - y0) or 1.0
+                if abs(((x1 - x0) * direction[0] + (y1 - y0) * direction[1]) / L) > 0.8:
+                    continue
             dx, dy = x1 - x0, y1 - y0
             l2 = dx * dx + dy * dy or 1e-9
             u = max(0.0, min(1.0, ((x - x0) * dx + (y - y0) * dy) / l2))
             if math.hypot(x - x0 - u * dx, y - y0 - u * dy) < demi + marge:
                 return True
         return False
+
+
+def sous_plus_grande(index, p, oid, rang, revetue):
+    """`p` est-il sur la chaussée d'une rue plus importante (rang supérieur, ou
+    même rang mais goudronnée quand celle-ci est en terre) ?"""
+    x, y = p
+    for (o, x0, y0, x1, y1, demi, _, r2, rev2) in index.g.get((int(math.floor(x / index.M)), int(math.floor(y / index.M))), ()):
+        if o == oid or not (r2 > rang or (r2 == rang and rev2 and not revetue)):
+            continue
+        dx, dy = x1 - x0, y1 - y0
+        l2 = dx * dx + dy * dy or 1e-9
+        u = max(0.0, min(1.0, ((x - x0) * dx + (y - y0) * dy) / l2))
+        if math.hypot(x - x0 - u * dx, y - y0 - u * dy) < demi + 0.15:
+            return True
+    return False
+
+
+def portions_libres(index, a, b, oid, rang, revetue, pas=0.5):
+    """Morceaux (t0, t1) du tronçon a→b hors des chaussées plus importantes : une
+    rue secondaire s'arrête au bord de l'avenue au lieu de passer dessus."""
+    # Pré-filtre : aucune rue plus importante dans les mailles du tronçon.
+    def cle(q):
+        return (int(math.floor(q[0] / index.M)), int(math.floor(q[1] / index.M)))
+    cand = [e for c in {cle(a), cle(b)} for e in index.g.get(c, ())
+            if e[0] != oid and (e[7] > rang or (e[7] == rang and e[8] and not revetue))]
+    if not cand:
+        return [(0.0, 1.0)]
+    n = max(1, int(math.dist(a, b) / pas))
+    libre = [not sous_plus_grande(index, (a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n), oid, rang, revetue)
+             for k in range(n + 1)]
+    if all(libre):
+        return [(0.0, 1.0)]
+    out, debut = [], None
+    for k, ok in enumerate(libre):
+        if ok and debut is None:
+            debut = k
+        elif not ok and debut is not None:
+            if k - 1 > debut:
+                out.append((debut / n, (k - 1) / n))
+            debut = None
+    if debut is not None and n > debut:
+        out.append((debut / n, 1.0))
+    return out
 
 
 def mur_vertical(m, a, b, za, zb, ta, tb, dehors, sa, sb):

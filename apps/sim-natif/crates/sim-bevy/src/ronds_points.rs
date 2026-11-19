@@ -29,8 +29,9 @@ pub(crate) struct Ile {
 
 /// Rayon minimal (m) d'un terre-plein dessiné (en dessous : mini-giratoire).
 const RAYON_MIN: f32 = 1.5;
-/// Hauteur (m) de la bordure au-dessus de la chaussée.
-const BORDURE: f32 = 0.28;
+/// Hauteur (m) de la bordure au-dessus de la chaussée (au-dessus des
+/// trottoirs, +0,15 m, et des écarts de pose entre Blender et le jeu).
+const BORDURE: f32 = 0.42;
 /// Largeur (m) de la bordure.
 const LARGEUR_BORDURE: f32 = 0.35;
 
@@ -104,7 +105,8 @@ pub(crate) fn iles(voies: &[crate::trafic::Voie]) -> Vec<Ile> {
         if secteurs.iter().filter(|&&x| x).count() < 30 {
             continue;
         }
-        let rayon = rm - larg / 2.0 - 0.3;
+        // Jusqu'au bord de la chaussée (léger recouvrement : pas de jour entre les deux).
+        let rayon = rm - larg / 2.0 + 0.5;
         if rayon >= RAYON_MIN {
             out.push(Ile { centre: c, rayon });
         }
@@ -256,7 +258,7 @@ pub(crate) fn setup_ronds_points(mut commands: Commands, mut meshes: ResMut<Asse
     let mat = materials.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.85, double_sided: true, cull_mode: None, ..default() });
     // Hauteur de chaussée « en ville » partout : au bord de l'aérodrome la
     // chaussée est abaissée avec la photo (rues.rs), le terre-plein passerait dessous.
-    let h = |p: Vec2| crate::rues::hauteur_chaussee(p.y, p.x).max(crate::world::terrain_height(p.y, p.x) + crate::rues::CHAUSSEE_DESSUS);
+    let h = |p: Vec2| crate::rues::hauteur_chaussee(p.y, p.x).max(crate::world::terrain_mesh_height(p.y, p.x) + crate::rues::CHAUSSEE_DESSUS);
     for (k, ile) in iles.iter().enumerate() {
         if crate::aerodrome::airfield_distance(ile.centre.y, ile.centre.x) <= 0.0 {
             continue;

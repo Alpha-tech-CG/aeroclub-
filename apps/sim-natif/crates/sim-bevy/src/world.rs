@@ -45,7 +45,12 @@ pub(crate) fn terrain_height(north: f32, east: f32) -> f32 {
 /// f32 (rangées du Sud vers le Nord), petit-boutiste.
 pub(crate) fn export_relief(path: &str) -> std::io::Result<()> {
     use std::io::Write;
-    const STEP: f32 = 30.0;
+    // Relief AFFICHÉ (`terrain_mesh_height`), sur une grille qui tombe sur les
+    // nœuds du maillage (80 m / 4) : routes et maisons de Blender suivent le sol
+    // et la photo HD drapés dessus. Le vrai relief, convexe aux plis (bord de
+    // la plaine à 319 m), passe jusqu'à ~1 m sous le maillage : la photo
+    // recouvrait alors la chaussée.
+    const STEP: f32 = TERRAIN_CELL / 4.0;
     let nx = ((REGION_E[1] - REGION_E[0]) / STEP) as u32 + 1;
     let ny = ((REGION_N[1] - REGION_N[0]) / STEP) as u32 + 1;
     let mut buf = Vec::with_capacity(24 + (nx * ny * 4) as usize);
@@ -57,7 +62,7 @@ pub(crate) fn export_relief(path: &str) -> std::io::Result<()> {
     }
     for j in 0..ny {
         for i in 0..nx {
-            let h = terrain_height(REGION_N[0] + j as f32 * STEP, REGION_E[0] + i as f32 * STEP);
+            let h = terrain_mesh_height(REGION_N[0] + j as f32 * STEP, REGION_E[0] + i as f32 * STEP);
             buf.extend_from_slice(&h.to_le_bytes());
         }
     }

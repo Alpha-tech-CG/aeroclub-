@@ -211,6 +211,10 @@ pub(crate) struct Reseau {
     /// Extrémité de voie → (voie, extrémité 0 = début / 1 = fin).
     noeuds: HashMap<(i32, i32), Vec<(u32, u8)>>,
     mailles: HashMap<(i32, i32), Vec<u32>>,
+    /// Carrefours : point partagé par plusieurs voies → (voie, n° du point).
+    /// Les tracés OSM traversent souvent des carrefours sans s'y couper : c'est
+    /// là que la circulation tourne.
+    carrefours: HashMap<(i32, i32), Vec<(u32, u32)>>,
 }
 
 impl Default for Reseau {
@@ -240,8 +244,18 @@ impl Default for Reseau {
                 }
             }
         }
-        info!("circulation : {} voies routières", voies.len());
-        Self { voies, noms, noeuds, mailles }
+        let mut par_point: HashMap<(i32, i32), Vec<(u32, u32)>> = HashMap::new();
+        for (i, v) in voies.iter().enumerate() {
+            if v.pts.len() < 2 || v.longueur() < 5.0 {
+                continue;
+            }
+            for (k, p) in v.pts.iter().enumerate() {
+                par_point.entry(cle_noeud(*p)).or_default().push((i as u32, k as u32));
+            }
+        }
+        par_point.retain(|_, l| l.iter().any(|&(i, _)| i != l[0].0));
+        info!("circulation : {} voies routières, {} carrefours", voies.len(), par_point.len());
+        Self { voies, noms, noeuds, mailles, carrefours: par_point }
     }
 }
 
@@ -290,6 +304,32 @@ impl Reseau {
             }
         }
         best
+    }
+
+    /// `p` est-il sur la chaussée d'une voie (à moins de largeur / 2 + `marge` de son axe) ?
+    pub(crate) fn sur_chaussee(&self, p: Vec2, marge: f32) -> bool {
+        let (k0, k1) = (cle_maille(p - Vec2::splat(12.0)), cle_maille(p + Vec2::splat(12.0)));
+        let mut vues = std::collections::HashSet::new();
+        for x in k0.0..=k1.0 {
+            for y in k0.1..=k1.1 {
+                for &i in self.mailles.get(&(x, y)).map(|l| l.as_slice()).unwrap_or(&[]) {
+                    if !vues.insert(i) {
+                        continue;
+                    }
+                    let v = &self.voies[i as usize];
+                    let r = v.largeur / 2.0 + marge;
+                    for s in v.pts.windows(2) {
+                        let (a, b) = (s[0], s[1]);
+                        let ab = b - a;
+                        let t = ((p - a).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0);
+                        if (a + ab * t).distance(p) < r {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
     }
 
     /// Tronçons d'axe (a, b, demi-emprise) des voies passant à moins de ~`r` m de `p`.
@@ -613,10 +653,16 @@ pub(crate) fn setup_trafic(
     }
 }
 
-/// Place un véhicule sur une voie tirée au hasard près de `centre`.
-fn placer(v: &mut Vehicule, reseau: &Reseau, alea: &mut Alea, centre: Vec2) -> bool {
+/// Distance (m) à la caméra en deçà de laquelle un véhicule n'apparaît ni ne
+/// disparaît jamais (sauf au tout premier remplissage).
+const HORS_DE_VUE: f32 = 180.0;
+
+/// Place un véhicule sur une voie tirée au hasard près de `centre`, à plus de
+/// `HORS_DE_VUE` m si `loin` (personne ne le voit apparaître).
+fn placer(v: &mut Vehicule, reseau: &Reseau, alea: &mut Alea, centre: Vec2, loin: bool) -> bool {
+    let r_min = if loin { HORS_DE_VUE / RAYON } else { 0.0 };
     for _ in 0..12 {
-        let (r, a) = (RAYON * alea.f().sqrt(), alea.f() * std::f32::consts::TAU);
+        let (r, a) = (RAYON * (r_min * r_min + (1.0 - r_min * r_min) * alea.f()).sqrt(), alea.f() * std::f32::consts::TAU);
         let p = centre + Vec2::new(a.cos(), a.sin()) * r;
         let Some(liste) = reseau.mailles.get(&cle_maille(p)) else { continue };
         let i = liste[(alea.f() * liste.len() as f32) as usize % liste.len()];
@@ -625,8 +671,12 @@ fn placer(v: &mut Vehicule, reseau: &Reseau, alea: &mut Alea, centre: Vec2) -> b
         if voie.classe >= DESSERTE || alea.f() > [1.0, 0.85, 0.6, 0.35][voie.classe.min(3) as usize] {
             continue;
         }
+        let s0 = alea.f() * voie.longueur();
+        if loin && voie.point(s0).0.distance(centre) < HORS_DE_VUE {
+            continue;
+        }
         v.voie = i;
-        v.s = alea.f() * voie.longueur();
+        v.s = s0;
         v.sens = if voie.sens_unique || alea.f() < 0.5 { 1.0 } else { -1.0 };
         v.vitesse = voie.vitesse() * (0.75 + 0.35 * alea.f());
         v.v_act = v.vitesse;
@@ -634,6 +684,55 @@ fn placer(v: &mut Vehicule, reseau: &Reseau, alea: &mut Alea, centre: Vec2) -> b
         return true;
     }
     false
+}
+
+/// Carrefour franchi entre les abscisses `s0` et `s1` de la voie `iv` (sens
+/// `sens`) : la voiture y prend parfois une autre rue (toujours, si la sienne
+/// s'arrête là). Renvoie (voie, abscisse, sens) de la rue prise, ou `None`
+/// pour continuer tout droit.
+fn carrefour_franchi(reseau: &Reseau, iv: u32, s0: f32, s1: f32, sens: f32, alea: &mut Alea) -> Option<(u32, f32, f32)> {
+    let voie = &reseau.voies[iv as usize];
+    let n = voie.pts.len();
+    let (lo, hi) = if sens > 0.0 { (s0, s1) } else { (s1, s0) };
+    let mut ks: Vec<usize> = (0..n).filter(|&k| voie.cum[k] > lo && voie.cum[k] <= hi).collect();
+    if sens < 0.0 {
+        ks.reverse();
+    }
+    for k in ks {
+        let Some(liste) = reseau.carrefours.get(&cle_noeud(voie.pts[k])) else { continue };
+        let entree = if sens > 0.0 { voie.pts[k] - voie.pts[k.saturating_sub(1)] } else { voie.pts[k] - voie.pts[(k + 1).min(n - 1)] };
+        let entree = entree.normalize_or_zero();
+        let mut choix: Vec<(u32, f32, f32)> = Vec::new();
+        for &(j, kj) in liste {
+            let w = &reseau.voies[j as usize];
+            if j == iv || w.classe >= DESSERTE {
+                continue;
+            }
+            let kj = kj as usize;
+            let mut essai = |vers: usize, sj: f32| {
+                let d = (w.pts[vers] - w.pts[kj]).normalize_or_zero();
+                // Pas de demi-tour sur place.
+                if d.dot(entree) > -0.7 {
+                    choix.push((j, w.cum[kj], sj));
+                }
+            };
+            if kj + 1 < w.pts.len() {
+                essai(kj + 1, 1.0);
+            }
+            if kj > 0 && !w.sens_unique {
+                essai(kj - 1, -1.0);
+            }
+        }
+        if choix.is_empty() {
+            continue;
+        }
+        let continue_possible = if sens > 0.0 { k + 1 < n } else { k > 0 };
+        if continue_possible && alea.f() > 0.4 {
+            continue;
+        }
+        return Some(choix[(alea.f() * choix.len() as f32) as usize % choix.len()]);
+    }
+    None
 }
 
 /// Décalage (m) vers la droite du sens de marche : on roule au milieu de sa
@@ -661,6 +760,7 @@ pub(crate) fn maj_trafic(
     mut nuit_avant: Local<Option<bool>>,
     mut circulation: ResMut<Circulation>,
     joueur: Res<VoitureJoueur>,
+    mut rempli: Local<bool>,
 ) {
     let (Ok(cam), Ok(mut vis_racine)) = (cam.get_single(), racine.get_single_mut()) else { return };
     let c = cam.translation();
@@ -739,13 +839,19 @@ pub(crate) fn maj_trafic(
     let gaps: Vec<Option<f32>> = (0..etat.len()).map(obstacle_devant).collect();
     circulation.0 = etat.iter().flatten().copied().collect();
 
+    // Premier remplissage : partout ; ensuite, seulement hors de vue.
+    let loin = *rempli;
+    *rempli = true;
+    let pres_camera = |v: &Vehicule| v.place && reseau.voies[v.voie as usize].point(v.s).0.distance(centre) < HORS_DE_VUE;
     for (k, (mut v, mut t, mut vis)) in q.iter_mut().enumerate() {
-        if k >= actifs {
+        // En trop (moins de circulation à cette heure) : retiré, mais pas sous
+        // les yeux du joueur ; il finira sa route plus loin.
+        if k >= actifs && !pres_camera(&v) {
             vis.set_if_neq(Visibility::Hidden);
             v.place = false;
             continue;
         }
-        if !v.place && !placer(&mut v, &reseau, &mut alea, centre) {
+        if !v.place && !placer(&mut v, &reseau, &mut alea, centre, loin) {
             vis.set_if_neq(Visibility::Hidden);
             continue;
         }
@@ -756,8 +862,16 @@ pub(crate) fn maj_trafic(
             None => v.vitesse,
         };
         v.v_act = if voulue < v.v_act { (v.v_act - 9.0 * dt).max(voulue) } else { (v.v_act + 2.5 * dt).min(voulue) };
-        // Avance ; au bout de la voie, enchaîne sur une voie voisine.
+        // Avance ; à chaque carrefour franchi, tourne parfois dans une autre
+        // rue ; au bout de la voie, enchaîne sur une voie voisine.
+        let s_avant = v.s;
         v.s += v.v_act * v.sens * dt;
+        if let Some((j, sj, sens)) = carrefour_franchi(&reseau, v.voie, s_avant, v.s, v.sens, &mut alea) {
+            v.voie = j;
+            v.s = sj + 0.01 * sens;
+            v.sens = sens;
+            v.vitesse = reseau.voies[j as usize].vitesse() * (0.75 + 0.35 * alea.f());
+        }
         let l = reseau.voies[v.voie as usize].longueur();
         if v.s < 0.0 || v.s > l {
             let bout = if v.s > l { 1 } else { 0 };
@@ -774,8 +888,9 @@ pub(crate) fn maj_trafic(
                 })
                 .unwrap_or_default();
             if suites.is_empty() {
-                // Cul-de-sac : demi-tour (ou nouvelle place si sens unique).
-                if voie.sens_unique {
+                // Cul-de-sac : demi-tour (ou nouvelle place si sens unique,
+                // hors de vue seulement : près du joueur, demi-tour aussi).
+                if voie.sens_unique && !pres_camera(&v) {
                     v.place = false;
                     continue;
                 }
@@ -812,6 +927,21 @@ pub(crate) fn maj_trafic(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn on_tourne_aux_carrefours() {
+        let r = Reseau::default();
+        assert!(r.carrefours.len() > 1000, "{}", r.carrefours.len());
+        // Une voie traversée par une autre en son milieu : en la parcourant
+        // plusieurs fois, on finit par tourner.
+        let (cle, liste) = r.carrefours.iter().find(|(_, l)| l.iter().any(|&(i, k)| k > 0 && (k as usize) + 1 < r.voies[i as usize].pts.len() && r.voies[i as usize].classe < DESSERTE && !r.voies[i as usize].sens_unique)).unwrap();
+        let &(i, k) = liste.iter().find(|&&(i, k)| k > 0 && (k as usize) + 1 < r.voies[i as usize].pts.len()).unwrap();
+        let v = &r.voies[i as usize];
+        let s = v.cum[k as usize];
+        let mut alea = Alea::default();
+        let tours = (0..50).filter(|_| carrefour_franchi(&r, i, s - 1.0, s + 1.0, 1.0, &mut alea).is_some()).count();
+        assert!(tours > 5 && tours < 45, "{tours} / 50 à {cle:?}");
+    }
 
     #[test]
     fn reseau_de_brazzaville_lisible() {

@@ -38,6 +38,15 @@ COUL = {
     "rouge": ((0.75, 0.05, 0.04), 0.35, 0.0),
     "gris_clair": ((0.70, 0.71, 0.72), 0.4, 0.6),
     "vis": ((0.20, 0.20, 0.21), 0.4, 0.8),
+    # Habitacle (cabine.glb) : noms lus par `materiaux.rs` pour les textures.
+    "cuir_siege": ((0.62, 0.55, 0.45), 0.55, 0.0),
+    "couture": ((0.40, 0.35, 0.28), 0.7, 0.0),
+    "garnissage": ((0.40, 0.39, 0.37), 0.7, 0.0),
+    "garnissage_clair": ((0.58, 0.56, 0.52), 0.75, 0.0),
+    "plafond": ((0.66, 0.64, 0.60), 0.95, 0.0),
+    "moquette": ((0.06, 0.06, 0.065), 1.0, 0.0),
+    "caoutchouc": ((0.025, 0.025, 0.028), 0.9, 0.0),
+    "sangle": ((0.30, 0.29, 0.27), 0.85, 0.0),
 }
 # Afficheurs (émissifs).
 ECRANS = {
@@ -296,14 +305,14 @@ def cockpit():
 
     # ---- Piédestal central : trim de profondeur, coupe-carburant, micro ;
     # sélecteur carburant au plancher. ----
-    boite(-0.005, YF - 0.06, 0.165, 0.20, 0.12, 0.21, "bande", biseau=0.008)
+    boite(-0.005, YF - 0.06, (0.27 + SOL) / 2, 0.20, 0.12, 0.27 - SOL, "bande", biseau=0.008)
     cyl(-0.066, YF - 0.115, 0.185, 0.055, 0.016, "noir", axe="X", n=32)
     boite(-0.085, YF - 0.122, 0.185, 0.006, 0.004, 0.09, "blanc")  # index de trim
     nommer(cyl(0.07, YF - 0.13, 0.13, 0.013, 0.02, "rouge", n=16, biseau=0.002), "cmd_coupe")  # coupe-carburant
     boite(0.06, YF - 0.13, 0.215, 0.022, 0.016, 0.055, "noir", biseau=0.004)  # micro
-    boite(-0.01, YF - 0.29, 0.074, 0.18, 0.14, 0.006, "bande")
-    nommer(boite(-0.01, YF - 0.29, 0.088, 0.11, 0.02, 0.014, "blanc", biseau=0.004), "cmd_selecteur")  # sélecteur (BOTH)
-    cyl(-0.01, YF - 0.29, 0.081, 0.012, 0.012, "chrome", axe="Z", n=12)
+    boite(-0.01, YF - 0.29, SOL + 0.004, 0.18, 0.14, 0.006, "bande")
+    nommer(boite(-0.01, YF - 0.29, SOL + 0.018, 0.11, 0.02, 0.014, "blanc", biseau=0.004), "cmd_selecteur")  # sélecteur (BOTH)
+    cyl(-0.01, YF - 0.29, SOL + 0.011, 0.012, 0.012, "chrome", axe="Z", n=12)
     # Compas magnétique sur l'auvent.
     boite(0.0, YF + 0.0, Z1 + 0.10, 0.07, 0.06, 0.07, "noir", biseau=0.01)
     boite(0.0, YF - 0.032, Z1 + 0.10, 0.05, 0.004, 0.025, "blanc")
@@ -322,6 +331,197 @@ def manche():
         ob.rotation_euler = (0, s * 0.16, 0)
         boite(s * 0.19, -0.004, 0.135, 0.05, 0.06, 0.035, "noir", biseau=0.012)  # embout
         boite(s * 0.155, -0.03, 0.10, 0.012, 0.012, 0.012, "rouge")  # alternat radio
+
+
+# ---------------------------------------------------------------------------
+# Habitacle (cabine.glb) : plancher, parois et portes, plafond, sièges,
+# banquette arrière, palonniers, ceintures, pare-soleil. Cotes d'un C172 :
+# cabine d'environ 1,0 m de large aux épaules, plancher à z = 0,07 (repère
+# du jeu), plafond à 1,40. Fenêtres de porte et arrière laissées ouvertes
+# (le jeu voit l'aile et le paysage au travers).
+# ---------------------------------------------------------------------------
+# Repère du tableau ; le jeu le recale dans le fuselage du modèle extérieur
+# (habitacle.glb, tools/blender/c172/) : décalage et échelle 0,88 (cockpit.rs).
+# Les parois, le plafond et la cloison arrière sont ceux de habitacle.glb ;
+# ici : plancher, sièges, palonniers, garnitures de portes, ceintures.
+SOL = -0.13         # dessus du plancher
+PLAF = 1.36         # dessous du plafond (garnissage de habitacle.glb)
+PAROI = 0.585       # face intérieure des portes (|x|)
+AR = -1.38          # cloison de la soute
+SEUIL = 0.70        # bas des vitres de porte
+HAUT_FEN = 1.08     # haut des vitres de porte
+PORTE = (0.03, 0.96)  # chants arrière et avant des portes (y)
+Y_TABLIER = 1.58    # cloison sous le tableau (pieds du pilote devant)
+
+
+def incliner(ob, rx=0.0, ry=0.0, rz=0.0):
+    """Incline une pièce autour de SON centre (l'origine des primitives peut
+    rester à celle de l'avion : la rotation la déplacerait de plusieurs dm)."""
+    bpy.ops.object.select_all(action="DESELECT")
+    ob.select_set(True)
+    bpy.context.view_layer.objects.active = ob
+    bpy.ops.object.origin_set(type="ORIGIN_GEOMETRY", center="BOUNDS")
+    ob.rotation_euler = (rx, ry, rz)
+    return ob
+
+
+def segment(a, b, larg, ep, nom):
+    """Bande plate (sangle, tube carré) de `a` à `b`."""
+    from mathutils import Vector
+    a, b = Vector(a), Vector(b)
+    d = b - a
+    ob = boite(0, 0, 0, larg, d.length, ep, nom)
+    ob.location = (a + b) / 2
+    ob.rotation_mode = "QUATERNION"
+    ob.rotation_quaternion = Vector((0, 1, 0)).rotation_difference(d.normalized())
+    return ob
+
+
+def tube(a, b, r, nom, n=12):
+    from mathutils import Vector
+    a, b = Vector(a), Vector(b)
+    d = b - a
+    ob = cyl(0, 0, 0, r, d.length, nom, axe="Z", n=n)
+    ob.location = (a + b) / 2
+    ob.rotation_mode = "QUATERNION"
+    ob.rotation_quaternion = Vector((0, 0, 1)).rotation_difference(d.normalized())
+    return ob
+
+
+def paroi(s):
+    """Garniture de porte (s = −1 gauche, +1 droite) : panneau moulé, accoudoir,
+    poignée, verrou, vide-poche, aérateur de pied. Les parois elles-mêmes sont
+    la coque de habitacle.glb."""
+    xi = s * PAROI
+    y0, y1 = PORTE
+    yc, ly = (y0 + y1) / 2, y1 - y0
+    for y in (y0 + 0.01, y1 - 0.01):  # chants avant et arrière de la porte
+        boite(xi, y, (SOL + 0.08 + SEUIL) / 2, 0.006, 0.006, SEUIL - SOL - 0.08, "noir")
+    boite(xi, yc, SOL + 0.08, 0.006, ly - 0.02, 0.006, "noir")
+    # Panneau moulé, un peu en relief, avec un insert plus clair.
+    boite(s * (PAROI - 0.012), yc, (SOL + 0.10 + SEUIL - 0.02) / 2, 0.02, ly - 0.10, SEUIL - SOL - 0.14, "garnissage", biseau=0.012)
+    boite(s * (PAROI - 0.024), yc + 0.03, SOL + 0.42, 0.006, ly * 0.62, 0.16, "garnissage_clair", biseau=0.004)
+    # Accoudoir.
+    boite(s * (PAROI - 0.05), yc - 0.05, SOL + 0.55, 0.07, 0.46, 0.045, "garnissage_clair", biseau=0.015)
+    boite(s * (PAROI - 0.03), yc - 0.05, SOL + 0.515, 0.03, 0.40, 0.03, "garnissage", biseau=0.008)
+    # Poignée de porte (levier chromé) et verrou, vers l'avant de la porte.
+    cyl(s * (PAROI - 0.012), y1 - 0.12, SOL + 0.60, 0.018, 0.012, "noir", axe="X", n=16)
+    incliner(boite(s * (PAROI - 0.025), y1 - 0.17, SOL + 0.60, 0.016, 0.11, 0.016, "chrome", biseau=0.005), rx=0.25)
+    cyl(s * (PAROI - 0.012), y1 - 0.30, SEUIL - 0.04, 0.01, 0.012, "chrome", axe="X", n=12)
+    # Vide-poche (soufflet de toile) en bas de porte.
+    boite(s * (PAROI - 0.03), yc, SOL + 0.20, 0.035, 0.44, 0.13, "sangle", biseau=0.01)
+    boite(s * (PAROI - 0.05), yc, SOL + 0.265, 0.008, 0.44, 0.01, "noir")
+    # Aérateur de pied (bouche ronde) à l'avant.
+    cyl(s * (PAROI - 0.01), Y_TABLIER - 0.12, SOL + 0.40, 0.03, 0.02, "noir", axe="X", n=20)
+
+
+def siege(x0, y0, larg, couture=True):
+    """Siège baquet : coussin, dossier incliné à joues, appui-tête ; y0 = bord
+    arrière du coussin."""
+    import math as m
+    z0 = SOL
+    # Rails et coque.
+    for dx in (-0.17, 0.17):
+        boite(x0 + dx * larg / 0.48, y0 + 0.30, z0 + 0.012, 0.025, 0.62, 0.02, "chrome")
+    boite(x0, y0 + 0.24, z0 + 0.12, larg - 0.06, 0.40, 0.14, "noir_mat", biseau=0.02)
+    # Coussin (rembourré, nez un peu relevé) et ses joues.
+    incliner(boite(x0, y0 + 0.25, z0 + 0.25, larg, 0.50, 0.11, "cuir_siege", biseau=0.04), rx=0.06)
+    for dx in (-1, 1):
+        incliner(boite(x0 + dx * (larg / 2 - 0.045), y0 + 0.25, z0 + 0.29, 0.09, 0.48, 0.05, "cuir_siege", biseau=0.022), rx=0.06)
+    if couture:
+        for dy in (0.10, 0.25, 0.40):
+            boite(x0, y0 + dy, z0 + 0.308 + 0.06 * (dy - 0.25), larg - 0.20, 0.006, 0.004, "couture")
+    # Dossier incliné de 13° vers l'arrière, autour du bas du coussin.
+    a = 0.23
+    def sur_dossier(h, avance=0.0):
+        return (y0 - 0.02 - h * m.sin(a) + avance * m.cos(a), z0 + 0.30 + h * m.cos(a) + avance * m.sin(a))
+    y, z = sur_dossier(0.30)
+    incliner(boite(x0, y, z, larg - 0.02, 0.11, 0.62, "cuir_siege", biseau=0.04), rx=a)
+    for dx in (-1, 1):
+        y, z = sur_dossier(0.28, 0.05)
+        incliner(boite(x0 + dx * (larg / 2 - 0.05), y, z, 0.10, 0.08, 0.52, "cuir_siege", biseau=0.03), rx=a)
+    if couture:
+        for h in (0.18, 0.34, 0.50):
+            y, z = sur_dossier(h, 0.058)
+            incliner(boite(x0, y, z, larg - 0.22, 0.004, 0.006, "couture"), rx=a)
+    # Appui-tête sur deux tiges.
+    y, z = sur_dossier(0.70, 0.01)
+    incliner(boite(x0, y, z, 0.27, 0.09, 0.17, "cuir_siege", biseau=0.035), rx=a)
+    for dx in (-0.07, 0.07):
+        y1, z1 = sur_dossier(0.58)
+        y2, z2 = sur_dossier(0.64)
+        tube((x0 + dx, y1, z1), (x0 + dx, y2, z2), 0.006, "chrome", n=8)
+    return sur_dossier
+
+
+def palonniers(x0):
+    """Deux pédales (plaque caoutchouc striée) sur leurs bras, barre de pivot."""
+    yp, zp = Y_TABLIER - 0.17, SOL + 0.16
+    yb = Y_TABLIER - 0.04
+    tube((x0 - 0.17, yb, SOL + 0.05), (x0 + 0.17, yb, SOL + 0.05), 0.012, "chrome")
+    for dx in (-0.085, 0.085):
+        x = x0 + dx
+        tube((x, yb, SOL + 0.05), (x, yp + 0.03, zp - 0.02), 0.01, "chrome")
+        incliner(boite(x, yp, zp, 0.075, 0.018, 0.15, "caoutchouc", biseau=0.006), rx=-0.45)
+        for k in range(5):
+            dz = -0.055 + k * 0.027
+            incliner(boite(x, yp - 0.011 - dz * 0.435, zp + dz * 0.9, 0.065, 0.006, 0.006, "caoutchouc"), rx=-0.45)
+        # Haut de pédale (frein) plus large.
+        incliner(boite(x, yp + 0.035, zp + 0.075, 0.085, 0.02, 0.035, "chrome", biseau=0.006), rx=-0.45)
+
+
+def cabine():
+    # ---- Plancher : moquette, tapis caoutchouc sous les pédales, cloisons. ----
+    boite(0.0, (Y_TABLIER + AR) / 2, SOL - 0.02, 2 * PAROI + 0.02, Y_TABLIER - AR, 0.04, "moquette")
+    for x0 in (-0.28, 0.28):
+        boite(x0, Y_TABLIER - 0.28, SOL + 0.004, 0.40, 0.40, 0.008, "caoutchouc", biseau=0.003)
+        for k in range(8):
+            boite(x0, Y_TABLIER - 0.46 + k * 0.045, SOL + 0.010, 0.38, 0.012, 0.004, "caoutchouc")
+    # Tablier sous le tableau (cloison pare-feu habillée), jusqu'au plancher.
+    boite(0.0, Y_TABLIER, (SOL + 0.30) / 2, 2 * PAROI, 0.03, 0.30 - SOL, "noir_mat")
+    # Tunnel central (commandes) entre les sièges avant.
+    boite(0.0, 0.62, SOL + 0.05, 0.16, 0.95, 0.10, "moquette", biseau=0.02)
+
+    for s in (-1, 1):
+        paroi(s)
+
+    # ---- Sièges avant (pilote à gauche) et banquette arrière. ----
+    for x0 in (-0.28, 0.28):
+        sur_dossier = siege(x0, 0.40, 0.48)
+    banquette = (-0.42, 0.95)
+    for dx in (-0.235, 0.235):
+        siege(dx, banquette[0], 0.46)
+    # Ceintures : sangle trois points du montant B à la boucle, côté porte.
+    for x0, s in ((-0.28, -1), (0.28, 1)):
+        haut = (s * (PAROI - 0.02), PORTE[0] + 0.02, HAUT_FEN + 0.05)
+        hanche_porte = (x0 + s * 0.22, 0.50, SOL + 0.33)
+        boucle = (x0 - s * 0.22, 0.52, SOL + 0.33)
+        epaule = (x0 + s * 0.10, 0.36, 0.98)
+        segment(haut, epaule, 0.048, 0.004, "sangle")
+        segment(epaule, boucle, 0.048, 0.004, "sangle")
+        segment(hanche_porte, boucle, 0.048, 0.004, "sangle")
+        boite(*boucle, 0.03, 0.05, 0.06, "noir", biseau=0.006)
+        boite(boucle[0], boucle[1] - 0.005, boucle[2] + 0.005, 0.022, 0.03, 0.012, "chrome")
+        boite(haut[0], haut[1], haut[2], 0.025, 0.05, 0.07, "noir", biseau=0.008)
+
+    # ---- Palonniers. ----
+    for x0 in (-0.28, 0.28):
+        palonniers(x0)
+
+    # ---- Plafond (garnissage de habitacle.glb) : console, aérateurs, pare-soleil. ----
+    boite(0.0, 0.55, PLAF - 0.01, 0.20, 0.70, 0.03, "garnissage_clair", biseau=0.01)
+    for dy in (0.80, 0.30):
+        cyl(0.0, dy, PLAF - 0.03, 0.035, 0.02, "garnissage", axe="Z", n=24)   # haut-parleur / plafonnier
+        cyl(0.0, dy, PLAF - 0.042, 0.022, 0.006, "noir", axe="Z", n=20)
+    for s in (-1, 1):
+        # Aérateurs « œil de bœuf » aux coins avant du plafond.
+        cyl(s * 0.50, 0.88, PLAF - 0.02, 0.032, 0.03, "garnissage", axe="Z", n=20)
+        cyl(s * 0.50, 0.88, PLAF - 0.04, 0.02, 0.02, "chrome", axe="Z", n=16)
+        # Pare-soleil relevés contre le plafond, à charnière avant.
+        incliner(boite(s * 0.27, 0.86, PLAF - 0.04, 0.38, 0.17, 0.012, "garnissage_clair", biseau=0.004), rx=0.12)
+        cyl(s * 0.27, 0.95, PLAF - 0.02, 0.006, 0.36, "chrome", axe="X", n=8)
+        # Poignée de maintien au-dessus de la porte.
+        boite(s * (PAROI - 0.05), (PORTE[0] + PORTE[1]) / 2, HAUT_FEN + 0.05, 0.025, 0.22, 0.02, "noir", biseau=0.006)
 
 
 # Une répétition de texture (grain, cuir, brossé) tous les 25 cm.
@@ -361,7 +561,7 @@ def exporter(nom):
     print(f"{nom} : {nf} faces -> {path} ({os.path.getsize(path) // 1024} Ko)")
 
 
-for nom, f in (("cockpit.glb", cockpit), ("manche.glb", manche)):
+for nom, f in (("cockpit.glb", cockpit), ("manche.glb", manche), ("cabine.glb", cabine)):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     _M.clear()
     f()

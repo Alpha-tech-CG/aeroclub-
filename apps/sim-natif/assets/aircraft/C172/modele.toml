@@ -1,20 +1,20 @@
-# Apparence du C172 : modèle maison, généré par tools/blender/exterieur_c172.py
-# (cotes publiques du C172, livrée « Académie » sans immatriculation réelle).
+# Apparence du C172 : modèle « HD » de l'Académie, généré par
+# tools/blender/c172/assembler.py (une pièce par module), aux cotes du C172
+# relevées sur un plan 3 vues à l'échelle et recoupées avec les cotes
+# publiques du C172S. Livrée tout blanc, immatriculée TN-2742.
 # Distribuable : aucun maillage, plan ni texture tiers.
-# (Remplace le « Cessna 182 Skylane » de VTX, CC-BY-NC-SA, qui ne servait qu'au
-# développement et ne pouvait pas être distribué.)
 fichier = "aircraft/C172/exterieur.glb"
 echelle = 1.0
 rotation_deg = [0.0, 0.0, 0.0]    # déjà nez vers −Z
 decalage_m = [0.0, 0.0, 0.0]      # origine au centre de gravité, roues à 1,5 m dessous
 distribuable = true
-credit = "Cessna 172 : modèle de l'Académie (tools/blender/exterieur_c172.py)"
+credit = "Cessna 172 : modèle de l'Académie (tools/blender/c172/)"
 
 [feux]                            # positions dans le repère avion du jeu (m)
-gauche = [-5.5, 0.70, -0.22]
-droite = [5.5, 0.70, -0.22]
-queue = [0.0, -0.10, 5.72]
-balise = [0.0, 1.30, 5.27]
+gauche = [-5.49, 0.502, -0.162]
+droite = [5.49, 0.502, -0.162]
+queue = [0.0, -0.242, 5.32]
+balise = [0.0, 1.323, 5.124]
 
 [animation]                       # noms des nœuds du glTF (origine sur la charnière)
 aileron_gauche = "aileron_g"

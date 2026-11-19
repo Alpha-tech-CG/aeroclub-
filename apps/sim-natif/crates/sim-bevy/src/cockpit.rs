@@ -17,8 +17,28 @@ use crate::aircraft_view::AircraftRoot;
 use crate::flight::FlightInput;
 use crate::instruments::{boutons, cadrans, PanelImage, AFFICHEURS, BANDE_H, COMPAS_CENTRE, COMPAS_TAILLE, PANEL_H, PANEL_W, TEXTURE_H};
 
-/// Position des yeux du pilote (place gauche), repère avion.
-pub(crate) const EYE: Vec3 = Vec3::new(-0.28, 0.85, -0.55);
+/// Position des yeux du pilote (place gauche), dans le repère du tableau.
+pub(crate) const EYE: Vec3 = Vec3::new(-0.28, 1.03, -0.55);
+/// Le tableau, les manches, les leviers et les meubles de cabine sont posés
+/// dans le fuselage du modèle extérieur (`tools/blender/c172/`) par ce
+/// décalage et cette échelle : auvent au ras de la base du pare-brise, œil à
+/// 1,6 m du sol (vue au-dessus du capot ≈ −11°), tableau à la largeur de la
+/// cabine.
+pub(crate) const ECHELLE: f32 = 0.88;
+pub(crate) const DECALAGE: Vec3 = Vec3::new(0.0, -0.806, 0.534);
+/// Habitacle vu de l'intérieur (parois percées sous les vitres), dans le
+/// repère de l'avion, généré avec le modèle extérieur.
+const HABITACLE: &str = "aircraft/C172/habitacle.glb";
+
+/// Œil du pilote dans le repère de l'avion.
+pub(crate) fn oeil() -> Vec3 {
+    DECALAGE + EYE * ECHELLE
+}
+
+/// Formes simples de l'extérieur vues du cockpit (capot, montants, ailes,
+/// haubans) : masquées quand le vrai modèle extérieur est montré.
+#[derive(Component)]
+pub(crate) struct PieceExterieure;
 /// Écran des instruments sur le tableau : centre et largeur (m). Largeur
 /// choisie pour des cadrans de taille réelle (3 1/8", ~8 cm de lunette).
 const SCREEN_POS: Vec3 = Vec3::new(-0.299, 0.57, -1.222);
@@ -171,12 +191,22 @@ pub(crate) fn setup_cockpit(
     let cube = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
     let modele_cockpit = crate::fleet::asset_root().join("aircraft/C172/cockpit.glb").is_file();
     let modele_manche = crate::fleet::asset_root().join("aircraft/C172/manche.glb").is_file();
+    // Habitacle modélisé (plancher, parois, sièges, palonniers, plafond) :
+    // remplace les boîtes de secours ci-dessous.
+    let modele_cabine = crate::fleet::asset_root().join("aircraft/C172/cabine.glb").is_file();
+    let modele_habitacle = crate::fleet::asset_root().join(HABITACLE).is_file();
     let boxed = |c: Vec3, s: Vec3| Transform::from_translation(c).with_scale(s);
     commands.insert_resource(tex);
 
     commands
         .spawn((CockpitRoot, Transform::default(), Visibility::Hidden, Name::new("Cockpit")))
-        .with_children(|p| {
+        .with_children(|racine| {
+            if modele_habitacle {
+                racine.spawn((SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(HABITACLE))), Transform::default()));
+            }
+            racine
+                .spawn((Transform::from_translation(DECALAGE).with_scale(Vec3::splat(ECHELLE)), Visibility::default(), Name::new("Tableau")))
+                .with_children(|p| {
             let part = |p: &mut ChildBuilder, m: &Handle<StandardMaterial>, t: Transform| {
                 p.spawn((Mesh3d(cube.clone()), MeshMaterial3d(m.clone()), t));
             };
@@ -189,8 +219,12 @@ pub(crate) fn setup_cockpit(
                 part(p, &dark, boxed(Vec3::new(0.0, 0.735, -1.36), Vec3::new(1.22, 0.05, 0.26)));
                 part(p, &plastic, boxed(Vec3::new(0.05, 0.18, -1.15), Vec3::new(0.22, 0.10, 0.18)));
             }
-            // Plancher.
-            p.spawn((Mesh3d(cube_t.clone()), MeshMaterial3d(moquette.clone()), boxed(Vec3::new(0.0, 0.05, -0.6), Vec3::new(1.2, 0.04, 1.6))));
+            if modele_cabine {
+                p.spawn((SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset("aircraft/C172/cabine.glb"))), Transform::default()));
+            } else {
+                // Plancher.
+                p.spawn((Mesh3d(cube_t.clone()), MeshMaterial3d(moquette.clone()), boxed(Vec3::new(0.0, 0.05, -0.6), Vec3::new(1.2, 0.04, 1.6))));
+            }
             // Manette des gaz (tige chromée + gros bouton noir) et levier de volets.
             let base_gaz = Vec3::new(0.014, 0.335, -1.30);
             p.spawn((Transform::from_translation(base_gaz), Visibility::default(), ManetteGaz { base: base_gaz }))
@@ -212,6 +246,7 @@ pub(crate) fn setup_cockpit(
                 Transform::from_xyz(0.0, 0.56, -2.05)
                     .with_rotation(Quat::from_rotation_x(0.19))
                     .with_scale(Vec3::new(1.0, 0.06, 1.25)),
+                PieceExterieure,
             ));
             // Montants de pare-brise (penchés vers l'arrière) + traverse haute.
             let lean = (0.40_f32).atan2(0.62);
@@ -222,17 +257,22 @@ pub(crate) fn setup_cockpit(
                     Transform::from_xyz(x, 1.04, -1.15)
                         .with_rotation(Quat::from_rotation_x(lean))
                         .with_scale(Vec3::new(0.06, 0.74, 0.06)),
+                    PieceExterieure,
                 ));
-                // Montant de porte entre la vitre avant et la vitre arrière.
-                part(p, &plastic, boxed(Vec3::new(x * 1.1, 0.85, -0.15), Vec3::new(0.05, 1.05, 0.06)));
-                // Bas de porte (contre-porte) jusqu'au rebord de vitre.
-                part(p, &plastic, boxed(Vec3::new(x * 1.1, 0.50, -0.45), Vec3::new(0.04, 0.42, 1.7)));
+                if !modele_cabine {
+                    // Montant de porte entre la vitre avant et la vitre arrière.
+                    part(p, &plastic, boxed(Vec3::new(x * 1.1, 0.85, -0.15), Vec3::new(0.05, 1.05, 0.06)));
+                    // Bas de porte (contre-porte) jusqu'au rebord de vitre.
+                    part(p, &plastic, boxed(Vec3::new(x * 1.1, 0.50, -0.45), Vec3::new(0.04, 0.42, 1.7)));
+                }
             }
-            part(p, &plastic, boxed(Vec3::new(0.0, 1.35, -0.95), Vec3::new(1.2, 0.08, 0.08)));
+            p.spawn((Mesh3d(cube.clone()), MeshMaterial3d(plastic.clone()), boxed(Vec3::new(0.0, 1.35, -0.95), Vec3::new(1.2, 0.08, 0.08)), PieceExterieure));
             // Plafond (aile haute) et ailes vues par les vitres latérales.
-            p.spawn((Mesh3d(cube_t.clone()), MeshMaterial3d(headliner.clone()), boxed(Vec3::new(0.0, 1.40, -0.30), Vec3::new(1.24, 0.04, 1.35))));
+            if !modele_cabine {
+                p.spawn((Mesh3d(cube_t.clone()), MeshMaterial3d(headliner.clone()), boxed(Vec3::new(0.0, 1.40, -0.30), Vec3::new(1.24, 0.04, 1.35))));
+            }
             for s in [-1.0_f32, 1.0] {
-                part(p, &paint, boxed(Vec3::new(s * 3.1, 1.46, -0.25), Vec3::new(4.9, 0.12, 1.5)));
+                p.spawn((Mesh3d(cube.clone()), MeshMaterial3d(paint.clone()), boxed(Vec3::new(s * 3.1, 1.46, -0.25), Vec3::new(4.9, 0.12, 1.5)), PieceExterieure));
                 // Hauban : du bas du fuselage à l'aile.
                 let (a, b) = (Vec3::new(s * 0.68, 0.05, -0.30), Vec3::new(s * 2.6, 1.42, -0.30));
                 let len = a.distance(b);
@@ -243,6 +283,7 @@ pub(crate) fn setup_cockpit(
                     Transform::from_translation((a + b) / 2.0)
                         .with_rotation(Quat::from_rotation_z(s * ang))
                         .with_scale(Vec3::new(len, 0.06, 0.12)),
+                    PieceExterieure,
                 ));
             }
             // Écran des instruments, devant le pilote (proportions du bandeau).
@@ -375,6 +416,7 @@ pub(crate) fn setup_cockpit(
                     });
                 }
             }
+                });
         });
 }
 
@@ -383,7 +425,12 @@ pub(crate) fn setup_cockpit(
 pub(crate) fn update_cockpit(
     input: Res<FlightInput>,
     aircraft: Query<&Transform, (With<AircraftRoot>, Without<CockpitRoot>)>,
-    mut vis: ParamSet<(Query<&mut Visibility, With<AircraftRoot>>, Query<&mut Visibility, With<CockpitRoot>>)>,
+    mut vis: ParamSet<(
+        Query<&mut Visibility, With<AircraftRoot>>,
+        Query<&mut Visibility, With<CockpitRoot>>,
+        Query<&mut Visibility, With<PieceExterieure>>,
+    )>,
+    modele: Query<(), With<crate::aircraft_view::GltfAvion>>,
     mut root: Query<&mut Transform, (With<CockpitRoot>, Without<AircraftRoot>, Without<Yoke>)>,
     mut yokes: Query<(&Yoke, &mut Transform), (Without<CockpitRoot>, Without<AircraftRoot>)>,
     mut leviers: Query<(Option<&ManetteGaz>, Option<&LevierVolets>, &mut Transform), (Without<Yoke>, Without<CockpitRoot>, Without<AircraftRoot>, Or<(With<ManetteGaz>, With<LevierVolets>)>)>,
@@ -394,7 +441,16 @@ pub(crate) fn update_cockpit(
             *t = *src;
         }
     }
-    let (ext, int) = if cockpit { (Visibility::Hidden, Visibility::Inherited) } else { (Visibility::Inherited, Visibility::Hidden) };
+    // Avec le vrai modèle extérieur, on le voit aussi depuis le cockpit (capot,
+    // ailes, haubans par les vitres ; sa peau et ses vitres ne sont pas
+    // dessinées vues de l'intérieur) : les formes simples sont alors masquées.
+    let avec_modele = !modele.is_empty();
+    let ext_en_cockpit = if avec_modele { Visibility::Inherited } else { Visibility::Hidden };
+    let (ext, int) = if cockpit { (ext_en_cockpit, Visibility::Inherited) } else { (Visibility::Inherited, Visibility::Hidden) };
+    let simples = if avec_modele { Visibility::Hidden } else { Visibility::Inherited };
+    for mut v in &mut vis.p2() {
+        v.set_if_neq(simples);
+    }
     for mut v in &mut vis.p0() {
         v.set_if_neq(ext);
     }
@@ -549,7 +605,7 @@ pub(crate) fn place_camera(
         // Le pilote se penche vers l'avant (dans l'axe du regard) en zoomant.
         let regard = Quat::from_rotation_y(look.yaw) * Quat::from_rotation_x(look.pitch);
         let penche = regard * Vec3::NEG_Z * ZOOM_PENCHE_M * look.zoom.clamp(0.0, 1.0);
-        t.translation = pos + rot * (EYE + penche);
+        t.translation = pos + rot * (oeil() + penche);
         t.rotation = rot * regard;
     } else {
         let fwd = rot * Vec3::NEG_Z;
@@ -564,6 +620,16 @@ pub(crate) fn place_camera(
         // Poursuite rapprochée : l'avion occupe une bonne part de l'écran.
         t.translation = pos - fwd * 16.0 + up * 4.5;
         t.look_at(pos + fwd * 5.0, up);
+    }
+}
+
+/// Les vitres (et les disques de l'hélice) ne portent pas d'ombre : le
+/// soleil entre dans la cabine par les fenêtres.
+pub(crate) fn vitres_sans_ombre(mut commands: Commands, q: Query<(Entity, &bevy::gltf::GltfMaterialName), Added<bevy::gltf::GltfMaterialName>>) {
+    for (e, nom) in &q {
+        if matches!(nom.0.as_str(), "vitre" | "lentille" | "flou_lent" | "flou_rapide" | "flou_bout") {
+            commands.entity(e).insert(NotShadowCaster);
+        }
     }
 }
 
@@ -586,7 +652,11 @@ mod tests {
         let pos = Vec3::new(10.0, 320.0, -40.0);
         let mut t = Transform::default();
         place_camera(&input, &HeadLook { yaw: 0.0, pitch: 0.0, ..HeadLook::default() }, 700.0, pos, rot, &mut t, None);
-        assert!(t.translation.distance(pos + rot * EYE) < 1e-4);
+        assert!(t.translation.distance(pos + rot * oeil()) < 1e-4);
+        // L'œil est dans la cabine du modèle extérieur : à ~1,6 m du sol
+        // (roues à 1,5 m sous le centre de gravité), sous le toit (0,40 m).
+        let o = oeil();
+        assert!(o.y > 0.0 && o.y < 0.25 && o.z.abs() < 0.2, "{o:?}");
         // Regard droit devant = axe avant de l'avion.
         let fwd = t.rotation * Vec3::NEG_Z;
         assert!(fwd.distance(rot * Vec3::NEG_Z) < 1e-4);

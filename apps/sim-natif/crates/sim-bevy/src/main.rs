@@ -211,6 +211,7 @@ fn main() {
                     update_head_look,
                     cockpit::zoom_satellite,
                     update_cockpit,
+                    cockpit::vitres_sans_ombre,
                     materiaux::habiller_cockpit,
                     update_camera,
                     update_daynight,

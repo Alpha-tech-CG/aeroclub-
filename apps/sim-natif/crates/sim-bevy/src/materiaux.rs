@@ -7,6 +7,8 @@
 //! - **Métal brossé** (chrome, vis, boutons métalliques) : stries + rayures
 //!   qui changent la rugosité.
 //! - **Moquette** du plancher, **tissu** du plafond.
+//! - Habitacle (`cabine.glb`) : **cuir** des sièges, **garnissage** moulé des
+//!   portes et parois, **caoutchouc** des pédales, **sangles** des ceintures.
 //!
 //! Le modèle Blender porte des UV en coordonnées monde (1 répétition = 25 cm,
 //! `tools/blender/cockpit_c172.py`) et ses tangentes, d'où des cartes de
@@ -170,6 +172,10 @@ fn habiller(m: &mut StandardMaterial, tex: &TexturesCockpit, nom: &str) -> bool 
         "noir_mat" => (&tex.n_cuir, None, &tex.mr_doux),
         "noir" | "radio" | "bande" | "blanc" | "rouge" | "cadran" => (&tex.n_plastique, None, &tex.mr_doux),
         "chrome" | "gris_clair" | "vis" => (&tex.n_brosse, None, &tex.mr_rayures),
+        "cuir_siege" | "couture" => (&tex.n_cuir, Some(&tex.taches), &tex.mr_doux),
+        "garnissage" | "garnissage_clair" | "caoutchouc" => (&tex.n_plastique, Some(&tex.taches), &tex.mr_doux),
+        "moquette" => (&tex.n_moquette, None, &tex.mr_doux),
+        "plafond" | "sangle" => (&tex.n_tissu, None, &tex.mr_doux),
         _ => return false,
     };
     m.normal_map_texture = Some(normale.clone());

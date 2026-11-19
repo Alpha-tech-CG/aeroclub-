@@ -133,7 +133,7 @@ impl Alea {
 /// Position au sol (sur l'imagerie HD, comme les véhicules).
 fn sol(p: Vec2) -> Vec3 {
     // Au bord des rues : au niveau du trottoir (chaussée OSM + bordure), cf. rues.rs.
-    let rue = crate::world::terrain_height(p.y, p.x) + crate::rues::CHAUSSEE_DESSUS + crate::rues::TROTTOIR_HAUT;
+    let rue = crate::rues::hauteur_chaussee(p.y, p.x) + crate::rues::TROTTOIR_HAUT;
     Vec3::new(p.x, rue.max(terrain_mesh_height(p.y, p.x) + crate::hd::dessus_hd(p.y, p.x) + 0.12), -p.y)
 }
 

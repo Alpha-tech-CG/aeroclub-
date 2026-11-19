@@ -5,9 +5,12 @@
 //! OSM ne connaît pas les limites de parcelles : elles sont déduites autour de
 //! chaque maison modélisée (`maisons.rs`, hors immeubles). Sur chaque côté, le
 //! mur est posé à ~3 m de la façade, ramené à mi-chemin du voisin le plus
-//! proche et arrêté avant la chaussée (`trafic::Reseau`). Une façade collée à
-//! la rue ou au voisin n'a pas de mur de ce côté. Le portail est sur le côté
-//! qui regarde la rue la plus proche.
+//! proche et arrêté à la limite de l'emprise de la rue (`trafic::Voie::emprise` :
+//! ~10 m de mur à mur dans une ruelle, bien plus le long des avenues). Une
+//! façade collée à la rue ou au voisin n'a pas de mur de ce côté. Le portail
+//! est sur le côté qui regarde la rue la plus proche. Enfin, tout bout de mur
+//! qui tomberait dans l'emprise d'une rue (maison d'angle, rue en biais) est
+//! coupé : la chaussée et ses abords restent toujours libres.
 //!
 //! L'intérieur de chaque parcelle reçoit un sol de cour (sable balayé, terre
 //! rouge, terre grise ou dalle de ciment) qui remplace la photo satellite,
@@ -45,8 +48,8 @@ const MITOYEN: f32 = 0.6;
 /// Écart (m) gardé de part et d'autre de la mi-distance au voisin (deux murs
 /// voisins ne se confondent pas).
 const JEU_VOISIN: f32 = 0.12;
-/// Demi-emprise (m) d'une route, chaussée et trottoir, par classe (0 = grand axe).
-const DEMI_ROUTE: [f32; 4] = [9.5, 7.5, 6.0, 4.0];
+/// Pas (m) de la découpe des murs hors des emprises de rues.
+const PAS_DECOUPE: f32 = 0.25;
 /// Distance (m) jusqu'où une route compte pour une maison.
 const PORTEE_ROUTE: f32 = 35.0;
 const EPAIS: f32 = 0.2;
@@ -82,9 +85,9 @@ fn demi_sur(e: &Empreinte, n: Vec2) -> f32 {
 }
 
 /// Clôture d'une maison : murs (en panneaux entre poteaux) et portail.
-/// `route` : point de chaussée le plus proche et classe de la route.
+/// `route` : point d'axe de la rue la plus proche et demi-emprise (m) de cette rue.
 /// Clôture d'une maison et coins de sa cour (antihoraire, est/nord).
-pub(crate) fn cloture(e: &Empreinte, voisins: &[Empreinte], route: Option<(Vec2, u8)>, graine: u32) -> (Vec<Piece>, [Vec2; 4]) {
+pub(crate) fn cloture(e: &Empreinte, voisins: &[Empreinte], route: Option<(Vec2, f32)>, graine: u32) -> (Vec<Piece>, [Vec2; 4]) {
     let g = |k: u32| hash(graine as i32, k as i32, 7_301);
     let recul0 = RECUL * (0.75 + 0.5 * g(1));
     let cs = cotes(e);
@@ -116,11 +119,11 @@ pub(crate) fn cloture(e: &Empreinte, voisins: &[Empreinte], route: Option<(Vec2,
     }
     for (k, &(n, dn, dt)) in cs.iter().enumerate() {
         let lat = Vec2::new(-n.y, n.x);
-        if let Some((p, classe)) = route {
+        if let Some((p, demi_emprise)) = route {
             let d = p - e.c;
             let proj = d.dot(n);
             if proj > 0.0 && d.dot(lat).abs() < dt + recul0 + 4.0 {
-                let r = proj - dn - DEMI_ROUTE[classe.min(3) as usize];
+                let r = proj - dn - demi_emprise;
                 bloque[k] |= r < RECUL_MIN;
                 recul[k] = recul[k].min(r);
             }
@@ -396,9 +399,54 @@ pub(crate) struct MursVille {
     a_creer: Vec<(i32, i32)>,
 }
 
-/// Point de chaussée le plus proche (est, nord) et classe de la route.
-fn route_proche(reseau: &Reseau, p: Vec2) -> Option<(Vec2, u8)> {
-    reseau.point_proche(p, PORTEE_ROUTE).map(|(q, _, c)| (q, c))
+/// Point d'axe de la rue la plus proche (est, nord) et sa demi-emprise.
+fn route_proche(reseau: &Reseau, p: Vec2) -> Option<(Vec2, f32)> {
+    reseau.plus_proche(p, PORTEE_ROUTE).map(|(q, _, i, _)| (q, reseau.voies[i as usize].emprise / 2.0))
+}
+
+/// Coupe une pièce de clôture là où elle entre dans l'emprise d'une rue
+/// (`troncons` : axes et demi-emprises proches). Un portail ou un poteau
+/// touché disparaît ; un mur garde ses morceaux hors des emprises.
+pub(crate) fn decouper(p: Piece, troncons: &[(Vec2, Vec2, f32)]) -> Vec<Piece> {
+    let libre = |q: Vec2| {
+        troncons.iter().all(|&(a, b, r)| {
+            let ab = b - a;
+            let t = ((q - a).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0);
+            // (Tolérance : le mur posé à la limite exacte de l'emprise reste.)
+            (a + ab * t).distance(q) >= r + p.epais / 2.0 - 0.3
+        })
+    };
+    let long = p.a.distance(p.b);
+    let n = (long / PAS_DECOUPE).ceil().max(1.0) as usize;
+    let pts: Vec<Vec2> = (0..=n).map(|i| p.a.lerp(p.b, i as f32 / n as f32)).collect();
+    let ok: Vec<bool> = pts.iter().map(|&q| libre(q)).collect();
+    if ok.iter().all(|&x| x) {
+        return vec![p];
+    }
+    if p.portail || p.epais > EPAIS {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut debut: Option<usize> = None;
+    for i in 0..=n {
+        match (ok[i], debut) {
+            (true, None) => debut = Some(i),
+            (false, Some(d)) => {
+                if i - 1 > d {
+                    out.push(Piece { a: pts[d], b: pts[i - 1], ..p });
+                }
+                debut = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(d) = debut {
+        if n > d {
+            out.push(Piece { a: pts[d], b: pts[n], ..p });
+        }
+    }
+    out.retain(|q| q.a.distance(q.b) >= 0.4);
+    out
 }
 
 /// Centre d'une cellule en coordonnées Bevy (au niveau du sol).
@@ -407,30 +455,52 @@ fn origine(c: (i32, i32)) -> Vec3 {
     Vec3::new(e, terrain_mesh_height(n, e), -n)
 }
 
+/// Parcelle de la maison `n` : emprise, pièces de clôture et sol de cour
+/// (`None` pour un immeuble, une maison de l'aérodrome ou un modèle non chargé).
+fn parcelle(v: &MaisonsVille, reseau: &Reseau, n: u32) -> Option<(Empreinte, Vec<Piece>, [Vec2; 4])> {
+    if v.maison(n).immeuble {
+        return None;
+    }
+    let e = v.empreinte(n)?;
+    if crate::aerodrome::airfield_distance(e.c.y, e.c.x) <= 0.0 {
+        return None;
+    }
+    let portee = e.l.max(e.w_) + 2.0 * RECUL + 25.0;
+    let voisins: Vec<Empreinte> = v.autour(e.c, portee).filter(|&k| k != n).filter_map(|k| v.empreinte(k)).collect();
+    let (pieces, cour) = cloture(&e, &voisins, route_proche(reseau, e.c), n.wrapping_mul(2_654_435_761));
+    let troncons = reseau.troncons_pres(e.c, portee + 15.0);
+    let pieces = pieces.into_iter().flat_map(|p| decouper(p, &troncons)).collect();
+    Some((e, pieces, cour))
+}
+
+fn sol_mur(q: Vec2) -> f32 {
+    terrain_mesh_height(q.y, q.x) + crate::hd::dessus_hd(q.y, q.x)
+}
+
+/// Pièces de clôture de la maison `n` réellement posées (pas dans le fleuve),
+/// avec le bas et le haut (m) de chacune : obstacles du trajet à pied.
+pub(crate) fn murs_de(v: &MaisonsVille, reseau: &Reseau, n: u32) -> Vec<(Piece, f32, f32)> {
+    let Some((_, pieces, _)) = parcelle(v, reseau, n) else { return Vec::new() };
+    pieces
+        .into_iter()
+        .filter(|p| crate::region::shore_distance((p.a.y + p.b.y) / 2.0, (p.a.x + p.b.x) / 2.0) >= 1.0)
+        .map(|p| {
+            let s = sol_mur((p.a + p.b) / 2.0);
+            let bas = if p.portail { s } else { sol_mur(p.a).min(sol_mur(p.b)).min(s) - 0.4 };
+            (p, bas, s + p.haut)
+        })
+        .collect()
+}
+
 /// Murs d'une cellule : (maillage crépi, maillage portails, maillage cours).
 fn cellule(v: &MaisonsVille, reseau: &Reseau, c: (i32, i32)) -> [Option<Mesh>; 3] {
     let origine = origine(c);
     let (mut crepi, mut tole, mut sols) = (Bati { origine, ..default() }, Bati { origine, ..default() }, Bati { origine, ..default() });
-    let sol = |q: Vec2| terrain_mesh_height(q.y, q.x) + crate::hd::dessus_hd(q.y, q.x);
+    let sol = sol_mur;
     for &n in v.dans_cellule(c) {
-        let m = v.maison(n);
-        if m.immeuble {
-            continue;
-        }
-        let Some(e) = v.empreinte(n) else { continue };
-        if crate::aerodrome::airfield_distance(e.c.y, e.c.x) <= 0.0 {
-            continue;
-        }
-        let portee = e.l.max(e.w_) + 2.0 * RECUL + 25.0;
-        let voisins: Vec<Empreinte> = v
-            .autour(e.c, portee)
-            .filter(|&k| k != n)
-            .filter_map(|k| v.empreinte(k))
-            .collect();
-        let graine = n.wrapping_mul(2_654_435_761);
+        let Some((e, pieces, cour)) = parcelle(v, reseau, n) else { continue };
         let couleur = lin(CREPIS[(hash(n as i32, 3, 7_311) * CREPIS.len() as f32) as usize % CREPIS.len()]);
         let teinte = lin(PORTAILS[(hash(n as i32, 5, 7_313) * PORTAILS.len() as f32) as usize % PORTAILS.len()]);
-        let (pieces, cour) = cloture(&e, &voisins, route_proche(reseau, e.c), graine);
         if crate::region::shore_distance(e.c.y, e.c.x) > 3.0 {
             let teinte_sol = lin(COURS[(hash(n as i32, 9, 7_317) * COURS.len() as f32) as usize % COURS.len()]);
             // Petit écart par maison : deux cours qui se touchent ne scintillent pas.
@@ -556,6 +626,22 @@ mod tests {
     }
 
     #[test]
+    fn mur_coupe_dans_l_emprise_d_une_rue() {
+        // Mur est-ouest de 20 m traversé par une ruelle nord-sud (emprise 10 m) en x = 0.
+        let p = Piece { a: Vec2::new(-10.0, 0.0), b: Vec2::new(10.0, 0.0), epais: EPAIS, haut: 2.4, portail: false };
+        let t = [(Vec2::new(0.0, -50.0), Vec2::new(0.0, 50.0), 5.0)];
+        let m = decouper(p, &t);
+        assert_eq!(m.len(), 2, "{m:?}");
+        for q in &m {
+            assert!(q.a.x.abs() >= 4.7 && q.b.x.abs() >= 4.7, "{q:?}");
+        }
+        // Portail touché : retiré ; mur hors emprise : intact.
+        assert!(decouper(Piece { portail: true, ..p }, &t).is_empty());
+        let loin = [(Vec2::new(30.0, -50.0), Vec2::new(30.0, 50.0), 5.0)];
+        assert_eq!(decouper(p, &loin), vec![p]);
+    }
+
+    #[test]
     fn maison_seule_entouree() {
         let e = maison(Vec2::ZERO, 5.0, 4.0);
         let p = cloture(&e, &[], None, 1).0;
@@ -573,11 +659,11 @@ mod tests {
     fn portail_cote_rue_et_mur_avant_la_chaussee() {
         let e = maison(Vec2::ZERO, 5.0, 4.0);
         // Rue de quartier (classe 3) à 14 m au nord.
-        let p = cloture(&e, &[], Some((Vec2::new(2.0, 14.0), 3)), 2).0;
+        let p = cloture(&e, &[], Some((Vec2::new(2.0, 14.0), 5.0)), 2).0;
         let portail: Vec<_> = p.iter().filter(|p| p.portail).collect();
         assert_eq!(portail.len(), 1);
         let y = portail[0].a.y;
-        assert!(y > 4.0 && y <= 14.0 - DEMI_ROUTE[3] + 1e-3, "{y}");
+        assert!(y > 4.0 && y <= 14.0 - 5.0 + 1e-3, "{y}");
         assert!((portail[0].a.distance(portail[0].b) - LARGEUR_PORTAIL).abs() < 1e-3);
     }
 
@@ -587,7 +673,7 @@ mod tests {
         // Voisin à l'est, façades à 4 m l'une de l'autre.
         let v = maison(Vec2::new(14.0, 0.0), 5.0, 4.0);
         // Route collée au sud : pas de place pour un mur.
-        let p = cloture(&e, &[v], Some((Vec2::new(0.0, -8.0), 3)), 3).0;
+        let p = cloture(&e, &[v], Some((Vec2::new(0.0, -8.0), 5.0)), 3).0;
         let m = murs(&p);
         let est: Vec<_> = m.iter().filter(|w| (w.a.x - w.b.x).abs() < 1e-3 && w.a.x > 0.0).collect();
         assert_eq!(est.len(), 1);

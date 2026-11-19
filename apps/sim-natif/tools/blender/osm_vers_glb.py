@@ -45,12 +45,16 @@ import sys
 
 import bpy
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from degager_rues import degager  # noqa: E402
+
 M_LAT = 110_574.0
 M_LON_EQ = 111_320.0
 
-# Classes de routes : largeur (m), LOD maximal où elles apparaissent.
+# Classes de routes : largeur (m), LOD maximal où elles apparaissent
+# (= tools/routes_region.py LARGEURS, qui donne aussi l'emprise entre parcelles).
 ROUTES = {
-    "motorway": (16.0, 2), "trunk": (14.0, 2), "primary": (12.0, 2), "secondary": (10.0, 2),
+    "motorway": (16.0, 2), "trunk": (16.0, 2), "primary": (14.0, 2), "secondary": (11.0, 2),
     "tertiary": (8.0, 1), "unclassified": (6.5, 0), "residential": (6.0, 0),
     "living_street": (5.0, 0), "service": (4.0, 0),
 }
@@ -70,6 +74,9 @@ REVETU = {"asphalt", "paved", "concrete", "paving_stones", "sett", "concrete:pla
 # photo HD drapé par le jeu (+0,7 m au-dessus du relief, cf. hd.rs) ; mêmes
 # constantes que `crates/sim-bevy/src/rues.rs`.
 CHAUSSEE_DESSUS = 0.95
+# Hauteur du sol photo au-dessus du relief : en ville, et sur l'aérodrome (hd.rs).
+DESSUS_PHOTO_VILLE = 0.7
+DESSUS_PHOTO_AERODROME = 0.14
 TROTTOIR_HAUT = 0.15
 # Largeur des trottoirs (m) selon la classe (rues revêtues seulement).
 TROTTOIRS = {"motorway": 0.0, "trunk": 3.0, "primary": 3.0, "secondary": 2.5, "tertiary": 2.2,
@@ -174,6 +181,20 @@ def aeroport_fcbb(e, n):
     n, e = n - 275.5, e + 0.8
     along, lat = n * c + e * s, -n * s + e * c
     return abs(along) < 1800 and -360 < lat < 740
+
+
+def acces_aeroclub(e, n):
+    """Rue de ceinture derrière l'aéroclub (aeroclub.rs, `zone_acces`) : ses
+    rues OSM sont gardées malgré l'emprise de l'aérodrome (accès au parking)."""
+    s, c = math.sin(math.radians(50.07)), math.cos(math.radians(50.07))
+    n, e = n - 275.5, e + 0.8
+    along, lat = n * c + e * s, -n * s + e * c
+    return -640 < along < -200 and 722 < lat < 780
+
+
+def hors_routes(e, n):
+    """Pas de route OSM ici (aérodrome, sauf l'accès à l'aéroclub)."""
+    return aeroport_fcbb(e, n) and not acces_aeroclub(e, n)
 
 
 def h32(*vals):
@@ -398,6 +419,7 @@ def monuments(region_dir, rep):
 
 
 PONTS = []
+DEGAGEES = {}
 
 
 EXCLUS_IDS, EXCLUS_ZONES = set(), []
@@ -417,6 +439,12 @@ def generer(osm, rep, relief, cx, cy, lod):
         return relief.h(x + ox, y + oy)
 
     cellules = {}  # (i, j) → Maillage des maisons-boîtes de la cellule
+    # Maisons qui débordaient sur une chaussée : reculées, rabotées ou retirées
+    # (tools/degager_rues.py), une fois par chunk.
+    if (cx, cy) not in DEGAGEES:
+        DEGAGEES.clear()
+        DEGAGEES[(cx, cy)] = degager(osm["elements"], loc)
+    degagees = DEGAGEES[(cx, cy)]
     index_routes = IndexRoutes()
     for el in osm["elements"]:
         t = el.get("tags", {})
@@ -437,6 +465,10 @@ def generer(osm, rep, relief, cx, cy, lod):
                     pts = pts[:-1]
                 if len(pts) < 3:
                     continue
+                if oid in degagees:
+                    if degagees[oid] is None:
+                        continue  # la rue OSM passe au travers : retirée
+                    pts = list(degagees[oid])
                 cxm = sum(p[0] for p in pts) / len(pts)
                 cym = sum(p[1] for p in pts) / len(pts)
                 if not (0 <= cxm < T and 0 <= cym < T) or aeroport_fcbb(cxm + ox, cym + oy):
@@ -494,7 +526,7 @@ def generer(osm, rep, relief, cx, cy, lod):
             dens = densifier([loc(p) for p in el["geometry"]])
             if not any(-50 <= x < T + 50 and -50 <= y < T + 50 for x, y in dens):
                 continue
-            if all(aeroport_fcbb(x + ox, y + oy) for x, y in dens):
+            if all(hors_routes(x + ox, y + oy) for x, y in dens):
                 continue
             pont = t.get("bridge") == "yes"
             if pont and PONTS:
@@ -514,7 +546,11 @@ def generer(osm, rep, relief, cx, cy, lod):
                 dx, dy = b_[0] - a_[0], b_[1] - a_[1]
                 L = math.hypot(dx, dy) or 1.0
                 nrm.append((-dy / L, dx / L))
-                zs.append((h0 + (h1 - h0) * longs[i] / Ltot + 1.0) if pont else H(x, y) + dessus)
+                # Sur l'aérodrome, la photo du sol est plaquée plus bas (hd.rs,
+                # `dessus_hd` : +0,14 m au lieu de +0,7 m) : la chaussée aussi
+                # (rues.rs, `hauteur_chaussee`).
+                bas = DESSUS_PHOTO_VILLE - DESSUS_PHOTO_AERODROME if aeroport_fcbb(x + ox, y + oy) else 0.0
+                zs.append((h0 + (h1 - h0) * longs[i] / Ltot + 1.0) if pont else H(x, y) + dessus - bas)
 
             def cote(i, d):
                 return (dens[i][0] + nrm[i][0] * d, dens[i][1] + nrm[i][1] * d)
@@ -523,7 +559,7 @@ def generer(osm, rep, relief, cx, cy, lod):
             l_trot = TROTTOIRS.get(cls, 0.0) if (revetue and not pont and lod == 0 and not hw.endswith("_link")) else 0.0
             for i in range(len(dens) - 1):
                 mx, my = (dens[i][0] + dens[i + 1][0]) / 2, (dens[i][1] + dens[i + 1][1]) / 2
-                if aeroport_fcbb(mx + ox, my + oy):
+                if hors_routes(mx + ox, my + oy):
                     continue  # dans l'emprise de l'aérodrome : la photo montre les vraies voies
                 v0, v1 = longs[i] / PAS_TEXTURE, longs[i + 1] / PAS_TEXTURE
                 d0, d1 = cote(i, -larg / 2), cote(i + 1, -larg / 2)

@@ -27,6 +27,13 @@ pub(crate) const CHAUSSEE_DESSUS: f32 = 0.95;
 /// Hauteur (m) du trottoir au-dessus de la chaussée (= osm_vers_glb.py).
 pub(crate) const TROTTOIR_HAUT: f32 = 0.15;
 
+/// Altitude du dessus de la chaussée en (nord, est) : `CHAUSSEE_DESSUS` au-dessus
+/// du relief, moins l'écart du sol photo sur l'aérodrome (`hd::dessus_hd`,
+/// +0,14 m au lieu de +0,7 m ; même règle dans osm_vers_glb.py).
+pub(crate) fn hauteur_chaussee(north: f32, east: f32) -> f32 {
+    crate::world::terrain_height(north, east) + CHAUSSEE_DESSUS - (0.7 - crate::hd::dessus_hd(north, east))
+}
+
 #[derive(Resource)]
 pub(crate) struct TexturesRues {
     axe: Handle<Image>,
@@ -77,10 +84,20 @@ pub(crate) fn texturer_rues(
 ) {
     for (e, nom, mut mat) in &mut q {
         commands.entity(e).insert(RueFaite);
-        let Some((image, rugosite)) = texture_rue(&tex, &nom.0) else { continue };
-        let h = cache
+        if let Some(h) = materiau_rue(&nom.0, &tex, &mut cache, &mut materials) {
+            mat.0 = h;
+        }
+    }
+}
+
+/// Matériau texturé d'une rue d'après son nom glTF (« chaussee_rue »,
+/// « trottoir »…), partagé avec les chunks ; UV dans le 2e jeu.
+pub(crate) fn materiau_rue(nom: &str, tex: &TexturesRues, cache: &mut MateriauxRues, materials: &mut Assets<StandardMaterial>) -> Option<Handle<StandardMaterial>> {
+    let (image, rugosite) = texture_rue(tex, nom)?;
+    Some(
+        cache
             .0
-            .entry(nom.0.clone())
+            .entry(nom.to_string())
             .or_insert_with(|| {
                 materials.add(StandardMaterial {
                     base_color_texture: Some(image.clone()),
@@ -90,9 +107,8 @@ pub(crate) fn texturer_rues(
                     ..default()
                 })
             })
-            .clone();
-        mat.0 = h;
-    }
+            .clone(),
+    )
 }
 
 const S: u32 = 512;

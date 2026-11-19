@@ -62,6 +62,9 @@ pub struct Career {
     /// Vols planifiés (carte « Prochains vols » du tableau de bord).
     #[serde(default)]
     pub planned: Vec<PlannedFlight>,
+    /// Personnage du joueur (trajet maison ↔ aéroport) : pilote femme, sinon homme.
+    #[serde(default)]
+    pub pilote_femme: bool,
 }
 
 impl Default for Career {
@@ -77,6 +80,7 @@ impl Default for Career {
             landing_days: Vec::new(),
             quiz_best: Vec::new(),
             planned: Vec::new(),
+            pilote_femme: false,
         }
     }
 }
@@ -265,6 +269,12 @@ impl Career {
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default()
+    }
+
+    /// Choisit le personnage du joueur (homme ou femme) et l'enregistre.
+    pub(crate) fn choisir_pilote(&mut self, femme: bool) {
+        self.pilote_femme = femme;
+        self.save();
     }
 
     /// Enregistre la carrière sur le disque (après un achat, des frais…).

@@ -22,6 +22,70 @@ const LONGUEUR: f32 = 64.0;
 const PROFONDEUR: f32 = 22.0;
 const HAUTEUR: f32 = 9.0;
 
+/// Accès côté ville (repère piste) : la rue de ceinture OSM qui longe la
+/// clôture 30 m derrière le bâtiment est gardée malgré l'emprise de
+/// l'aérodrome (`trafic::hors_aerodrome`, `acces_aeroclub` d'osm_vers_glb.py),
+/// avec ses raccords aux rues de la ville (jusqu'à 780 m, au-delà de la marge
+/// de 30 m de l'aérodrome).
+pub(crate) fn zone_acces(along: f32, lat: f32) -> bool {
+    (-640.0..-200.0).contains(&along) && (722.0..780.0).contains(&lat)
+}
+
+/// Parking entre le bâtiment et la rue de ceinture (repère du bâtiment :
+/// x le long de la piste, z en s'éloignant d'elle) : demi-largeur, z de début et de fin.
+const PARKING_X: f32 = 22.0;
+const PARKING_Z: (f32, f32) = (15.5, 29.0);
+/// Places : 2,6 m × 5 m, contre le bâtiment (nez vers lui).
+const PLACE: f32 = 2.6;
+const PLACE_Z: (f32, f32) = (16.0, 21.0);
+/// Place de la voiture du pilote (n°).
+const PLACE_PILOTE: f32 = 8.0;
+
+fn vers_piste(p: Vec2) -> (f32, f32) {
+    crate::aerodrome::ned_to_rwy(p.y, p.x)
+}
+
+fn depuis_piste(along: f32, lat: f32) -> Vec2 {
+    let (n, e) = crate::aerodrome::rwy_to_ned(along, lat);
+    Vec2::new(e, n)
+}
+
+/// Le point (est, nord) est-il sur le parking ?
+pub(crate) fn sur_parking(p: Vec2) -> bool {
+    let (along, lat) = vers_piste(p);
+    (along - AEROCLUB.0).abs() < PARKING_X && (PARKING_Z.0..PARKING_Z.1).contains(&(lat - AEROCLUB.1))
+}
+
+/// Place de la voiture du pilote : (est, nord) et direction du nez (vers le bâtiment).
+pub(crate) fn place_voiture() -> (Vec2, Vec2) {
+    let x = -PARKING_X + (PLACE_PILOTE + 0.5) * PLACE;
+    let c = depuis_piste(AEROCLUB.0 + x, AEROCLUB.1 + (PLACE_Z.0 + PLACE_Z.1) / 2.0);
+    (c, (depuis_piste(0.0, -1.0) - depuis_piste(0.0, 0.0)).normalize())
+}
+
+/// Emprise du bâtiment (est, nord) : centre, direction de sa longueur,
+/// demi-longueur, demi-profondeur, hauteur (enseigne comprise).
+pub(crate) fn emprise() -> (Vec2, Vec2, f32, f32, f32) {
+    let c = depuis_piste(AEROCLUB.0, AEROCLUB.1);
+    (c, (depuis_piste(1.0, 0.0) - depuis_piste(0.0, 0.0)).normalize(), LONGUEUR / 2.0, PROFONDEUR / 2.0, HAUTEUR + 4.0)
+}
+
+/// Dalle du parking (repère du bâtiment), texture des rues de quartier.
+fn maillage_parking() -> Mesh {
+    use bevy::render::mesh::{Indices, PrimitiveTopology};
+    let (x0, x1, z0, z1) = (-PARKING_X, PARKING_X, PARKING_Z.0, PARKING_Z.1);
+    // Dessus : comme les chaussées de l'aérodrome (`rues::hauteur_chaussee`), 2 cm plus bas.
+    let y = crate::rues::CHAUSSEE_DESSUS - (0.7 - 0.14) - 0.02;
+    let pos = vec![[x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1]];
+    let uv1: Vec<[f32; 2]> = pos.iter().map(|p| [p[2] / 6.0, p[0] / 10.0]).collect();
+    Mesh::new(PrimitiveTopology::TriangleList, bevy::render::render_asset::RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; 4])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv1.clone())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, uv1)
+        .with_inserted_indices(Indices::U32(vec![0, 2, 1, 0, 3, 2]))
+}
+
 pub(crate) struct AeroclubPlugin;
 
 impl Plugin for AeroclubPlugin {
@@ -48,7 +112,12 @@ fn setup_aeroclub(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
     fonts: Res<UiFonts>,
+    tex_rues: Res<crate::rues::TexturesRues>,
+    mut cache_rues: ResMut<crate::rues::MateriauxRues>,
 ) {
+    let bitume = crate::rues::materiau_rue("chaussee_rue", &tex_rues, &mut cache_rues, &mut materials).unwrap_or_default();
+    let ligne = materials.add(StandardMaterial { base_color: Color::srgb(0.88, 0.88, 0.84), perceptual_roughness: 0.8, ..default() });
+    let dalle = meshes.add(maillage_parking());
     // --- Enseigne : texte rendu dans une image. ---
     let (w, h) = (1024u32, 176u32);
     let mut img = Image::new_fill(
@@ -107,6 +176,16 @@ fn setup_aeroclub(
         // Parvis en béton devant l'aéroclub (jusqu'à l'aire de trafic) et liseré or.
         piece(&cube, &beton, boite(0.0, 0.03, avant - 22.0, l + 24.0, 0.06, 44.0));
         piece(&cube, &dore, boite(0.0, 0.07, avant - 43.5, l + 24.0, 0.02, 0.4));
+        // Parking derrière le bâtiment, ouvert sur la rue de ceinture : places tracées.
+        piece(&dalle, &bitume, Transform::IDENTITY);
+        let y = crate::rues::CHAUSSEE_DESSUS - (0.7 - 0.14) - 0.015;
+        let mut x = -PARKING_X;
+        while x <= PARKING_X + 0.01 {
+            let zc = (PLACE_Z.0 + PLACE_Z.1) / 2.0;
+            piece(&cube, &ligne, boite(x, y, zc, 0.12, 0.01, PLACE_Z.1 - PLACE_Z.0));
+            x += PLACE;
+        }
+        piece(&cube, &ligne, boite(0.0, y, PLACE_Z.0 + 0.06, 2.0 * PARKING_X, 0.01, 0.12));
         // Volume, bandeaux vitrés des deux niveaux (façade et arrière), bandes marine et or.
         piece(&cube, &blanc, boite(0.0, hh / 2.0, 0.0, l, hh, p));
         for z in [avant - 0.12, -avant + 0.12] {

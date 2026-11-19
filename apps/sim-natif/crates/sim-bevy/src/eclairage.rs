@@ -74,7 +74,7 @@ pub(crate) fn lampadaires(reseau: &Reseau) -> Vec<(Vec2, Vec2)> {
             for &k in cotes {
                 // Mât sur le trottoir, 60 cm derrière la bordure (largeurs de
                 // chaussée d'osm_vers_glb.py), lanterne au-dessus de la voie.
-                let mat = [7.3, 5.6, 4.6][v.classe as usize];
+                let mat = v.largeur / 2.0 + 0.6;
                 let q = p + n * k * (mat - CROSSE);
                 if crate::aerodrome::airfield_distance(q.y, q.x) > 30.0 {
                     out.push((q, -n * k));
@@ -148,7 +148,7 @@ pub(crate) fn setup_eclairage(
 
 /// Pied des lampadaires : sur le trottoir (au-dessus de la chaussée OSM).
 fn sol_trottoir(p: Vec2) -> f32 {
-    crate::world::terrain_height(p.y, p.x) + crate::rues::CHAUSSEE_DESSUS + crate::rues::TROTTOIR_HAUT
+    crate::rues::hauteur_chaussee(p.y, p.x) + crate::rues::TROTTOIR_HAUT
 }
 
 /// Lampadaires dont le mât (modèle Blender) reste à poser.

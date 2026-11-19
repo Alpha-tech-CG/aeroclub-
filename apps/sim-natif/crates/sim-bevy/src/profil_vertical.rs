@@ -61,7 +61,7 @@ impl Default for ProfilVertical {
 }
 
 #[derive(Component)]
-struct Racine;
+pub(crate) struct Racine;
 #[derive(Component)]
 struct Bandeau;
 #[derive(Component)]

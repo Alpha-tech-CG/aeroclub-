@@ -32,9 +32,30 @@ const MAILLE: f32 = 300.0;
 pub(crate) struct Voie {
     pub(crate) classe: u8,
     sens_unique: bool,
+    /// Tronçon de rond-point (sens giratoire : celui des points).
+    pub(crate) giratoire: bool,
+    /// Goudronnée (sinon piste en terre) : même règle que le rendu.
+    pub(crate) goudronnee: bool,
+    /// N° du nom dans `Reseau::noms` (`SANS_NOM` : sans nom).
+    pub(crate) nom: u32,
+    /// Largeur de la chaussée (m), comme le rendu (osm_vers_glb.py).
+    pub(crate) largeur: f32,
+    /// Emprise (m) d'une limite de parcelle à l'autre : ~10 m pour une ruelle,
+    /// 18 à 24 m pour une avenue. Murs et maisons restent dehors.
+    pub(crate) emprise: f32,
     pub(crate) pts: Vec<Vec2>, // (est, nord)
     cum: Vec<f32>,             // abscisse curviligne cumulée
 }
+
+/// Classe des ruelles de desserte (`service`) : GPS seulement, pas de circulation.
+pub(crate) const DESSERTE: u8 = 4;
+
+/// Largeur de chaussée et emprise (m) par classe (anciens formats sans largeur).
+fn largeurs_classe(classe: u8) -> (f32, f32) {
+    [(14.0, 22.0), (11.0, 18.0), (8.0, 14.0), (6.0, 10.0), (4.0, 7.0)][classe.min(4) as usize]
+}
+
+pub(crate) const SANS_NOM: u32 = u32::MAX;
 
 impl Voie {
     pub(crate) fn longueur(&self) -> f32 {
@@ -54,38 +75,73 @@ impl Voie {
         (a + (b - a) * t, (b - a).normalize_or(Vec2::X))
     }
 
-    /// Vitesse de croisière (m/s) selon la classe.
+    /// Vitesse de croisière (m/s) selon la classe ; plus lente sur la terre.
     fn vitesse(&self) -> f32 {
-        [15.0, 12.5, 10.0, 7.0][self.classe.min(3) as usize]
+        [15.0, 12.5, 10.0, 7.0, 4.0][self.classe.min(4) as usize] * if self.goudronnee { 1.0 } else { 0.8 }
     }
 }
 
-/// Lit `routes.bin` (format décrit dans `tools/routes_region.py`).
-pub(crate) fn lire_routes(b: &[u8]) -> Vec<Voie> {
+/// Lit `routes.bin` (format décrit dans `tools/routes_region.py`) : voies et
+/// table des noms. « ROU3 » ; « ROU2 » (sans largeurs) et l'ancien « ROUT »
+/// (sans noms, sans revêtement ni ronds-points) restent lisibles.
+pub(crate) fn lire_reseau(b: &[u8]) -> (Vec<Voie>, Vec<String>) {
     let u32_at = |o: usize| u32::from_le_bytes(b[o..o + 4].try_into().unwrap());
+    let u16_at = |o: usize| u16::from_le_bytes([b[o], b[o + 1]]) as usize;
     let f32_at = |o: usize| f32::from_le_bytes(b[o..o + 4].try_into().unwrap());
-    if b.len() < 8 || &b[..4] != b"ROUT" {
-        return Vec::new();
+    if b.len() < 8 {
+        return (Vec::new(), Vec::new());
     }
-    let n = u32_at(4) as usize;
-    let mut o = 8;
+    let v3 = &b[..4] == b"ROU3";
+    let v2 = v3 || &b[..4] == b"ROU2";
+    if !v2 && &b[..4] != b"ROUT" {
+        return (Vec::new(), Vec::new());
+    }
+    let mut o = 4;
+    let mut noms = Vec::new();
+    if v2 {
+        let n = u32_at(o) as usize;
+        o += 4;
+        for _ in 0..n {
+            let l = u16_at(o);
+            noms.push(String::from_utf8_lossy(&b[o + 2..o + 2 + l]).into_owned());
+            o += 2 + l;
+        }
+    }
+    let n = u32_at(o) as usize;
+    o += 4;
     let mut voies = Vec::with_capacity(n);
     for _ in 0..n {
-        let (classe, un) = (b[o], b[o + 1] != 0);
-        let np = u16::from_le_bytes([b[o + 2], b[o + 3]]) as usize;
-        o += 4;
-        let mut pts = Vec::with_capacity(np);
-        for k in 0..np {
-            pts.push(Vec2::new(f32_at(o + 8 * k), f32_at(o + 8 * k + 4)));
+        let classe = b[o];
+        let (mut largeur, mut emprise) = largeurs_classe(classe);
+        let drapeaux_v3 = b[o + 1];
+        if v3 {
+            // Largeur et emprise (dm) entre les drapeaux et le nom.
+            (largeur, emprise) = (b[o + 2] as f32 / 10.0, b[o + 3] as f32 / 10.0);
+            o += 2;
         }
+        let (drapeaux, nom, np) = if v3 {
+            (drapeaux_v3, u32_at(o + 2), u16_at(o + 6))
+        } else if v2 {
+            (b[o + 1], u32_at(o + 2), u16_at(o + 6))
+        } else {
+            ((b[o + 1] != 0) as u8 | 4 * (b[o] <= 2) as u8, SANS_NOM, u16_at(o + 2))
+        };
+        o += if v2 { 8 } else { 4 };
+        let pts = (0..np).map(|k| Vec2::new(f32_at(o + 8 * k), f32_at(o + 8 * k + 4))).collect();
         o += 8 * np;
-        let mut cum = vec![0.0];
-        for k in 1..np {
-            cum.push(cum[k - 1] + pts[k].distance(pts[k - 1]));
-        }
-        voies.push(Voie::nouvelle(classe, un, pts));
+        let mut v = Voie::nouvelle(classe, drapeaux & 1 != 0, pts);
+        v.giratoire = drapeaux & 2 != 0;
+        v.goudronnee = drapeaux & 4 != 0;
+        v.nom = nom;
+        (v.largeur, v.emprise) = (largeur, emprise);
+        voies.push(v);
     }
-    voies
+    (voies, noms)
+}
+
+/// Voies seules (cartes, ILS…).
+pub(crate) fn lire_routes(b: &[u8]) -> Vec<Voie> {
+    lire_reseau(b).0
 }
 
 impl Voie {
@@ -94,7 +150,13 @@ impl Voie {
         for k in 1..pts.len() {
             cum.push(cum[k - 1] + pts[k].distance(pts[k - 1]));
         }
-        Self { classe, sens_unique, pts, cum }
+        let (largeur, emprise) = largeurs_classe(classe);
+        Self { classe, sens_unique, giratoire: false, goudronnee: classe <= 2, nom: SANS_NOM, largeur, emprise, pts, cum }
+    }
+
+    /// Morceau de cette voie (mêmes attributs) entre d'autres points.
+    fn morceau(&self, pts: Vec<Vec2>) -> Self {
+        Self { giratoire: self.giratoire, goudronnee: self.goudronnee, nom: self.nom, largeur: self.largeur, emprise: self.emprise, ..Self::nouvelle(self.classe, self.sens_unique, pts) }
     }
 }
 
@@ -102,7 +164,11 @@ impl Voie {
 /// n'y roule. On coupe les rues OSM qui le traversent ; leurs bouts deviennent
 /// des culs-de-sac (même limite que les lampadaires, `eclairage.rs`).
 fn hors_aerodrome(voies: Vec<Voie>) -> Vec<Voie> {
-    let dehors = |p: Vec2| crate::aerodrome::airfield_distance(p.y, p.x) > 30.0;
+    // (Sauf la rue de ceinture qui dessert l'aéroclub, côté ville.)
+    let dehors = |p: Vec2| {
+        let (along, lat) = crate::aerodrome::ned_to_rwy(p.y, p.x);
+        crate::aerodrome::airfield_distance(p.y, p.x) > 30.0 || crate::aeroclub::zone_acces(along, lat)
+    };
     let mut out = Vec::with_capacity(voies.len());
     for v in voies {
         let mut morceau: Vec<Vec2> = Vec::new();
@@ -116,13 +182,13 @@ fn hors_aerodrome(voies: Vec<Voie>) -> Vec<Voie> {
                 }
                 morceau.push(b);
             } else if morceau.len() >= 2 {
-                out.push(Voie::nouvelle(v.classe, v.sens_unique, std::mem::take(&mut morceau)));
+                out.push(v.morceau(std::mem::take(&mut morceau)));
             } else {
                 morceau.clear();
             }
         }
         if morceau.len() >= 2 {
-            out.push(Voie::nouvelle(v.classe, v.sens_unique, morceau));
+            out.push(v.morceau(morceau));
         }
     }
     out
@@ -140,6 +206,8 @@ fn cle_maille(p: Vec2) -> (i32, i32) {
 #[derive(Resource)]
 pub(crate) struct Reseau {
     pub(crate) voies: Vec<Voie>,
+    /// Noms des rues (OSM name=*, sinon ref=*).
+    pub(crate) noms: Vec<String>,
     /// Extrémité de voie → (voie, extrémité 0 = début / 1 = fin).
     noeuds: HashMap<(i32, i32), Vec<(u32, u8)>>,
     mailles: HashMap<(i32, i32), Vec<u32>>,
@@ -147,7 +215,8 @@ pub(crate) struct Reseau {
 
 impl Default for Reseau {
     fn default() -> Self {
-        let voies = hors_aerodrome(lire_routes(ROUTES));
+        let (voies, noms) = lire_reseau(ROUTES);
+        let voies = hors_aerodrome(voies);
         let mut noeuds: HashMap<_, Vec<_>> = HashMap::new();
         let mut mailles: HashMap<_, Vec<u32>> = HashMap::new();
         for (i, v) in voies.iter().enumerate() {
@@ -156,48 +225,104 @@ impl Default for Reseau {
             }
             noeuds.entry(cle_noeud(v.pts[0])).or_default().push((i as u32, 0));
             noeuds.entry(cle_noeud(*v.pts.last().unwrap())).or_default().push((i as u32, 1));
+            // Toutes les mailles que touche chaque tronçon (boîte englobante) :
+            // un échantillonnage le long de la voie en oubliait (bouts de voie,
+            // coins de maille), et la chaussée y devenait introuvable.
             let mut vues = std::collections::HashSet::new();
-            let mut s = 0.0;
-            while s <= v.longueur() {
-                let (p, _) = v.point(s);
-                if vues.insert(cle_maille(p)) {
-                    mailles.entry(cle_maille(p)).or_default().push(i as u32);
+            for seg in v.pts.windows(2) {
+                let (k0, k1) = (cle_maille(seg[0].min(seg[1]) - Vec2::ONE), cle_maille(seg[0].max(seg[1]) + Vec2::ONE));
+                for x in k0.0..=k1.0 {
+                    for y in k0.1..=k1.1 {
+                        if vues.insert((x, y)) {
+                            mailles.entry((x, y)).or_default().push(i as u32);
+                        }
+                    }
                 }
-                s += MAILLE * 0.5;
             }
         }
         info!("circulation : {} voies routières", voies.len());
-        Self { voies, noeuds, mailles }
+        Self { voies, noms, noeuds, mailles }
+    }
+}
+
+impl Voie {
+    pub(crate) fn sens_unique(&self) -> bool {
+        self.sens_unique
     }
 }
 
 impl Reseau {
-    /// Point d'axe de route le plus proche de `p` (est, nord) à moins de
-    /// `rayon` m : (point, distance, classe).
-    pub(crate) fn point_proche(&self, p: Vec2, rayon: f32) -> Option<(Vec2, f32, u8)> {
-        let mut best: Option<(Vec2, f32, u8)> = None;
+    /// Nom de la voie `i` (None : sans nom).
+    pub(crate) fn nom(&self, i: u32) -> Option<&str> {
+        self.noms.get(self.voies.get(i as usize)?.nom as usize).map(String::as_str)
+    }
+}
+
+/// Habillage d'un véhicule hors circulation (voiture du joueur).
+pub(crate) fn habillage(modele: &'static str, peinture: Handle<StandardMaterial>, deco: Handle<StandardMaterial>) -> Habillage {
+    Habillage { modele, peinture, deco }
+}
+
+impl Reseau {
+    /// Point de chaussée le plus proche de `p` à moins de `rayon` m :
+    /// (point, distance, n° de voie, direction de la voie).
+    pub(crate) fn plus_proche(&self, p: Vec2, rayon: f32) -> Option<(Vec2, f32, u32, Vec2)> {
+        let (k0, k1) = (cle_maille(p - Vec2::splat(rayon)), cle_maille(p + Vec2::splat(rayon)));
+        let mut best: Option<(Vec2, f32, u32, Vec2)> = None;
         let mut vues = std::collections::HashSet::new();
-        for dx in [-rayon, 0.0, rayon] {
-            for dy in [-rayon, 0.0, rayon] {
-                for &i in self.mailles.get(&cle_maille(p + Vec2::new(dx, dy))).map(|l| l.as_slice()).unwrap_or(&[]) {
+        for kx in k0.0..=k1.0 {
+            for ky in k0.1..=k1.1 {
+                for &i in self.mailles.get(&(kx, ky)).map(|l| l.as_slice()).unwrap_or(&[]) {
                     if !vues.insert(i) {
                         continue;
                     }
-                    let v = &self.voies[i as usize];
-                    for s in v.pts.windows(2) {
+                    for s in self.voies[i as usize].pts.windows(2) {
                         let (a, b) = (s[0], s[1]);
                         let ab = b - a;
                         let t = ((p - a).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0);
                         let q = a + ab * t;
                         let d = q.distance(p);
-                        if d <= rayon && best.is_none_or(|b| d < b.1) {
-                            best = Some((q, d, v.classe));
+                        if d <= rayon && best.is_none_or(|x| d < x.1) {
+                            best = Some((q, d, i, ab.normalize_or(Vec2::X)));
                         }
                     }
                 }
             }
         }
         best
+    }
+
+    /// Tronçons d'axe (a, b, demi-emprise) des voies passant à moins de ~`r` m de `p`.
+    pub(crate) fn troncons_pres(&self, p: Vec2, r: f32) -> Vec<(Vec2, Vec2, f32)> {
+        let (k0, k1) = (cle_maille(p - Vec2::splat(r)), cle_maille(p + Vec2::splat(r)));
+        let mut vues = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        for x in k0.0..=k1.0 {
+            for y in k0.1..=k1.1 {
+                for &i in self.mailles.get(&(x, y)).map(|l| l.as_slice()).unwrap_or(&[]) {
+                    if !vues.insert(i) {
+                        continue;
+                    }
+                    let v = &self.voies[i as usize];
+                    let demi = v.emprise / 2.0;
+                    for s in v.pts.windows(2) {
+                        let (a, b) = (s[0], s[1]);
+                        let m = r + demi;
+                        if p.x < a.x.min(b.x) - m || p.x > a.x.max(b.x) + m || p.y < a.y.min(b.y) - m || p.y > a.y.max(b.y) + m {
+                            continue;
+                        }
+                        out.push((a, b, demi));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Point de chaussée le plus proche de `p` à moins de `rayon` m :
+    /// (point, distance, classe, direction de la voie).
+    pub(crate) fn voie_proche(&self, p: Vec2, rayon: f32) -> Option<(Vec2, f32, u8, Vec2)> {
+        self.plus_proche(p, rayon).map(|(q, d, i, dir)| (q, d, self.voies[i as usize].classe, dir))
     }
 }
 
@@ -223,8 +348,55 @@ pub(crate) struct Vehicule {
     voie: u32,
     s: f32,
     sens: f32,
+    /// Vitesse de croisière (m/s) sur la voie.
     vitesse: f32,
+    /// Vitesse réelle (m/s) : freine derrière un autre véhicule.
+    v_act: f32,
+    /// Demi-longueur (m) du véhicule.
+    demi_long: f32,
     place: bool,
+}
+
+/// Position (est, nord), direction et demi-longueur des véhicules de la
+/// circulation, mises à jour à chaque image : la voiture du joueur les heurte.
+#[derive(Resource, Default)]
+pub(crate) struct Circulation(pub(crate) Vec<(Vec2, Vec2, f32)>);
+
+/// Voiture du joueur (position, direction, demi-longueur) : la circulation
+/// s'arrête derrière elle.
+#[derive(Resource, Default)]
+pub(crate) struct VoitureJoueur(pub(crate) Option<(Vec2, Vec2, f32)>);
+
+/// Distance (m) d'arrêt derrière un véhicule (pare-chocs à pare-chocs).
+const DISTANCE_ARRET: f32 = 2.5;
+/// Distance (m) à partir de laquelle on ralentit.
+const DISTANCE_LIBRE: f32 = 14.0;
+
+/// Demi-longueur (m) d'un modèle de véhicule.
+fn demi_longueur(modele: &str) -> f32 {
+    match modele {
+        "bus" | "camion" => 4.3,
+        "minibus" => 2.6,
+        _ => 2.2,
+    }
+}
+
+/// Un véhicule en `p` (direction `d`, demi-longueur `l`) barre-t-il la route
+/// du véhicule en `q` (direction `dq`, demi-longueur `lq`) ? Distance libre
+/// pare-chocs à pare-chocs devant lui, sinon `None`.
+pub(crate) fn devant(q: Vec2, dq: Vec2, lq: f32, p: Vec2, d: Vec2, l: f32) -> Option<f32> {
+    let r = p - q;
+    let along = r.dot(dq);
+    if along <= 0.0 {
+        return None;
+    }
+    // Largeur occupée par l'autre en travers de notre route (selon son orientation).
+    let lat_autre = 0.95 + l * d.perp_dot(dq).abs();
+    if r.perp_dot(dq).abs() > 0.95 + lat_autre {
+        return None;
+    }
+    let gap = along - lq - l * d.dot(dq).abs() - 0.95 * d.perp_dot(dq).abs();
+    (gap < DISTANCE_LIBRE).then_some(gap.max(0.0))
 }
 
 #[derive(Component)]
@@ -389,7 +561,7 @@ pub(crate) fn setup_trafic(
             };
             let v = commands
                 .spawn((
-                    Vehicule { voie: 0, s: 0.0, sens: 1.0, vitesse: 0.0, place: false },
+                    Vehicule { voie: 0, s: 0.0, sens: 1.0, vitesse: 0.0, v_act: 0.0, demi_long: demi_longueur(modele), place: false },
                     Habillage { modele, peinture: peint, deco },
                     Transform::default(),
                     Visibility::Hidden,
@@ -418,7 +590,7 @@ pub(crate) fn setup_trafic(
         let corps = if long > 6.0 { mats[1].clone() } else { mats[k].clone() };
         let v = commands
             .spawn((
-                Vehicule { voie: 0, s: 0.0, sens: 1.0, vitesse: 0.0, place: false },
+                Vehicule { voie: 0, s: 0.0, sens: 1.0, vitesse: 0.0, v_act: 0.0, demi_long: long / 2.0, place: false },
                 Transform::default(),
                 Visibility::Hidden,
             ))
@@ -449,18 +621,29 @@ fn placer(v: &mut Vehicule, reseau: &Reseau, alea: &mut Alea, centre: Vec2) -> b
         let Some(liste) = reseau.mailles.get(&cle_maille(p)) else { continue };
         let i = liste[(alea.f() * liste.len() as f32) as usize % liste.len()];
         let voie = &reseau.voies[i as usize];
-        // Plus de trafic sur les grands axes.
-        if alea.f() > [1.0, 0.85, 0.6, 0.35][voie.classe.min(3) as usize] {
+        // Plus de trafic sur les grands axes ; aucun dans les ruelles de desserte.
+        if voie.classe >= DESSERTE || alea.f() > [1.0, 0.85, 0.6, 0.35][voie.classe.min(3) as usize] {
             continue;
         }
         v.voie = i;
         v.s = alea.f() * voie.longueur();
         v.sens = if voie.sens_unique || alea.f() < 0.5 { 1.0 } else { -1.0 };
         v.vitesse = voie.vitesse() * (0.75 + 0.35 * alea.f());
+        v.v_act = v.vitesse;
         v.place = true;
         return true;
     }
     false
+}
+
+/// Décalage (m) vers la droite du sens de marche : on roule au milieu de sa
+/// demi-chaussée (au milieu sur un sens unique ou un rond-point).
+fn ecart_voie(voie: &Voie) -> f32 {
+    if voie.sens_unique {
+        0.0
+    } else {
+        voie.largeur / 4.0
+    }
 }
 
 /// Fait avancer la circulation et la place à l'écran.
@@ -476,6 +659,8 @@ pub(crate) fn maj_trafic(
     mut racine: Query<&mut Visibility, (With<RacineTrafic>, Without<Vehicule>)>,
     mut q: Query<(&mut Vehicule, &mut Transform, &mut Visibility)>,
     mut nuit_avant: Local<Option<bool>>,
+    mut circulation: ResMut<Circulation>,
+    joueur: Res<VoitureJoueur>,
 ) {
     let (Ok(cam), Ok(mut vis_racine)) = (cam.get_single(), racine.get_single_mut()) else { return };
     let c = cam.translation();
@@ -483,6 +668,7 @@ pub(crate) fn maj_trafic(
     let hauteur = c.y - terrain_mesh_height(centre.y, centre.x);
     if hauteur > PLAFOND || reseau.voies.is_empty() {
         vis_racine.set_if_neq(Visibility::Hidden);
+        circulation.0.clear();
         return;
     }
     vis_racine.set_if_neq(Visibility::Inherited);
@@ -503,6 +689,56 @@ pub(crate) fn maj_trafic(
 
     let actifs = (N_MAX as f32 * densite(clock.hours)) as usize;
     let dt = time.delta_secs().min(0.1);
+
+    // Où est chacun en début d'image (index spatial en mailles de 16 m) : on
+    // freine derrière le véhicule qui nous précède, aux carrefours comme dans
+    // la file ; jamais deux véhicules l'un dans l'autre.
+    const CASE: f32 = 16.0;
+    let case = |p: Vec2| ((p.x / CASE).floor() as i32, (p.y / CASE).floor() as i32);
+    let etat: Vec<Option<(Vec2, Vec2, f32)>> = q
+        .iter()
+        .enumerate()
+        .map(|(k, (v, _, _))| {
+            (k < actifs && v.place).then(|| {
+                let voie = &reseau.voies[v.voie as usize];
+                let (p, d) = voie.point(v.s);
+                let dir = d * v.sens;
+                (p + Vec2::new(dir.y, -dir.x) * ecart_voie(voie), dir, v.demi_long)
+            })
+        })
+        .collect();
+    let mut grille: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+    for (k, e) in etat.iter().enumerate() {
+        if let Some((p, _, _)) = e {
+            grille.entry(case(*p)).or_default().push(k);
+        }
+    }
+    let obstacle_devant = |k: usize| -> Option<f32> {
+        let (q, dq, lq) = etat[k]?;
+        let c = case(q);
+        let mut gap: Option<f32> = joueur.0.and_then(|(p, d, l)| devant(q, dq, lq, p, d, l));
+        for x in c.0 - 1..=c.0 + 1 {
+            for y in c.1 - 1..=c.1 + 1 {
+                for &j in grille.get(&(x, y)).map(|l| l.as_slice()).unwrap_or(&[]) {
+                    if j == k {
+                        continue;
+                    }
+                    let (p, d, l) = etat[j].unwrap();
+                    let Some(g) = devant(q, dq, lq, p, d, l) else { continue };
+                    // Deux véhicules qui se barrent la route l'un l'autre
+                    // (carrefour) : le plus petit numéro passe.
+                    if j > k && devant(p, d, l, q, dq, lq).is_some() {
+                        continue;
+                    }
+                    gap = Some(gap.map_or(g, |x: f32| x.min(g)));
+                }
+            }
+        }
+        gap
+    };
+    let gaps: Vec<Option<f32>> = (0..etat.len()).map(obstacle_devant).collect();
+    circulation.0 = etat.iter().flatten().copied().collect();
+
     for (k, (mut v, mut t, mut vis)) in q.iter_mut().enumerate() {
         if k >= actifs {
             vis.set_if_neq(Visibility::Hidden);
@@ -513,8 +749,15 @@ pub(crate) fn maj_trafic(
             vis.set_if_neq(Visibility::Hidden);
             continue;
         }
+        // Vitesse voulue : croisière, ou de quoi s'arrêter à `DISTANCE_ARRET`
+        // derrière l'obstacle ; freinage franc, accélération douce.
+        let voulue = match gaps.get(k).copied().flatten() {
+            Some(g) => v.vitesse * ((g - DISTANCE_ARRET) / (DISTANCE_LIBRE - DISTANCE_ARRET)).clamp(0.0, 1.0),
+            None => v.vitesse,
+        };
+        v.v_act = if voulue < v.v_act { (v.v_act - 9.0 * dt).max(voulue) } else { (v.v_act + 2.5 * dt).min(voulue) };
         // Avance ; au bout de la voie, enchaîne sur une voie voisine.
-        v.s += v.vitesse * v.sens * dt;
+        v.s += v.v_act * v.sens * dt;
         let l = reseau.voies[v.voie as usize].longueur();
         if v.s < 0.0 || v.s > l {
             let bout = if v.s > l { 1 } else { 0 };
@@ -525,7 +768,7 @@ pub(crate) fn maj_trafic(
                 .get(&cle_noeud(p))
                 .map(|l| {
                     l.iter()
-                        .filter(|&&(i, e)| i != v.voie && !(reseau.voies[i as usize].sens_unique && e == 1))
+                        .filter(|&&(i, e)| i != v.voie && !(reseau.voies[i as usize].sens_unique && e == 1) && reseau.voies[i as usize].classe < DESSERTE)
                         .copied()
                         .collect()
                 })
@@ -557,10 +800,9 @@ pub(crate) fn maj_trafic(
         }
         // On roule à droite : décalage vers la droite du sens de marche.
         let droite = Vec2::new(dir.y, -dir.x);
-        let ecart = if voie.sens_unique { 0.0 } else if voie.classe <= 1 { 2.2 } else { 1.4 };
-        let q = p + droite * ecart;
+        let q = p + droite * ecart_voie(voie);
         // Sur la chaussée OSM (posée au-dessus du sol photo, cf. rues.rs).
-        let h = crate::world::terrain_height(q.y, q.x) + crate::rues::CHAUSSEE_DESSUS + 0.01;
+        let h = crate::rues::hauteur_chaussee(q.y, q.x) + 0.01;
         t.translation = Vec3::new(q.x, h, -q.y);
         t.look_to(Vec3::new(dir.x, 0.0, -dir.y), Vec3::Y);
         vis.set_if_neq(Visibility::Inherited);
@@ -582,6 +824,25 @@ mod tests {
     }
 
     #[test]
+    fn noms_ronds_points_et_revetement() {
+        let (voies, noms) = lire_reseau(ROUTES);
+        assert!(noms.len() > 300 && noms.iter().any(|n| n.starts_with("Avenue")), "{}", noms.len());
+        assert!(voies.iter().filter(|v| v.nom != SANS_NOM).all(|v| (v.nom as usize) < noms.len()));
+        // Ronds-points : toujours à sens unique ; les anneaux fermés tournent
+        // dans le sens inverse des aiguilles d'une montre (on roule à droite).
+        let giratoires: Vec<&Voie> = voies.iter().filter(|v| v.giratoire).collect();
+        assert!(giratoires.len() > 20 && giratoires.iter().all(|v| v.sens_unique));
+        for v in giratoires.iter().filter(|v| v.pts.len() > 3 && v.pts[0].distance(*v.pts.last().unwrap()) < 0.5) {
+            let aire: f32 = v.pts.windows(2).map(|w| w[0].perp_dot(w[1])).sum();
+            assert!(aire > 0.0, "{:?}", v.pts[0]);
+        }
+        // Goudron : presque tous les grands axes ; des rues de quartier en terre.
+        let axes = voies.iter().filter(|v| v.classe == 0).count();
+        assert!(voies.iter().filter(|v| v.classe == 0 && v.goudronnee).count() * 10 > axes * 9);
+        assert!(voies.iter().any(|v| v.classe == 3 && !v.goudronnee));
+    }
+
+    #[test]
     fn aucune_voiture_sur_le_terrain_d_aviation() {
         let brut = lire_routes(ROUTES);
         let voies = hors_aerodrome(lire_routes(ROUTES));
@@ -592,7 +853,9 @@ mod tests {
             let mut s = 0.0;
             while s <= v.longueur() {
                 let (p, _) = v.point(s);
-                assert!(crate::aerodrome::airfield_distance(p.y, p.x) > 29.0, "{p:?}");
+                let (along, lat) = crate::aerodrome::ned_to_rwy(p.y, p.x);
+                // (Sauf la rue de ceinture qui dessert l'aéroclub.)
+                assert!(crate::aerodrome::airfield_distance(p.y, p.x) > 29.0 || crate::aeroclub::zone_acces(along, lat), "{p:?}");
                 s += 5.0;
             }
         }
@@ -600,12 +863,7 @@ mod tests {
 
     #[test]
     fn interpolation_le_long_d_une_voie() {
-        let v = Voie {
-            classe: 3,
-            sens_unique: false,
-            pts: vec![Vec2::ZERO, Vec2::new(10.0, 0.0), Vec2::new(10.0, 10.0)],
-            cum: vec![0.0, 10.0, 20.0],
-        };
+        let v = Voie::nouvelle(3, false, vec![Vec2::ZERO, Vec2::new(10.0, 0.0), Vec2::new(10.0, 10.0)]);
         let (p, d) = v.point(15.0);
         assert!((p - Vec2::new(10.0, 5.0)).length() < 1e-4);
         assert!((d - Vec2::Y).length() < 1e-4);

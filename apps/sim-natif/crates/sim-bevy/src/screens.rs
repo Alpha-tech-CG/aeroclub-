@@ -78,6 +78,7 @@ pub(crate) enum Act {
     ChoisirScenario(usize),
     Decoller,
     BasculerSon,
+    BasculerPilote,
     ChangerGraphismes,
     Compte,
     ActualiserCarnet,
@@ -515,6 +516,10 @@ fn traiter_actes(
                 });
             }
             Act::BasculerSon => opts.sound_on = !opts.sound_on,
+            Act::BasculerPilote => {
+                let femme = !career.pilote_femme;
+                career.choisir_pilote(femme);
+            }
             Act::ChangerGraphismes => gfx.preset = gfx.preset.next(),
             Act::Compte => {
                 if session.is_authed() {
@@ -1931,6 +1936,13 @@ fn page_parametres(c: &mut ChildBuilder, f: &Fonts, d: &Donnees) {
         });
     };
     reglage(c, "Son", "Bruit du moteur pendant le vol.", if d.opts.sound_on { "Activé" } else { "Coupé" }, Act::BasculerSon);
+    reglage(
+        c,
+        "Pilote",
+        "Ton personnage, du trajet entre la maison et l'aéroclub jusqu'à l'avion.",
+        if d.career.pilote_femme { "Femme" } else { "Homme" },
+        Act::BasculerPilote,
+    );
     reglage(
         c,
         "Graphismes",

@@ -238,6 +238,20 @@ pub(crate) struct Empreinte {
 }
 
 impl MaisonsVille {
+    /// Relevé seul (sans modèles 3D), lu depuis `maisons.bin`.
+    pub(crate) fn depuis_fichier() -> Self {
+        let maisons = std::fs::read(crate::fleet::asset_root().join("regions/brazzaville/maisons.bin")).map(|b| lire_maisons(&b)).unwrap_or_default();
+        let mut grille: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
+        for (i, m) in maisons.iter().enumerate() {
+            grille.entry(cle(m.est, m.nord)).or_default().push(i as u32);
+        }
+        Self { maisons, grille, ..default() }
+    }
+
+    pub(crate) fn est_vide(&self) -> bool {
+        self.maisons.is_empty()
+    }
+
     /// Modèles chargés.
     pub(crate) fn pret(&self) -> bool {
         self.types.is_some()
@@ -297,16 +311,12 @@ pub(crate) struct MaisonModele;
 
 pub(crate) fn charger_maisons(mut commands: Commands, assets: Res<AssetServer>) {
     let racine = crate::fleet::asset_root();
-    let maisons = std::fs::read(racine.join("regions/brazzaville/maisons.bin")).map(|b| lire_maisons(&b)).unwrap_or_default();
-    let mut grille: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
-    for (i, m) in maisons.iter().enumerate() {
-        grille.entry(cle(m.est, m.nord)).or_default().push(i as u32);
-    }
+    let releve = MaisonsVille::depuis_fichier();
     let gltf = racine.join(FICHIER_MODELES).is_file().then(|| assets.load(FICHIER_MODELES));
-    if gltf.is_none() || maisons.is_empty() {
-        info!("maisons modélisées : absentes ({} relevées, modèles {})", maisons.len(), gltf.is_some());
+    if gltf.is_none() || releve.est_vide() {
+        info!("maisons modélisées : absentes ({} relevées, modèles {})", releve.maisons.len(), gltf.is_some());
     }
-    commands.insert_resource(MaisonsVille { maisons, grille, gltf, ..default() });
+    commands.insert_resource(MaisonsVille { gltf, ..releve });
 }
 
 /// Récupère les types de maisons dans le GLB une fois chargé.

@@ -41,12 +41,15 @@ mod hd;
 mod trafic;
 mod facades;
 mod pietons;
+mod pilotes;
 mod arbres;
 mod eclairage;
 mod props;
 mod rues;
 mod maisons;
 mod murs;
+mod ronds_points;
+mod trajet;
 mod balisage;
 mod aircraft_view;
 mod camera;
@@ -158,6 +161,8 @@ fn main() {
         .init_resource::<carte::PoiProche>()
         .init_resource::<hd::HdSol>()
         .init_resource::<trafic::Reseau>()
+        .init_resource::<trafic::Circulation>()
+        .init_resource::<trafic::VoitureJoueur>()
         .init_resource::<trafic::Alea>()
         .init_resource::<facades::Facades>()
         .init_resource::<rues::TexturesRues>()
@@ -176,6 +181,7 @@ fn main() {
         .add_plugins(tableau::TableauPlugin)
         .add_plugins(aeroclub::AeroclubPlugin)
         .add_plugins(personnage::PersonnagePlugin)
+        .add_plugins(trajet::TrajetPlugin)
         // Ciel, brume, HDR, ombres, préréglages graphiques, compteur F3.
         .add_plugins(sol_detail::SolDetailPlugin)
         .add_plugins(commandes::CommandesPlugin)
@@ -205,7 +211,8 @@ fn main() {
         .add_systems(
             Update,
             (
-                (read_input, dev_hold_controls, apply_commands).chain(),
+                // À pied ou au volant (trajet), le clavier ne commande pas l'avion.
+                (read_input, dev_hold_controls, apply_commands).chain().run_if(|t: Res<trajet::Trajet>| !t.actif()),
                 (
                     update_aircraft,
                     update_head_look,
@@ -234,6 +241,7 @@ fn main() {
         // Carte : progression, monuments, chunks OSM (LOD) et POI interactifs.
         .add_systems(Update, (carte::maj_progression, carte::visibilite_monuments).chain())
         .add_systems(Update, carte::ombres_chunks)
+        .add_systems(Startup, ronds_points::setup_ronds_points)
         .add_systems(Update, (eclairage::maj_eclairage, eclairage::poser_mats, trafic::habiller_vehicules, rues::texturer_rues, maisons::maj_maisons, maisons::masquer_boites, murs::maj_murs))
         .add_systems(Update, balisage::maj_balisage.after(update_camera))
         .add_systems(Update, (carte::streamer_chunks, carte::maj_poi).run_if(generique::scene_3d).run_if(|| !std::env::var("ACADEMIE_SANS").unwrap_or_default().split(',').any(|x| x == "chunks")))

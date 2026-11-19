@@ -1,7 +1,7 @@
 //! Arbres réels détectés sur l'imagerie (`tools/arbres_hd.py`, dev-only) :
 //! un arbre 3D (tronc + houppier) à l'emplacement de chaque houppier vu du
 //! ciel, de la taille mesurée sur la photo. Les arbres d'un chunk sont
-//! d'une sous-tuile de 1 km sont fusionnés en UN maillage (construit en tâche
+//! d'une cellule de 250 m sont fusionnés en UN maillage (construit en tâche
 //! de fond), chargé à moins de `DIST` m de la caméra. Sans fichier (version distribuée), rien ne change.
 
 use std::collections::{HashMap, HashSet};
@@ -17,15 +17,26 @@ use crate::carte::Carte;
 use crate::world::terrain_mesh_height;
 
 const DIST: f32 = 1200.0;
-/// Sous-tuiles (3 × 3 par chunk) : on ne charge que les arbres proches.
-const SOUS: i32 = 3;
+/// Cellules de 250 m (12 × 12 par chunk de 3 km) : on ne charge que les arbres
+/// proches, et la même grille que les maisons (maisons.rs).
+const SOUS: i32 = 12;
+/// Rayon (m) où les arbres deviennent des modèles 3D (manguiers, palmiers).
+const RAYON_MODELES: f32 = 300.0;
+/// Distances (m) de passage détaillé → moyen → léger (arbres).
+const PALIERS_ARBRES: [f32; 2] = [45.0, 130.0];
+/// Au-dessus de cette hauteur sol (m), seulement les formes simples.
+const PLAFOND_MODELES: f32 = 350.0;
 
 type Cle = (i32, i32, i32, i32);
 
 #[derive(Resource, Default)]
 pub(crate) struct Arbres {
-    taches: HashMap<Cle, Task<Option<Mesh>>>,
+    taches: HashMap<Cle, Task<Option<(Mesh, Vec<[f32; 3]>)>>>,
     charges: HashMap<Cle, Entity>,
+    /// Arbres (est, nord, rayon) de chaque cellule chargée.
+    listes: HashMap<Cle, Vec<[f32; 3]>>,
+    /// Modèles posés dans les cellules proches (leur forme simple est masquée).
+    modeles: HashMap<Cle, Vec<Entity>>,
     absents: HashSet<Cle>,
     materiau: Option<Handle<StandardMaterial>>,
 }
@@ -123,6 +134,7 @@ pub(crate) fn maj_arbres(
     mut arbres: ResMut<Arbres>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    maisons: Res<crate::maisons::MaisonsVille>,
     cam: Query<&GlobalTransform, With<ChaseCam>>,
 ) {
     let Ok(cam) = cam.get_single() else { return };
@@ -163,7 +175,7 @@ pub(crate) fn maj_arbres(
             pool.spawn(async move {
                 lire(path).map(|a| {
                     let dans: Vec<_> = a.into_iter().filter(|p| p[0] >= e0 && p[0] < e0 + c && p[1] >= n0 && p[1] < n0 + c).collect();
-                    maillage_arbres(&dans)
+                    (maillage_arbres(&dans), dans)
                 })
             }),
         );
@@ -178,9 +190,10 @@ pub(crate) fn maj_arbres(
         let Some(res) = block_on(future::poll_once(task)) else { continue };
         arbres.taches.remove(&k);
         match res {
-            Some(m) => {
+            Some((m, liste)) => {
                 let e = commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mat.clone()), NotShadowCaster, Name::new("Arbres"))).id();
                 arbres.charges.insert(k, e);
+                arbres.listes.insert(k, liste);
             }
             None => {
                 arbres.absents.insert(k);
@@ -192,7 +205,59 @@ pub(crate) fn maj_arbres(
         if let Some(e) = arbres.charges.remove(&k) {
             commands.entity(e).despawn_recursive();
         }
+        arbres.listes.remove(&k);
+        for e in arbres.modeles.remove(&k).unwrap_or_default() {
+            commands.entity(e).despawn();
+        }
     }
+
+    // Près de la caméra : manguiers et palmiers modélisés à la place des formes simples.
+    let types = maisons.arbres.clone();
+    if types.is_empty() {
+        return;
+    }
+    let haut = p.y - terrain_mesh_height(nord, est);
+    let cles: Vec<Cle> = arbres.charges.keys().copied().collect();
+    for k in cles {
+        let centre = Vec2::new(k.0 as f32 * t + (k.2 as f32 + 0.5) * c, k.1 as f32 * t + (k.3 as f32 + 0.5) * c);
+        let pres = haut < PLAFOND_MODELES && centre.distance(Vec2::new(est, nord)) <= RAYON_MODELES;
+        let forme = arbres.charges[&k];
+        match (pres, arbres.modeles.contains_key(&k)) {
+            (true, false) => {
+                let liste = arbres.listes.get(&k).cloned().unwrap_or_default();
+                let es = poser_arbres(&mut commands, &types, &liste);
+                arbres.modeles.insert(k, es);
+                commands.entity(forme).insert(Visibility::Hidden);
+            }
+            (false, true) => {
+                for e in arbres.modeles.remove(&k).unwrap_or_default() {
+                    commands.entity(e).despawn();
+                }
+                commands.entity(forme).insert(Visibility::Inherited);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Instances des arbres modélisés : palmier (types[1]) pour un arbre sur
+/// quatre, sinon manguier (types[0]) ; hauteur comme la forme simple.
+fn poser_arbres(commands: &mut Commands, types: &[crate::maisons::TypeMaison], liste: &[[f32; 3]]) -> Vec<Entity> {
+    let mut es = Vec::with_capacity(liste.len() * 3);
+    for &[e, n, r] in liste {
+        if crate::aerodrome::airfield_distance(n, e) <= 0.0 || crate::region::shore_distance(n, e) < 2.0 {
+            continue;
+        }
+        let v = hash(e, n);
+        let ty = &types[if types.len() > 1 && hash(n, e) < 0.25 { 1 } else { 0 }];
+        let h = (r * 2.3).clamp(3.5, 20.0) * (0.85 + 0.3 * v);
+        let sol = terrain_mesh_height(n, e) + crate::hd::dessus_hd(n, e);
+        let tr = Transform::from_xyz(e, sol, -n)
+            .with_rotation(Quat::from_rotation_y(v * std::f32::consts::TAU))
+            .with_scale(Vec3::splat(h / ty.dims.y.max(1e-3)));
+        es.extend(crate::maisons::poser_niveaux(commands, ty, tr, PALIERS_ARBRES, false, None));
+    }
+    es
 }
 
 #[cfg(test)]

@@ -66,6 +66,19 @@ TOITS_PLATS = [("dalle_grise", 45), ("dalle_claire", 35), ("dalle_beige", 20)]
 GOUDRONNEES = {"motorway", "trunk", "primary", "secondary", "tertiary"}
 REVETU = {"asphalt", "paved", "concrete", "paving_stones", "sett", "concrete:plates"}
 
+# Rues au niveau du sol (vue « piéton ») : la chaussée passe AU-DESSUS du sol
+# photo HD drapé par le jeu (+0,7 m au-dessus du relief, cf. hd.rs) ; mêmes
+# constantes que `crates/sim-bevy/src/rues.rs`.
+CHAUSSEE_DESSUS = 0.95
+TROTTOIR_HAUT = 0.15
+# Largeur des trottoirs (m) selon la classe (rues revêtues seulement).
+TROTTOIRS = {"motorway": 0.0, "trunk": 3.0, "primary": 3.0, "secondary": 2.5, "tertiary": 2.2,
+             "unclassified": 1.8, "residential": 1.8}
+# Rang de superposition aux carrefours (le grand axe passe dessus).
+RANG = {"motorway": 4, "trunk": 4, "primary": 3, "secondary": 2, "tertiary": 1}
+# Longueur (m) couverte par une répétition des textures de chaussée.
+PAS_TEXTURE = 10.0
+
 
 def tirage(table, x):
     """Choix pondéré stable dans une table [(nom, poids)] pour x ∈ [0, 1)."""
@@ -107,6 +120,9 @@ COULEURS = {
     "vegetation": ((0.20, 0.33, 0.14), 1.0), "herbe": ((0.38, 0.50, 0.24), 1.0), "cultures": ((0.48, 0.50, 0.28), 1.0),
     "sable": ((0.86, 0.80, 0.62), 1.0), "terrain_sport": ((0.30, 0.55, 0.25), 1.0),
     "feuillage": ((0.16, 0.30, 0.10), 1.0), "tronc": ((0.30, 0.22, 0.15), 1.0),
+    "chaussee_axe": ((0.26, 0.26, 0.27), 0.85), "chaussee_rue": ((0.33, 0.32, 0.31), 0.9),
+    "piste": ((0.62, 0.40, 0.27), 1.0), "trottoir": ((0.62, 0.61, 0.58), 0.9),
+    "bordure": ((0.70, 0.70, 0.68), 0.85),
 }
 
 
@@ -174,13 +190,16 @@ def h32(*vals):
 class Maillage:
     def __init__(self):
         self.verts, self.faces, self.mats, self.noms = [], [], [], []
+        self.uvf = {}  # n° de face → UV fins imposés (un par sommet)
 
     def mat(self, nom):
         if nom not in self.noms:
             self.noms.append(nom)
         return self.noms.index(nom)
 
-    def face(self, pts, nom):
+    def face(self, pts, nom, uvf=None):
+        if uvf is not None:
+            self.uvf[len(self.faces)] = uvf
         i0 = len(self.verts)
         self.verts.extend(pts)
         self.faces.append(list(range(i0, i0 + len(pts))))
@@ -240,6 +259,15 @@ class Maillage:
                     uv1[2 * li] = s / 3.0
                     uv1[2 * li + 1] = (v[2] - zmin) / 3.2
             debut += len(f)
+        # Chaussées et trottoirs : UV le long de la voie (posés par `face`).
+        if self.uvf:
+            debut = 0
+            for fi, f in enumerate(self.faces):
+                q = self.uvf.get(fi)
+                if q:
+                    for k, li in enumerate(range(debut, debut + len(f))):
+                        uv1[2 * li], uv1[2 * li + 1] = q[k]
+                debut += len(f)
         me.uv_layers.new(name="UVFin").data.foreach_set("uv", uv1)
         for n in self.noms:
             me.materials.append(materiau(n))
@@ -388,6 +416,15 @@ def generer(osm, rep, relief, cx, cy, lod):
     def H(x, y):
         return relief.h(x + ox, y + oy)
 
+    cellules = {}  # (i, j) → Maillage des maisons-boîtes de la cellule
+    index_routes = IndexRoutes()
+    for el in osm["elements"]:
+        t = el.get("tags", {})
+        cls = t.get("highway", "").replace("_link", "")
+        if cls in ROUTES and el["type"] == "way" and el.get("geometry"):
+            larg = ROUTES[cls][0] * (0.7 if t.get("highway", "").endswith("_link") else 1.0)
+            index_routes.ajouter(el["id"], densifier([loc(p) for p in el["geometry"]]), larg / 2)
+
     for el in osm["elements"]:
         t = el.get("tags", {})
         oid = el["id"]
@@ -413,6 +450,15 @@ def generer(osm, rep, relief, cx, cy, lod):
                 if (lod == 1 and a < 80) or (lod == 2 and a < 400):
                     continue
                 h = hauteur_batiment(t, oid)
+                activite_ = t.get("building") in ("commercial", "office", "industrial", "warehouse", "hotel",
+                                                  "hospital", "university", "school", "church", "retail")
+                cible = bat
+                if lod == 0 and not activite_ and a <= 700.0 and h <= 14.0:
+                    relever_maison(boite_orientee(pts), ox, oy, min(H(x, y) for x, y in pts) - 0.4, h, a, oid)
+                    # Boîte rangée dans sa cellule de 250 m : le jeu la masque là où
+                    # il pose le vrai modèle (crates/sim-bevy/src/maisons.rs).
+                    cle_ = (int(math.floor((cxm + ox) / CELLULE_MAISONS)), int(math.floor((cym + oy) / CELLULE_MAISONS)))
+                    cible = cellules.setdefault(cle_, Maillage())
                 activite = t.get("building") in ("apartments", "commercial", "office", "industrial", "warehouse",
                                                  "hotel", "hospital", "university", "school", "church", "retail")
                 en_pente = lod <= 1 and h <= 8.0 and a <= 300.0 and not activite
@@ -424,14 +470,14 @@ def generer(osm, rep, relief, cx, cy, lod):
                 mur = f"{'mur' if h <= 8.0 else 'facade'}_{int(h32(oid, 1) * 5) % 5}"
                 for i in range(len(pts)):
                     (x0, y0), (x1, y1) = pts[i], pts[(i + 1) % len(pts)]
-                    bat.face([(x0, y0, base), (x1, y1, base), (x1, y1, top), (x0, y0, top)], mur)
+                    cible.face([(x0, y0, base), (x1, y1, base), (x1, y1, top), (x0, y0, top)], mur)
                 # Sous-tuile fine (1 km) qui contient le centre du toit.
                 c = T / SOUS_TUILES
                 st = f"@{min(max(int(cxm // c), 0), SOUS_TUILES - 1)}_{min(max(int(cym // c), 0), SOUS_TUILES - 1)}"
                 if en_pente:
-                    toit_deux_pentes(bat, pts, top, mur, tirage(TOITS_TOLE, h32(oid, 2)) + st)
+                    toit_deux_pentes(cible, pts, top, mur, tirage(TOITS_TOLE, h32(oid, 2)) + st)
                 else:
-                    bat.face([(x, y, top) for x, y in pts], tirage(TOITS_PLATS, h32(oid, 2)) + st)
+                    cible.face([(x, y, top) for x, y in pts], tirage(TOITS_PLATS, h32(oid, 2)) + st)
                 n_bat += 1
             continue
 
@@ -444,21 +490,8 @@ def generer(osm, rep, relief, cx, cy, lod):
                 continue
             if hw.endswith("_link"):
                 larg *= 0.7
-            surf = t.get("surface")
-            if rail:
-                mat = "rail"
-            elif surf in NON_REVETU:
-                mat = "terre"
-            elif surf in REVETU or cls in GOUDRONNEES:
-                mat = "asphalte"
-            else:
-                mat = "terre"
-            pts = [loc(p) for p in el["geometry"]]
-            # Densifie (pose sur le relief tous les 15 m).
-            dens = [pts[0]]
-            for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
-                k = max(1, int(math.dist((x0, y0), (x1, y1)) / 15.0))
-                dens += [(x0 + (x1 - x0) * s / k, y0 + (y1 - y0) * s / k) for s in range(1, k + 1)]
+            mat, revetue = type_chaussee(t, cls, rail)
+            dens = densifier([loc(p) for p in el["geometry"]])
             if not any(-50 <= x < T + 50 and -50 <= y < T + 50 for x, y in dens):
                 continue
             if all(aeroport_fcbb(x + ox, y + oy) for x, y in dens):
@@ -473,21 +506,52 @@ def generer(osm, rep, relief, cx, cy, lod):
             for a_, b_ in zip(dens, dens[1:]):
                 longs.append(longs[-1] + math.dist(a_, b_))
             Ltot = longs[-1] or 1.0
-            gauche, droite = [], []
+            dessus = CHAUSSEE_DESSUS + 0.012 * RANG.get(cls, 0)
+            nrm, zs = [], []
             for i, (x, y) in enumerate(dens):
                 a_ = dens[max(i - 1, 0)]
                 b_ = dens[min(i + 1, len(dens) - 1)]
                 dx, dy = b_[0] - a_[0], b_[1] - a_[1]
                 L = math.hypot(dx, dy) or 1.0
-                nx_, ny_ = -dy / L * larg / 2, dx / L * larg / 2
-                z = (h0 + (h1 - h0) * longs[i] / Ltot + 1.0) if pont else H(x, y) + 0.15 + 0.02 * (lod_max)
-                gauche.append((x + nx_, y + ny_, z))
-                droite.append((x - nx_, y - ny_, z))
+                nrm.append((-dy / L, dx / L))
+                zs.append((h0 + (h1 - h0) * longs[i] / Ltot + 1.0) if pont else H(x, y) + dessus)
+
+            def cote(i, d):
+                return (dens[i][0] + nrm[i][0] * d, dens[i][1] + nrm[i][1] * d)
+
+            # Trottoirs : rues revêtues, au sol (pas sur les ponts), LOD 0.
+            l_trot = TROTTOIRS.get(cls, 0.0) if (revetue and not pont and lod == 0 and not hw.endswith("_link")) else 0.0
             for i in range(len(dens) - 1):
                 mx, my = (dens[i][0] + dens[i + 1][0]) / 2, (dens[i][1] + dens[i + 1][1]) / 2
                 if aeroport_fcbb(mx + ox, my + oy):
                     continue  # dans l'emprise de l'aérodrome : la photo montre les vraies voies
-                routes.face([droite[i], droite[i + 1], gauche[i + 1], gauche[i]], mat)
+                v0, v1 = longs[i] / PAS_TEXTURE, longs[i + 1] / PAS_TEXTURE
+                d0, d1 = cote(i, -larg / 2), cote(i + 1, -larg / 2)
+                g0, g1 = cote(i, larg / 2), cote(i + 1, larg / 2)
+                z0, z1 = zs[i], zs[i + 1]
+                routes.face([(*d0, z0), (*d1, z1), (*g1, z1), (*g0, z0)], mat,
+                            uvf=[(0.0, v0), (0.0, v1), (1.0, v1), (1.0, v0)])
+                if l_trot <= 0:
+                    continue
+                for k in (-1.0, 1.0):
+                    # Coupé là où il passerait sur une autre chaussée (carrefours).
+                    q0, q1 = cote(i, k * (larg / 2 + l_trot / 2)), cote(i + 1, k * (larg / 2 + l_trot / 2))
+                    qm = ((q0[0] + q1[0]) / 2, (q0[1] + q1[1]) / 2)
+                    if index_routes.sur_autre(qm, oid, 0.6) or index_routes.sur_autre(q0, oid, 0.3) or index_routes.sur_autre(q1, oid, 0.3):
+                        continue
+                    i0, i1 = cote(i, k * larg / 2), cote(i + 1, k * larg / 2)
+                    e0, e1 = cote(i, k * (larg / 2 + l_trot)), cote(i + 1, k * (larg / 2 + l_trot))
+                    t0, t1 = z0 + TROTTOIR_HAUT, z1 + TROTTOIR_HAUT
+                    w = l_trot / 2.0  # texture de dalles : 2 m x 2 m
+                    haut = [(*i0, t0), (*i1, t1), (*e1, t1), (*e0, t0)]
+                    uvh = [(0.0, longs[i] / 2), (0.0, longs[i + 1] / 2), (w, longs[i + 1] / 2), (w, longs[i] / 2)]
+                    if k < 0:
+                        haut.reverse()
+                        uvh.reverse()
+                    routes.face(haut, "trottoir", uvf=uvh)
+                    # Bordure côté chaussée (tournée vers la route), flanc côté extérieur.
+                    mur_vertical(routes, i0, i1, z0, z1, t0, t1, (-nrm[i][0] * k, -nrm[i][1] * k), longs[i], longs[i + 1])
+                    mur_vertical(routes, e0, e1, z0 - 0.45, z1 - 0.45, t0, t1, (nrm[i][0] * k, nrm[i][1] * k), longs[i], longs[i + 1])
             n_route += 1
             continue
 
@@ -521,7 +585,102 @@ def generer(osm, rep, relief, cx, cy, lod):
                         gy += pas
                     gx += pas
     objs = [o for o in (bat.objet("batiments"), routes.objet("routes"), sols.objet("zones"), arbres.objet("arbres")) if o]
+    objs += [o for (i, j), m in sorted(cellules.items()) if (o := m.objet(f"maisons_{i}_{j}"))]
     return objs, n_bat, n_route
+
+
+def type_chaussee(t, cls, rail):
+    """(matériau, revêtue ?) : axe marqué, rue goudronnée ou piste en terre."""
+    if rail:
+        return "rail", False
+    surf = t.get("surface")
+    if surf in NON_REVETU:
+        return "piste", False
+    if surf in REVETU or cls in GOUDRONNEES:
+        return ("chaussee_axe" if cls in ("motorway", "trunk", "primary", "secondary") else "chaussee_rue"), True
+    return "piste", False
+
+
+def densifier(pts, pas=15.0):
+    """Un point tous les `pas` m au plus (pose sur le relief)."""
+    dens = [pts[0]]
+    for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+        k = max(1, int(math.dist((x0, y0), (x1, y1)) / pas))
+        dens += [(x0 + (x1 - x0) * s / k, y0 + (y1 - y0) * s / k) for s in range(1, k + 1)]
+    return dens
+
+
+class IndexRoutes:
+    """Index spatial des axes de chaussée (mailles de 25 m) : un trottoir ne
+    doit pas passer sur une autre rue (carrefours, rues parallèles)."""
+
+    M = 25.0
+
+    def __init__(self):
+        self.g = {}
+
+    def ajouter(self, oid, pts, demi):
+        for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+            for cx in range(int(math.floor((min(x0, x1) - demi) / self.M)), int(math.floor((max(x0, x1) + demi) / self.M)) + 1):
+                for cy in range(int(math.floor((min(y0, y1) - demi) / self.M)), int(math.floor((max(y0, y1) + demi) / self.M)) + 1):
+                    self.g.setdefault((cx, cy), []).append((oid, x0, y0, x1, y1, demi))
+
+    def sur_autre(self, p, oid, marge):
+        x, y = p
+        for (o, x0, y0, x1, y1, demi) in self.g.get((int(math.floor(x / self.M)), int(math.floor(y / self.M))), ()):
+            if o == oid:
+                continue
+            dx, dy = x1 - x0, y1 - y0
+            l2 = dx * dx + dy * dy or 1e-9
+            u = max(0.0, min(1.0, ((x - x0) * dx + (y - y0) * dy) / l2))
+            if math.hypot(x - x0 - u * dx, y - y0 - u * dy) < demi + marge:
+                return True
+        return False
+
+
+def mur_vertical(m, a, b, za, zb, ta, tb, dehors, sa, sb):
+    """Face verticale (bordure de trottoir) de l'arête a->b, du bas (za, zb) au
+    haut (ta, tb), tournée vers `dehors` (vecteur 2D)."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    # La normale de [a_bas, b_bas, b_haut, a_haut] est à droite de a->b : (dy, -dx).
+    if dy * dehors[0] - dx * dehors[1] < 0:
+        a, b, za, zb, ta, tb, sa, sb = b, a, zb, za, tb, ta, sb, sa
+    m.face([(*a, za), (*b, zb), (*b, tb), (*a, ta)], "bordure",
+           uvf=[(sa / 2, 0.0), (sb / 2, 0.0), (sb / 2, (tb - zb) / 0.5), (sa / 2, (ta - za) / 0.5)])
+
+
+# Maisons relevées (option --maisons) : remplacées près de la caméra par des
+# modèles 3D « type Brazzaville » (crates/sim-bevy/src/maisons.rs).
+MAISONS = []
+# Cellule (m) de regroupement des maisons-boîtes (= MAILLE de maisons.rs).
+CELLULE_MAISONS = 250.0
+
+
+def relever_maison(boite, ox, oy, base, h, aire_, oid):
+    """Rectangle orienté d'une maison → (est, nord, long, large, angle, base, hauteur totale, catégorie, graine)."""
+    c = boite
+    if math.dist(c[0], c[1]) < math.dist(c[1], c[2]):
+        c = [c[1], c[2], c[3], c[0]]
+    L, W = math.dist(c[0], c[1]), math.dist(c[1], c[2])
+    if L < 2.5 or W < 2.5:
+        return
+    ang = math.atan2(c[1][1] - c[0][1], c[1][0] - c[0][0])
+    ce = sum(p[0] for p in c) / 4 + ox
+    cn = sum(p[1] for p in c) / 4 + oy
+    # 0 : maison (toit en pente, ≤ 8 m) ; 1 : petit immeuble (toit plat).
+    cat = 0 if (h <= 8.0 and aire_ <= 300.0) else 1
+    faitage = min(max(0.15 * W, 0.5), 2.0) if cat == 0 else 0.0
+    MAISONS.append((ce, cn, L, W, ang, base, h + 0.4 + faitage, cat, int(h32(oid, 9) * 255)))
+
+
+def ecrire_maisons(chemin):
+    """maisons.bin : « MAIS », n (u32), puis n × [7 f32 + catégorie u8 + graine u8 + 2 octets]."""
+    with open(chemin, "wb") as f:
+        f.write(b"MAIS")
+        f.write(struct.pack("<I", len(MAISONS)))
+        for m in MAISONS:
+            f.write(struct.pack("<7fBBxx", *m))
+    print(f"{len(MAISONS)} maisons → {chemin}")
 
 
 def toit_deux_pentes(m, c, top, mur, toit):
@@ -582,6 +741,10 @@ def main():
             global SOLS_ACTIFS
             SOLS_ACTIFS = True
             i += 1
+        elif argv[i] == "--maisons":
+            global SEULEMENT_MAISONS
+            SEULEMENT_MAISONS = True
+            i += 1
         elif argv[i] == "--tous":
             tous = True
             i += 1
@@ -605,8 +768,11 @@ def main():
                 chunks.append((int(a), int(b)))
     for cx, cy in chunks:
         osm = json.load(open(os.path.join(osm_dir, f"{cx}_{cy}.json"), encoding="utf-8"))
-        for lod in (0, 1, 2):
+        for lod in ((0,) if SEULEMENT_MAISONS else (0, 1, 2)):
             vider_scene()
+            if SEULEMENT_MAISONS:
+                generer(osm, rep, relief, cx, cy, lod)
+                continue
             objs, nb, nr = generer(osm, rep, relief, cx, cy, lod)
             out = os.path.join(region_dir, "chunks", f"{cx}_{cy}", f"lod{lod}.glb")
             if objs:
@@ -614,6 +780,9 @@ def main():
                 print(f"chunk {cx},{cy} LOD {lod} : {nb} bâtiments, {nr} routes → {out} ({os.path.getsize(out) // 1024} Ko)")
             else:
                 print(f"chunk {cx},{cy} LOD {lod} : vide")
+    if SEULEMENT_MAISONS:
+        ecrire_maisons(os.path.join(region_dir, "maisons.bin"))
 
 
+SEULEMENT_MAISONS = False
 main()

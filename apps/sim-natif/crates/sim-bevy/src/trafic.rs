@@ -171,6 +171,36 @@ impl Default for Reseau {
     }
 }
 
+impl Reseau {
+    /// Point d'axe de route le plus proche de `p` (est, nord) à moins de
+    /// `rayon` m : (point, distance, classe).
+    pub(crate) fn point_proche(&self, p: Vec2, rayon: f32) -> Option<(Vec2, f32, u8)> {
+        let mut best: Option<(Vec2, f32, u8)> = None;
+        let mut vues = std::collections::HashSet::new();
+        for dx in [-rayon, 0.0, rayon] {
+            for dy in [-rayon, 0.0, rayon] {
+                for &i in self.mailles.get(&cle_maille(p + Vec2::new(dx, dy))).map(|l| l.as_slice()).unwrap_or(&[]) {
+                    if !vues.insert(i) {
+                        continue;
+                    }
+                    let v = &self.voies[i as usize];
+                    for s in v.pts.windows(2) {
+                        let (a, b) = (s[0], s[1]);
+                        let ab = b - a;
+                        let t = ((p - a).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0);
+                        let q = a + ab * t;
+                        let d = q.distance(p);
+                        if d <= rayon && best.is_none_or(|b| d < b.1) {
+                            best = Some((q, d, v.classe));
+                        }
+                    }
+                }
+            }
+        }
+        best
+    }
+}
+
 /// Générateur pseudo-aléatoire de la circulation.
 #[derive(Resource)]
 pub(crate) struct Alea(u64);
@@ -200,11 +230,91 @@ pub(crate) struct Vehicule {
 #[derive(Component)]
 pub(crate) struct RacineTrafic;
 
-/// Matériaux des feux (allumés la nuit).
+/// Véhicule en attente de son modèle Blender (`props/ville.glb`).
+#[derive(Component)]
+pub(crate) struct Habillage {
+    modele: &'static str,
+    peinture: Handle<StandardMaterial>,
+    deco: Handle<StandardMaterial>,
+}
+
+/// Matériaux communs (feux allumés la nuit).
 #[derive(Resource)]
 pub(crate) struct Feux {
     phares: Handle<StandardMaterial>,
     stops: Handle<StandardMaterial>,
+    vitres: Handle<StandardMaterial>,
+    pneus: Handle<StandardMaterial>,
+}
+
+fn ia_present(modele: &str, taxi: &Option<(Handle<Mesh>, Handle<StandardMaterial>)>) -> bool {
+    modele == "taxi" && taxi.is_some()
+}
+
+/// Type de véhicule tiré au hasard (r dans 0..1) : parc de Brazzaville —
+/// autobus, camions, minibus « foula-foula » blancs à bande verte, taxis
+/// verts à toit blanc, voitures particulières.
+pub(crate) fn type_vehicule(r: f32) -> &'static str {
+    match r {
+        r if r < 0.03 => "bus",
+        r if r < 0.08 => "camion",
+        r if r < 0.22 => "minibus",
+        r if r < 0.50 => "taxi",
+        _ => "berline",
+    }
+}
+
+/// Habille les véhicules avec les modèles Blender dès que le GLB est chargé.
+pub(crate) fn habiller_vehicules(
+    mut commands: Commands,
+    props: Option<Res<crate::props::PropsVille>>,
+    gltfs: Res<Assets<bevy::gltf::Gltf>>,
+    gltf_meshes: Res<Assets<bevy::gltf::GltfMesh>>,
+    feux: Option<Res<Feux>>,
+    ia: Option<Res<crate::props::PropsIa>>,
+    q: Query<(Entity, &Habillage)>,
+) {
+    let (Some(props), Some(feux)) = (props, feux) else { return };
+    if q.is_empty() || !crate::props::pret(&props, &gltfs) {
+        return;
+    }
+    // Le taxi IA (s'il est livré) doit être chargé avant d'habiller.
+    if ia.as_ref().is_some_and(|ia| gltfs.get(&ia.0).is_none()) {
+        return;
+    }
+    let taxi_ia = ia.as_ref().and_then(|ia| crate::props::modele_ia(ia, &gltfs, &gltf_meshes, "taxi"));
+    let mut n = 0;
+    for (e, h) in &q {
+        let pieces = [
+            ("carrosserie", h.peinture.clone()),
+            ("deco", h.deco.clone()),
+            ("vitres", feux.vitres.clone()),
+            ("noir", feux.pneus.clone()),
+            ("phares", feux.phares.clone()),
+            ("stops", feux.stops.clone()),
+        ];
+        commands.entity(e).remove::<Habillage>().with_children(|p| {
+            // Taxi de Brazzaville modélisé (IA) : caisse entière, feux du modèle Blender.
+            let (modele, ia) = match (h.modele, &taxi_ia) {
+                ("taxi", Some(t)) => ("berline", Some(t.clone())),
+                ("taxi", None) => ("berline", None),
+                (m, _) => (m, None),
+            };
+            if let Some((m, mat)) = ia {
+                p.spawn((Mesh3d(m), MeshMaterial3d(mat), NotShadowCaster));
+            }
+            for (piece, mat) in pieces {
+                if ia_present(h.modele, &taxi_ia) && !matches!(piece, "phares" | "stops") {
+                    continue;
+                }
+                if let Some(m) = crate::props::maillage(&props, &gltfs, &gltf_meshes, &format!("{modele}.{piece}")) {
+                    p.spawn((Mesh3d(m), MeshMaterial3d(mat), NotShadowCaster));
+                }
+            }
+        });
+        n += 1;
+    }
+    info!("circulation : {n} véhicules habillés (modèles Blender)");
 }
 
 /// Part de la flotte en circulation selon l'heure (0..1).
@@ -256,9 +366,39 @@ pub(crate) fn setup_trafic(
     let pneus = materials.add(StandardMaterial { base_color: Color::srgb(0.03, 0.03, 0.03), perceptual_roughness: 0.9, ..default() });
     let phares = materials.add(StandardMaterial { base_color: Color::srgb(0.9, 0.9, 0.8), ..default() });
     let stops = materials.add(StandardMaterial { base_color: Color::srgb(0.5, 0.05, 0.03), ..default() });
-    commands.insert_resource(Feux { phares: phares.clone(), stops: stops.clone() });
+    commands.insert_resource(Feux { phares: phares.clone(), stops: stops.clone(), vitres: vitres.clone(), pneus: pneus.clone() });
 
     let racine = commands.spawn((RacineTrafic, Transform::default(), Visibility::Hidden, Name::new("Circulation"))).id();
+    // Modèles Blender si le GLB est livré (habillés par `habiller_vehicules`), sinon boîtes.
+    if crate::fleet::asset_root().join(crate::props::FICHIER).is_file() {
+        let vert = peinture(&mut materials, [0.10, 0.52, 0.24]);
+        let blanc = mats[1].clone();
+        for _ in 0..N_MAX {
+            let t = type_vehicule(alea.f());
+            let mut x = alea.f() * tot;
+            let mut k = 0;
+            while k < couleurs.len() - 1 && x > couleurs[k].1 {
+                x -= couleurs[k].1;
+                k += 1;
+            }
+            let (modele, peint, deco) = match t {
+                "bus" | "minibus" => (t, blanc.clone(), vert.clone()),
+                "taxi" => ("taxi", vert.clone(), blanc.clone()),
+                "camion" => (t, mats[k].clone(), mats[2].clone()),
+                _ => ("berline", mats[k].clone(), mats[k].clone()),
+            };
+            let v = commands
+                .spawn((
+                    Vehicule { voie: 0, s: 0.0, sens: 1.0, vitesse: 0.0, place: false },
+                    Habillage { modele, peinture: peint, deco },
+                    Transform::default(),
+                    Visibility::Hidden,
+                ))
+                .id();
+            commands.entity(racine).add_child(v);
+        }
+        return;
+    }
     for _ in 0..N_MAX {
         let r = alea.f();
         // 15 % de minibus / camionnettes, 5 % de camions, le reste en voitures.
@@ -419,7 +559,8 @@ pub(crate) fn maj_trafic(
         let droite = Vec2::new(dir.y, -dir.x);
         let ecart = if voie.sens_unique { 0.0 } else if voie.classe <= 1 { 2.2 } else { 1.4 };
         let q = p + droite * ecart;
-        let h = terrain_mesh_height(q.y, q.x) + 0.75; // sur le sol HD (fin : +0,7 m)
+        // Sur la chaussée OSM (posée au-dessus du sol photo, cf. rues.rs).
+        let h = crate::world::terrain_height(q.y, q.x) + crate::rues::CHAUSSEE_DESSUS + 0.01;
         t.translation = Vec3::new(q.x, h, -q.y);
         t.look_to(Vec3::new(dir.x, 0.0, -dir.y), Vec3::Y);
         vis.set_if_neq(Visibility::Inherited);

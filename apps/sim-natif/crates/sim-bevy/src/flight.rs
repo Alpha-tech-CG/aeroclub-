@@ -22,7 +22,9 @@ pub(crate) fn dev_start_state() -> State {
         let x: Vec<f64> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect();
         if let [lat, lon, h, cap] = x[..] {
             let (n, e) = crate::region::geo_to_local(lat, lon);
-            let mut s = State::level_flight(FIELD_ELEV_M + h as f32, 50.0);
+            // `ACADEMIE_DEPART_SOL=1` : hauteur comptée depuis le sol local (vues de rue).
+            let zero = if std::env::var("ACADEMIE_DEPART_SOL").is_ok() { crate::world::terrain_height(n, e) } else { FIELD_ELEV_M };
+            let mut s = State::level_flight(zero + h as f32, 50.0);
             let psi = (cap as f32).to_radians();
             s.position.x = n;
             s.position.y = e;

@@ -8,6 +8,7 @@
 # Chunks 3D générés (OSM → Blender) : trop lourds pour git, distribués en packs
 # téléchargeables (tools/pack_region.py) ou régénérés (voir docs/carte-regions.md).
 /assets/regions/*/chunks/
+/assets/regions/*/maisons.bin
 /dist/
 /assets/regions/*/packs/
 

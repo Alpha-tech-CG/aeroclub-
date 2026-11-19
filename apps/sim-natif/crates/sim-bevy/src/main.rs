@@ -43,6 +43,10 @@ mod facades;
 mod pietons;
 mod arbres;
 mod eclairage;
+mod props;
+mod rues;
+mod maisons;
+mod murs;
 mod balisage;
 mod aircraft_view;
 mod camera;
@@ -156,6 +160,9 @@ fn main() {
         .init_resource::<trafic::Reseau>()
         .init_resource::<trafic::Alea>()
         .init_resource::<facades::Facades>()
+        .init_resource::<rues::TexturesRues>()
+        .init_resource::<rues::MateriauxRues>()
+        .init_resource::<murs::MursVille>()
         .init_resource::<arbres::Arbres>()
         .init_resource::<SimVars>()
         .init_resource::<ModeleCourant>()
@@ -184,7 +191,7 @@ fn main() {
         .add_audio_source::<EngineAudio>()
         .add_systems(
             Startup,
-            (setup_world, setup_aerodrome, setup_decor, region::setup_region, carte::placer_monuments, trafic::setup_trafic, pietons::setup_pietons, eclairage::setup_eclairage, balisage::setup_balisage, setup_aircraft, setup_camera, setup_engine_audio, setup_instruments, setup_cockpit, dev_start_aircraft),
+            (setup_world, setup_aerodrome, setup_decor, region::setup_region, carte::placer_monuments, props::charger_props, maisons::charger_maisons, trafic::setup_trafic, pietons::setup_pietons, eclairage::setup_eclairage, balisage::setup_balisage, setup_aircraft, setup_camera, setup_engine_audio, setup_instruments, setup_cockpit, dev_start_aircraft),
         )
         // Le HUD n'existe que pendant le vol (détruit en sortant de l'état).
         .add_systems(OnEnter(AppState::Flight), (setup_hud, instruments::spawn_panel_overlay, carte::spawn_panneau_poi))
@@ -226,7 +233,7 @@ fn main() {
         // Carte : progression, monuments, chunks OSM (LOD) et POI interactifs.
         .add_systems(Update, (carte::maj_progression, carte::visibilite_monuments).chain())
         .add_systems(Update, carte::ombres_chunks)
-        .add_systems(Update, eclairage::maj_eclairage)
+        .add_systems(Update, (eclairage::maj_eclairage, eclairage::poser_mats, trafic::habiller_vehicules, rues::texturer_rues, maisons::maj_maisons, maisons::masquer_boites, murs::maj_murs))
         .add_systems(Update, balisage::maj_balisage.after(update_camera))
         .add_systems(Update, (carte::streamer_chunks, carte::maj_poi).run_if(generique::scene_3d).run_if(|| !std::env::var("ACADEMIE_SANS").unwrap_or_default().split(',').any(|x| x == "chunks")))
         // Imagerie HD (dev) : sol drapé et toits, par chunk proche.

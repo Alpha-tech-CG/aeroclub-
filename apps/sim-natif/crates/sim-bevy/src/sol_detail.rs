@@ -22,6 +22,10 @@ pub(crate) struct SolDetail {
     #[texture(100)]
     #[sampler(101)]
     pub(crate) detail: Handle<Image>,
+    /// x : 1 sur les tuiles fines de la ville (les toits de tôle de la photo,
+    /// sous les maisons modélisées, deviennent de la terre battue).
+    #[uniform(102)]
+    pub(crate) params: Vec4,
 }
 
 impl MaterialExtension for SolDetail {
@@ -40,7 +44,12 @@ pub(crate) struct Detail(pub(crate) Handle<Image>);
 impl Detail {
     /// Habille un matériau standard de sol avec le détail.
     pub(crate) fn sol(&self, base: StandardMaterial) -> MatSol {
-        ExtendedMaterial { base, extension: SolDetail { detail: self.0.clone() } }
+        ExtendedMaterial { base, extension: SolDetail { detail: self.0.clone(), params: Vec4::ZERO } }
+    }
+
+    /// Idem, pour un sol de ville vu de près (tuiles fines).
+    pub(crate) fn sol_ville(&self, base: StandardMaterial) -> MatSol {
+        ExtendedMaterial { base, extension: SolDetail { detail: self.0.clone(), params: Vec4::new(1.0, 0.0, 0.0, 0.0) } }
     }
 }
 

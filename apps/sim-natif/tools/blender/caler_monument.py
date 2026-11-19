@@ -9,7 +9,7 @@ assets/dev-only/monuments/ (prioritaire sur assets/monuments/ dans le jeu).
 Usage :
   blender -b -P tools/blender/caler_monument.py -- --entree x.glb --id aerogare-maya-maya
           --longueur 250 --profondeur 120 --hauteur 30 [--rotation -90] [--centre 10,0]
-          [--triangles 150000]
+          [--triangles 150000] [--isoler 1.15]
 """
 import argparse
 import math
@@ -31,7 +31,30 @@ def arguments():
     p.add_argument("--rotation", type=float, default=0.0, help="degrés autour de Z, appliqués d'abord")
     p.add_argument("--centre", default="0,0")
     p.add_argument("--triangles", type=int, default=150000)
+    p.add_argument("--isoler", type=float, default=0.0,
+                   help="tour : ne garde que les faces à moins de N × le rayon du haut du bâtiment "
+                        "(supprime la dalle de sol et les arbres inventés autour du pied)")
     return p.parse_args(argv)
+
+
+def isoler_fut(ob, facteur):
+    """Garde la colonne du bâtiment haut : axe et rayon mesurés sur la moitié supérieure."""
+    import bmesh
+    me = ob.data
+    zmax = max(v.co.z for v in me.vertices)
+    zmin = min(v.co.z for v in me.vertices)
+    haut = [v.co for v in me.vertices if v.co.z > zmin + 0.5 * (zmax - zmin)]
+    cx = sum(p.x for p in haut) / len(haut)
+    cy = sum(p.y for p in haut) / len(haut)
+    rayon = max(math.hypot(p.x - cx, p.y - cy) for p in haut)
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    loin = [f for f in bm.faces if math.hypot(f.calc_center_median().x - cx, f.calc_center_median().y - cy) > facteur * rayon]
+    bmesh.ops.delete(bm, geom=loin, context="FACES")
+    bm.to_mesh(me)
+    bm.free()
+    me.update()
+    print(f"[caler_monument] isolement : axe ({cx:.3f}, {cy:.3f}), rayon {rayon:.3f}, {len(loin)} faces retirées")
 
 
 def main():
@@ -53,6 +76,8 @@ def main():
             bpy.data.objects.remove(o)
     ob = [o for o in bpy.context.scene.objects if o.type == "MESH"][0]
     me = ob.data
+    if a.isoler > 0:
+        isoler_fut(ob, a.isoler)
     me.transform(Matrix.Rotation(math.radians(a.rotation), 4, "Z"))
     pts = [v.co for v in me.vertices]
     lo = Vector([min(p[i] for p in pts) for i in range(3)])

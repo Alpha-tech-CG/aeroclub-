@@ -230,7 +230,10 @@ pub(crate) fn maj_hd(
             ..default()
         });
         // Le sol reçoit le détail ; `mat` (standard) reste pour les toits.
-        let sol = sols.add(detail.sol(materials.get(&mat).cloned().unwrap_or_default()));
+        // Chunk de ville (densité au centre) : les toits de la photo deviennent de la terre.
+        let base = materials.get(&mat).cloned().unwrap_or_default();
+        let (ce, cn) = ((k.0 as f32 + 0.5) * t, (k.1 as f32 + 0.5) * t);
+        let sol = sols.add(if crate::region::urban_density(cn, ce) > 0.3 { detail.sol_ville(base) } else { detail.sol(base) });
         let e = commands
             .spawn((Mesh3d(meshes.add(maillage_sol(k.0, k.1, t))), MeshMaterial3d(sol), SolHd, NotShadowCaster))
             .id();
@@ -273,7 +276,7 @@ pub(crate) fn maj_hd(
             continue;
         };
         let image = images.add(img);
-        let mat = sols.add(detail.sol(StandardMaterial {
+        let mat = sols.add(detail.sol_ville(StandardMaterial {
             base_color_texture: Some(image.clone()),
             perceptual_roughness: 0.92,
             reflectance: 0.2,

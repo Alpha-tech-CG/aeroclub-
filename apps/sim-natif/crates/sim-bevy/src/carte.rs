@@ -297,6 +297,8 @@ pub(crate) fn maj_progression(career: Option<Res<Career>>, mut carte: ResMut<Car
         return;
     }
     let p = phase_atteinte(&carte.phases, c.xp, &c.completed);
+    // Outil de dev (captures, démonstrations) : `ACADEMIE_PHASE=n` débloque jusqu'à la phase n.
+    let p = std::env::var("ACADEMIE_PHASE").ok().and_then(|v| v.parse::<u8>().ok()).map_or(p, |d| p.max(d));
     if carte.phase != p {
         info!("carte : phase {p} atteinte");
         carte.phase = p;

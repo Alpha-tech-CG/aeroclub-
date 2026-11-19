@@ -56,9 +56,10 @@ fn maillage(pos: Vec<[f32; 3]>, nor: Vec<[f32; 3]>, idx: Vec<u32>) -> Mesh {
         .with_inserted_indices(Indices::U32(idx))
 }
 
-/// Positions (est, nord) des lampadaires le long des voies de classe ≤ 2,
-/// des deux côtés pour les grands axes, d'un côté sinon ; hors aérodrome.
-pub(crate) fn lampadaires(reseau: &Reseau) -> Vec<Vec2> {
+/// Lampadaires le long des voies de classe ≤ 2, des deux côtés pour les grands
+/// axes, d'un côté sinon ; hors aérodrome. Chaque entrée : position (est, nord)
+/// de la lanterne et direction unitaire du mât vers la chaussée.
+pub(crate) fn lampadaires(reseau: &Reseau) -> Vec<(Vec2, Vec2)> {
     let mut out = Vec::new();
     for v in &reseau.voies {
         if v.classe > 2 {
@@ -71,9 +72,12 @@ pub(crate) fn lampadaires(reseau: &Reseau) -> Vec<Vec2> {
             let n = Vec2::new(-d.y, d.x);
             let cotes: &[f32] = if v.classe == 0 { &[-1.0, 1.0] } else { &[1.0] };
             for &k in cotes {
-                let q = p + n * k * if v.classe == 0 { 9.0 } else { 6.0 };
+                // Mât sur le trottoir, 60 cm derrière la bordure (largeurs de
+                // chaussée d'osm_vers_glb.py), lanterne au-dessus de la voie.
+                let mat = [7.3, 5.6, 4.6][v.classe as usize];
+                let q = p + n * k * (mat - CROSSE);
                 if crate::aerodrome::airfield_distance(q.y, q.x) > 30.0 {
-                    out.push(q);
+                    out.push((q, -n * k));
                 }
             }
             s += pas;
@@ -97,10 +101,10 @@ pub(crate) fn setup_eclairage(
     // Lampadaires, regroupés par tuile.
     let mut tuiles: HashMap<(i32, i32), (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<u32>)> = HashMap::new();
     let pts = lampadaires(&reseau);
-    for p in &pts {
+    for (p, _) in &pts {
         let k = ((p.x / TUILE).floor() as i32, (p.y / TUILE).floor() as i32);
         let t = tuiles.entry(k).or_default();
-        let h = terrain_mesh_height(p.y, p.x) + 9.0;
+        let h = sol_trottoir(*p) + 9.0;
         cube(&mut t.0, &mut t.1, &mut t.2, Vec3::new(p.x, h, -p.y), 1.2);
     }
     for (_, (pos, nor, idx)) in tuiles {
@@ -138,7 +142,82 @@ pub(crate) fn setup_eclairage(
         NotShadowReceiver,
     ));
     info!("éclairage public : {} lampadaires", pts.len());
+    commands.insert_resource(MatsAPoser(pts));
     commands.insert_resource(Eclairage { sodium, projecteurs });
+}
+
+/// Pied des lampadaires : sur le trottoir (au-dessus de la chaussée OSM).
+fn sol_trottoir(p: Vec2) -> f32 {
+    crate::world::terrain_height(p.y, p.x) + crate::rues::CHAUSSEE_DESSUS + crate::rues::TROTTOIR_HAUT
+}
+
+/// Lampadaires dont le mât (modèle Blender) reste à poser.
+#[derive(Resource)]
+pub(crate) struct MatsAPoser(Vec<(Vec2, Vec2)>);
+
+/// Distance (m) entre le mât et la lanterne dans `props/ville.glb`.
+const CROSSE: f32 = 1.75;
+
+/// Copie le maillage `src` dans `dst`, tourné de `rot` puis translaté en `t`.
+fn ajouter_instance(dst: &mut (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<u32>), src: &Mesh, rot: Quat, t: Vec3) {
+    use bevy::render::mesh::VertexAttributeValues as V;
+    let (Some(V::Float32x3(p)), Some(V::Float32x3(n))) = (src.attribute(Mesh::ATTRIBUTE_POSITION), src.attribute(Mesh::ATTRIBUTE_NORMAL)) else {
+        return;
+    };
+    let i0 = dst.0.len() as u32;
+    dst.0.extend(p.iter().map(|v| (rot * Vec3::from(*v) + t).to_array()));
+    dst.1.extend(n.iter().map(|v| (rot * Vec3::from(*v)).to_array()));
+    match src.indices() {
+        Some(ix) => dst.2.extend(ix.iter().map(|i| i0 + i as u32)),
+        None => dst.2.extend(i0..i0 + p.len() as u32),
+    }
+}
+
+/// Pose les mâts et lanternes modélisés (un maillage par tuile de 3 km) dès
+/// que `props/ville.glb` est chargé. Visibles de jour comme de nuit.
+pub(crate) fn poser_mats(
+    mut commands: Commands,
+    a_poser: Option<Res<MatsAPoser>>,
+    props: Option<Res<crate::props::PropsVille>>,
+    gltfs: Res<Assets<bevy::gltf::Gltf>>,
+    gltf_meshes: Res<Assets<bevy::gltf::GltfMesh>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    ecl: Option<Res<Eclairage>>,
+) {
+    let (Some(a_poser), Some(props), Some(ecl)) = (a_poser, props, ecl) else { return };
+    if !crate::props::pret(&props, &gltfs) {
+        return;
+    }
+    commands.remove_resource::<MatsAPoser>();
+    let piece = |nom| crate::props::maillage(&props, &gltfs, &gltf_meshes, nom).and_then(|h| meshes.get(&h).cloned());
+    let (Some(mat), Some(lampe)) = (piece("lampadaire.mat"), piece("lampadaire.lampe")) else {
+        warn!("lampadaire absent de props/ville.glb");
+        return;
+    };
+    let galva = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.55, 0.57, 0.58),
+        metallic: 0.8,
+        perceptual_roughness: 0.45,
+        ..default()
+    });
+    let mut tuiles: HashMap<(i32, i32), [(Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<u32>); 2]> = HashMap::new();
+    for (p, d) in &a_poser.0 {
+        let pied = *p - *d * CROSSE;
+        let k = ((pied.x / TUILE).floor() as i32, (pied.y / TUILE).floor() as i32);
+        let t = tuiles.entry(k).or_default();
+        // +X du modèle (crosse) vers la chaussée ; repère Bevy : nord = −Z.
+        let rot = Quat::from_rotation_arc(Vec3::X, Vec3::new(d.x, 0.0, -d.y));
+        let pos = Vec3::new(pied.x, sol_trottoir(pied), -pied.y);
+        ajouter_instance(&mut t[0], &mat, rot, pos);
+        ajouter_instance(&mut t[1], &lampe, rot, pos);
+    }
+    let n = tuiles.len();
+    for (_, [m, l]) in tuiles {
+        commands.spawn((Mesh3d(meshes.add(maillage(m.0, m.1, m.2))), MeshMaterial3d(galva.clone()), Name::new("Mâts")));
+        commands.spawn((Mesh3d(meshes.add(maillage(l.0, l.1, l.2))), MeshMaterial3d(ecl.sodium.clone()), NotShadowCaster, Name::new("Lanternes")));
+    }
+    info!("éclairage public : {} mâts modélisés posés ({n} tuiles)", a_poser.0.len());
 }
 
 /// Allume / éteint l'éclairage public selon l'heure.
@@ -175,7 +254,9 @@ mod tests {
         let r = Reseau::default();
         let l = lampadaires(&r);
         assert!(l.len() > 1000, "{}", l.len());
-        assert!(l.iter().all(|p| crate::aerodrome::airfield_distance(p.y, p.x) > 30.0));
+        assert!(l.iter().all(|(p, _)| crate::aerodrome::airfield_distance(p.y, p.x) > 30.0));
+        // La crosse pointe vers l'axe de la route (lanterne au-dessus de la voie).
+        assert!(l.iter().all(|(_, d)| (d.length() - 1.0).abs() < 1e-3));
     }
 
     #[test]

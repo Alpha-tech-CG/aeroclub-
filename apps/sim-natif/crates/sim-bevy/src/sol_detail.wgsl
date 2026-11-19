@@ -22,6 +22,7 @@
 
 @group(2) @binding(100) var detail_tex: texture_2d<f32>;
 @group(2) @binding(101) var detail_samp: sampler;
+@group(2) @binding(102) var<uniform> params: vec4<f32>;
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
@@ -36,7 +37,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     // Nature du sol d'après la couleur (floue) de l'image : vert → herbe,
     // rouge-brun → terre, peu coloré → asphalte / béton.
-    let c = pbr_input.material.base_color;
+    var c = pbr_input.material.base_color;
+    // Ville : les toits de tôle et de béton clairs de la photo, étalés au sol
+    // sous les maisons modélisées, deviennent de la terre battue / du sable.
+    let lum = dot(c.rgb, vec3(0.3, 0.59, 0.11));
+    let chroma0 = (max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b))) / (max(c.r, max(c.g, c.b)) + 1e-4);
+    // Pas la végétation : un vert franc (g nettement au-dessus de r) reste.
+    // (un gris-vert terne, flou de cour ou de toit, devient de la terre).
+    let vert = smoothstep(1.10, 1.30, c.g / (c.r + 1e-4)) * smoothstep(0.12, 0.25, chroma0);
+    let toit = params.x * (1.0 - smoothstep(0.22, 0.45, chroma0)) * smoothstep(0.07, 0.22, lum) * (1.0 - vert);
+    let sable = mix(vec3(0.42, 0.30, 0.19), vec3(0.50, 0.40, 0.28), moyen) * (0.75 + 0.5 * fin.b);
+    c = vec4(mix(c.rgb, sable, 0.85 * toit), c.a);
     let somme = c.r + c.g + c.b + 1e-4;
     let mx = max(c.r, max(c.g, c.b));
     let mn = min(c.r, min(c.g, c.b));

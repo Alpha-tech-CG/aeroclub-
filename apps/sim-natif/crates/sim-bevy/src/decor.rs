@@ -164,7 +164,7 @@ pub(crate) fn fbm(u: f32, v: f32, base: i32, octaves: u32, seed: u32) -> f32 {
 }
 
 /// Construit une image sRGB répétable avec toute sa chaîne de mipmaps.
-fn make_image(size: u32, f: impl Fn(u32, u32) -> [f32; 3]) -> Image {
+pub(crate) fn make_image(size: u32, f: impl Fn(u32, u32) -> [f32; 3]) -> Image {
     let mut level: Vec<[f32; 3]> = (0..size * size).map(|i| f(i % size, i / size)).collect();
     let to_u8 = |c: f32| (c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
     let mut data = Vec::new();

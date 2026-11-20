@@ -154,7 +154,7 @@ export default async function EleveDashboardPage() {
           ) : (
             <div className="student-flight-card rounded-2xl border border-[#282f38] p-5">
               <p className="font-semibold text-white">Aucun vol à venir</p>
-              <p className="mt-1 text-sm text-slate-400">Choisissez un créneau pour continuer votre entraînement sur Cessna 172.</p>
+              <p className="mt-1 text-sm text-slate-400">Choisissez un créneau pour continuer votre entraînement sur Diam’s PI 01.</p>
               <Link href="/eleve/reservation" className={`${btnPrimary} mt-4`}>
                 <Icon name="calendar-add-bold" /> Réserver un vol
               </Link>

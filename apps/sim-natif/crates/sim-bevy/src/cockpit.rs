@@ -145,6 +145,7 @@ pub(crate) fn setup_cockpit(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     panel: Res<PanelImage>,
+    gps: Res<crate::gps::GpsImage>,
     mut images: ResMut<Assets<Image>>,
 ) {
     // Textures PBR (grain, cuir, moquette…) : voir `materiaux.rs`.
@@ -400,6 +401,8 @@ pub(crate) fn setup_cockpit(
                     NotShadowCaster,
                 ));
             }
+            // GPS « DIAM'S NAV » côté instructeur (devant le siège droit).
+            crate::gps::poser_ecran(p, &mut meshes, &mut materials, &gps);
             // Deux manches : colonne + volant (pivotent avec les ailerons,
             // avancent/reculent avec la profondeur).
             for x in [EYE.x, -EYE.x] {

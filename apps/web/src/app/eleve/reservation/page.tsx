@@ -98,7 +98,7 @@ export default async function ReservationPage({ searchParams }: { searchParams: 
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="mb-1 inline-flex items-center gap-2 text-xs font-semibold text-sky-400">
-            <Icon name="calendar-bold" /> Simulateur Cessna 172 · GPU cloud · Brazzaville
+            <Icon name="calendar-bold" /> Simulateur Diam’s PI 01 · GPU cloud · Brazzaville
           </p>
           <h1 className="text-2xl font-extrabold tracking-tight text-white sm:text-3xl">Réservation de séance de vol</h1>
         </div>
@@ -262,7 +262,7 @@ export default async function ReservationPage({ searchParams }: { searchParams: 
                   ["Date & heure", <span key="d" className="inline-block first-letter:uppercase">{fmtLongDateTime.format(selected.startsAt)}</span>],
                   ["Formule", <span key="f" className="text-sky-400">{selected.slotType?.name ?? "Créneau"}</span>],
                   ["Instructeur", selected.instructor?.name ?? "IA instructeur (solo)"],
-                  ["Aéronef", "Cessna 172 Skyhawk"],
+                  ["Aéronef", "Diam's PI 01"],
                   ["Aérodrome", `FCBB (Maya-Maya) · piste ${selected.runway ?? DEFAULT_RUNWAY}`],
                   ["Météo simulée", weatherLabel(selected.weather)],
                 ].map(([k, v]) => (

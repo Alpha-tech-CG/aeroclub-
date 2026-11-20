@@ -111,6 +111,23 @@ pub(crate) fn runway_start_state() -> fdm::State {
     s
 }
 
+/// Place de l'avion école sur l'aire, devant l'aéroclub (repère piste :
+/// along, lat), nez tourné vers la piste.
+pub(crate) const PARKING_AEROCLUB: (f32, f32) = (-420.0, 590.0);
+
+/// Avion garé devant l'aéroclub, nez vers la piste (départ « roulage et radio »).
+pub(crate) fn parking_aeroclub_state() -> fdm::State {
+    let mut s = fdm::State::on_ground();
+    let (n, e) = rwy_to_ned(PARKING_AEROCLUB.0, PARKING_AEROCLUB.1);
+    s.position.x = n;
+    s.position.y = e;
+    s.position.z -= FIELD_ELEV_M;
+    // Nez vers la piste : direction « lat décroissant » du repère piste.
+    let (dn, de) = rwy_dir_to_ned(0.0, -1.0);
+    s.orientation = Quat::from_rotation_z(de.atan2(dn));
+    s
+}
+
 /// Avion en finale piste 05 : `dist` m avant le seuil, à `height` m au-dessus
 /// de la piste, `speed` m/s.
 pub(crate) fn final_approach_state(dist: f32, height: f32, speed: f32) -> fdm::State {

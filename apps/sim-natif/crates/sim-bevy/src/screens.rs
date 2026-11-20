@@ -486,7 +486,7 @@ fn traiter_actes(
                             .0
                             .get(ecrans.plan.avion)
                             .cloned()
-                            .unwrap_or_else(|| ("Cessna 172 Skyhawk".into(), "C172".into()));
+                            .unwrap_or_else(|| ("Diam's PI 01".into(), "C172".into()));
                         FlightKind::Free { aircraft_code: ac, aircraft_label: al, scenario: label }
                     }
                 };
@@ -506,7 +506,7 @@ fn traiter_actes(
             Act::ChoisirScenario(i) => sel.scenario_idx = i,
             Act::Decoller => {
                 let (aircraft, scenarios, _) = pages::catalog_lists(&backend);
-                let (al, ac) = aircraft.get(sel.aircraft_idx).cloned().unwrap_or_else(|| ("Cessna 172 Skyhawk".into(), "C172".into()));
+                let (al, ac) = aircraft.get(sel.aircraft_idx).cloned().unwrap_or_else(|| ("Diam's PI 01".into(), "C172".into()));
                 let sc = scenarios.get(sel.scenario_idx).cloned().unwrap_or_default();
                 launch.0 = Some(PlannedFlight {
                     day: today_epoch_day(),
@@ -1443,6 +1443,10 @@ fn detail_objectif(k: &ObjKind) -> String {
         ObjKind::Survol { r, .. } => format!("Passer à moins de {r:.0} m du repère"),
         ObjKind::Ils { s } => format!("Axe à ± 1° et plan de 3° à ± 0,6°, pendant {s:.0} s d'affilée"),
         ObjKind::Land(s) => format!("Toucher des roues avec un taux de chute inférieur à {s:.0} ft/min"),
+        ObjKind::MoteurEnMarche => "Master, pompe, mixture plein riche, magnétos BOTH, puis démarreur (touches 5, 8, 4, 2)".into(),
+        ObjKind::Radio(_) => "À la radio : Tab pour parler, F2 pour passer du Sol (121.9) à la Tour (118.7)".into(),
+        ObjKind::PointArret => "Rouler au sol jusqu'au bord de la piste 05, puis s'arrêter avant de s'aligner".into(),
+        ObjKind::Eloignement(m) => format!("Voler à plus de {:.0} km du terrain", m / 1000.0),
     }
 }
 
@@ -1939,7 +1943,7 @@ fn page_parametres(c: &mut ChildBuilder, f: &Fonts, d: &Donnees) {
     reglage(
         c,
         "Pilote",
-        "Ton personnage, du trajet entre la maison et l'aéroclub jusqu'à l'avion.",
+        "Ton personnage, pendant la visite prévol autour de l'avion.",
         if d.career.pilote_femme { "Femme" } else { "Homme" },
         Act::BasculerPilote,
     );

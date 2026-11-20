@@ -17,7 +17,7 @@ export default function AuthShell({ kicker, title, subtitle, children }: { kicke
             <ul className="space-y-2 text-sm text-slate-200">
               {[
                 ["book-2-bold", "Théorie PPL(A) et QCM, même en 3G"],
-                ["plain-bold", "Cessna 172 streamé depuis nos serveurs GPU"],
+                ["plain-bold", "Diam's PI 01 streamé depuis nos serveurs GPU"],
                 ["magic-stick-3-bold", "IA instructeur et débriefing après chaque vol"],
               ].map(([icon, text]) => (
                 <li key={text} className="flex items-center gap-2.5">

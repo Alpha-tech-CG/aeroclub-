@@ -341,7 +341,7 @@ pub(crate) fn etiquettes() -> Vec<Etiquette> {
         12.0,
         Y_MISSED + 8.0,
         format!(
-            "APPROCHE INTERROMPUE : monter dans l'axe {:03.0}° jusqu'à 1600', virer à GAUCHE\nvers BZ en montée vers 3500' ; attente sur BZ (rapprochement {:03.0}°, virages à gauche).\nCalage : hPa · Altitude de transition : 4000' · Niveau de transition : par l'ATC.\nVitesses : approche initiale 100 kt max · finale 70 kt (C172) · TCH {:.0}'.",
+            "APPROCHE INTERROMPUE : monter dans l'axe {:03.0}° jusqu'à 1600', virer à GAUCHE\nvers BZ en montée vers 3500' ; attente sur BZ (rapprochement {:03.0}°, virages à gauche).\nCalage : hPa · Altitude de transition : 4000' · Niveau de transition : par l'ATC.\nVitesses : approche initiale 100 kt max · finale 70 kt (PI 01) · TCH {:.0}'.",
             axe_final(),
             (axe_final() + 180.0) % 360.0,
             tch_ft()

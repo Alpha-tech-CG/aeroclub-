@@ -363,6 +363,14 @@ pub(crate) enum ObjKind {
     Survol { lat: f64, lon: f64, r: f32 },
     /// ILS 05 : établi (axe à ± 1°, plan de 3° à ± 0,6°) pendant `s` secondes d'affilée.
     Ils { s: f32 },
+    /// Moteur démarré (mise en route depuis l'avion froid).
+    MoteurEnMarche,
+    /// Clairance(s) radio obtenue(s) : bits de `radio::clairance`.
+    Radio(u16),
+    /// Rouler jusqu'au point d'arrêt de la piste (au sol, près de la piste).
+    PointArret,
+    /// S'éloigner du terrain à plus de `m` mètres (sortie de zone).
+    Eloignement(f32),
     /// Se poser avec un taux de chute sous le seuil (ft/min). Termine la mission.
     Land(f32),
 }
@@ -372,6 +380,7 @@ impl ObjKind {
     fn poids(self) -> u32 {
         match self {
             ObjKind::Takeoff | ObjKind::Altitude(_) | ObjKind::Heading(..) => 10,
+            ObjKind::MoteurEnMarche | ObjKind::Radio(_) | ObjKind::PointArret | ObjKind::Eloignement(_) => 10,
             ObjKind::Land(_) => 35,
             _ => 20,
         }
@@ -406,6 +415,9 @@ pub(crate) struct Mission {
     pub(crate) depart_finale: Option<(f32, f32, f32)>,
     /// Panne moteur déclenchée quand cet objectif devient l'exercice en cours.
     pub(crate) panne_a: Option<usize>,
+    /// Départ au parking de l'aéroclub (roulage jusqu'à la piste) au lieu
+    /// d'être aligné sur la piste.
+    pub(crate) depart_parking: bool,
 }
 
 fn obj(label: &str, kind: ObjKind) -> Objective {
@@ -429,7 +441,7 @@ fn mission(
         phase: phase.into(),
         title: title.into(),
         aircraft_code: "C172".into(),
-        aircraft_label: "Cessna 172 Skyhawk".into(),
+        aircraft_label: "Diam's PI 01".into(),
         brief: brief.into(),
         theory: theory.into(),
         cours: cours.iter().map(|c| c.to_string()).collect(),
@@ -439,6 +451,7 @@ fn mission(
         vent: None,
         depart_finale: None,
         panne_a: None,
+        depart_parking: false,
     }
 }
 
@@ -446,6 +459,7 @@ fn mission(
 /// en pratique les leçons qui le précèdent dans le programme théorique.
 /// Altitudes à l'altimètre (QNH) ; Maya-Maya est à 1 048 ft.
 pub(crate) fn missions() -> Vec<Mission> {
+    use crate::radio::clairance as rc;
     use ObjKind::*;
     let decoller = || obj("Décoller", Takeoff);
     vec![
@@ -569,6 +583,31 @@ pub(crate) fn missions() -> Vec<Mission> {
             450,
             270,
         ),
+        {
+            let mut m = mission(
+                "vol-tour",
+                "Circuit",
+                "Vol complet avec la Tour : mise en route, roulage, circuit",
+                "Cette fois, tu fais tout comme un vrai pilote. Tu pars du parking de l'aéroclub, avion froid :                  mets en route (master, pompe, mixture, magnétos, démarreur). Appelle le Sol sur 121.9 pour                  demander le roulage (Tab), roule jusqu'au point d'arrêt de la 05, passe sur la Tour 118.7 (F2)                  et annonce-toi prêt au départ. Ne décolle qu'après « autorisé décollage ». En l'air, annonce                  ta vent arrière, puis ta finale, et pose-toi seulement une fois « autorisé atterrissage » reçu.",
+                "Radiotéléphonie",
+                &["sys-moteur", "comm-radio", "pil-aerodrome"],
+                vec![
+                    obj("Mettre le moteur en route", MoteurEnMarche),
+                    obj("Obtenir le roulage du Sol (121.9)", Radio(rc::ROULAGE)),
+                    obj("Rouler jusqu'au point d'arrêt piste 05", PointArret),
+                    obj("Obtenir l'autorisation de décoller (Tour 118.7)", Radio(rc::DECOLLAGE)),
+                    decoller(),
+                    obj("Monter à 2 000 ft (circuit)", Altitude(2000.0)),
+                    obj("Annoncer la vent arrière à la Tour", Radio(rc::VENT_ARRIERE)),
+                    obj("Obtenir l'autorisation d'atterrir (en finale)", Radio(rc::ATTERRISSAGE)),
+                    obj("Se poser (< 400 ft/min)", Land(400.0)),
+                ],
+                520,
+                300,
+            );
+            m.depart_parking = true;
+            m
+        },
         mission(
             "remise-gaz",
             "Circuit",
@@ -609,6 +648,27 @@ pub(crate) fn missions() -> Vec<Mission> {
             ],
             550,
             320,
+        ),
+        mission(
+            "sortie-zone",
+            "Navigation",
+            "Sortie et retour de zone avec la Tour",
+            "Un vrai vol local : tu quittes la zone de Maya-Maya, tu vas te promener, puis tu reviens en              t'annonçant. Demande le départ à la Tour, monte à 2 500 ft, éloigne-toi à plus de 8 km et              annonce ta sortie de zone (Tab). Pour rentrer, rappelle la Tour AVANT d'entrer dans la zone :              position, altitude, intentions. Elle te fera intégrer la vent arrière : annonce-la, puis ta finale.",
+            "L'espace aérien",
+            &["pil-espace", "comm-radio", "nav-methodes"],
+            vec![
+                obj("Obtenir l'autorisation de décoller", Radio(rc::DECOLLAGE)),
+                decoller(),
+                obj("Monter à 2 500 ft", Altitude(2500.0)),
+                obj("S'éloigner à plus de 8 km du terrain", Eloignement(8_000.0)),
+                obj("Annoncer la sortie de zone", Radio(rc::SORTIE_ZONE)),
+                obj("Rappeler la Tour pour rentrer", Radio(rc::RETOUR)),
+                obj("Annoncer la vent arrière", Radio(rc::VENT_ARRIERE)),
+                obj("Obtenir l'autorisation d'atterrir", Radio(rc::ATTERRISSAGE)),
+                obj("Se poser (< 450 ft/min)", Land(450.0)),
+            ],
+            580,
+            340,
         ),
         {
             let mut m = mission(
@@ -654,13 +714,31 @@ pub(crate) fn missions() -> Vec<Mission> {
             m
         },
         // ----- Phase 4 : situations anormales et test --------------------------
+        mission(
+            "performances",
+            "Situations anormales",
+            "Performances : pente max, vitesse max de montée, croisière",
+            "Deux montées à connaître par cœur. À Vx, 62 kt, l'avion monte le plus RAIDE : c'est la vitesse              pour passer un obstacle. À Vy, 74 kt, il monte le plus VITE : c'est la montée normale. Compare              le vario des deux. Puis mets-toi en croisière : palier, puissance réduite, avion compensé.",
+            "Les performances",
+            &["av-performances", "av-centrage"],
+            vec![
+                decoller(),
+                obj("Montée à Vx 62 kt (± 4 kt) pendant 20 s", Montee { kt: 62.0, tol: 4.0, s: 20.0 }),
+                obj("Montée à Vy 74 kt (± 4 kt) pendant 20 s", Montee { kt: 74.0, tol: 4.0, s: 20.0 }),
+                obj("Monter à 4 500 ft", Altitude(4500.0)),
+                obj("Croisière en palier à 4 500 ft (± 100 ft) pendant 40 s", Palier { alt: 4500.0, tol: 100.0, s: 40.0 }),
+                obj("Se poser (< 450 ft/min)", Land(450.0)),
+            ],
+            600,
+            350,
+        ),
         {
             let mut m = mission(
                 "panne-moteur",
                 "Situations anormales",
                 "Panne moteur en vol",
                 "À 1 500 ft sol, l'instructeur coupe le moteur. Réflexe : tenir la vitesse de meilleure \
-                 finesse, 68 kt, choisir un terrain dans le vent, faire la check-list de panne, puis se \
+                 finesse, 68 kt, choisir un terrain dans le vent, faire la check-list de panne, lancer le MAYDAY (Tab), puis se \
                  poser, sur la piste si elle est à portée, sinon dans un champ dégagé.",
                 "Pannes et atterrissages d'urgence",
                 &["av-moteur-reduit", "av-urgences"],
@@ -668,6 +746,7 @@ pub(crate) fn missions() -> Vec<Mission> {
                     decoller(),
                     obj("Monter à 2 600 ft (≈ 1 500 ft sol)", Altitude(2600.0)),
                     obj("Plané à 68 kt (± 5 kt) pendant 20 s", Plane { kt: 68.0, tol: 5.0, s: 20.0 }),
+                    obj("Lancer le MAYDAY à la Tour (Tab)", Radio(rc::MAYDAY)),
                     obj("Atterrissage forcé (< 600 ft/min)", Land(600.0)),
                 ],
                 650,
@@ -762,6 +841,9 @@ pub(crate) struct Mesure {
     pub(crate) est: f32,
     pub(crate) alt_m: f32,
     pub(crate) air_secs: f32,
+    pub(crate) moteur: bool,
+    /// Clairances radio obtenues (bits de `radio::clairance`).
+    pub(crate) radio: u16,
 }
 
 /// Chrono d'un exercice « tenu d'affilée » : avance si `ok`, repart à zéro sinon.
@@ -846,6 +928,13 @@ pub(crate) fn evaluer(kind: ObjKind, su: &mut Suivi, me: &Mesure, dt: f32) -> bo
             let ok = vol && a.to_td > 300.0 && axe.abs() <= 1.0 && (a.slope_deg - 3.0).abs() <= 0.6;
             tenir(su, ok, dt, s)
         }
+        ObjKind::MoteurEnMarche => me.moteur,
+        ObjKind::Radio(bits) => me.radio & bits == bits,
+        ObjKind::PointArret => {
+            let (along, lat) = crate::aerodrome::ned_to_rwy(me.nord, me.est);
+            me.au_sol && lat.abs() < 130.0 && along.abs() < crate::aerodrome::RWY_LEN / 2.0 + 60.0
+        }
+        ObjKind::Eloignement(m) => vol && crate::aerodrome::airfield_distance(me.nord, me.est) > m,
         ObjKind::Land(_) => false, // évalué au toucher des roues
     }
 }
@@ -977,9 +1066,12 @@ fn launch_requested_flight(
     mut prevol: ResMut<crate::prevol::Prevol>,
     mut av: ResMut<crate::instruments::Avionique>,
     mut route: ResMut<crate::plan_vol::RouteActive>,
+    mut radio: ResMut<crate::radio::Radio>,
 ) {
     let Some(p) = req.0.take() else { return };
     career.cancel_flight(&p);
+    // Nouveau vol : fréquences et clairances remises à zéro.
+    radio.nouveau_vol();
 
     let mut mission_lancee = None;
     let (code, label) = match &p.kind {
@@ -1040,7 +1132,13 @@ fn launch_requested_flight(
     }
 
     // Nouveau vol propre, au sol, à l'heure prévue.
-    sim.0 = Simulation::new(crate::fleet::aircraft(&code), crate::aerodrome::runway_start_state()).with_weather(meteo);
+    // Départ aligné sur la piste, ou au parking de l'aéroclub (vols « roulage et radio »).
+    let depart = if mission_lancee.as_ref().is_some_and(|m| m.depart_parking) {
+        crate::aerodrome::parking_aeroclub_state()
+    } else {
+        crate::aerodrome::runway_start_state()
+    };
+    sim.0 = Simulation::new(crate::fleet::aircraft(&code), depart).with_weather(meteo);
     // Plan de vol déposé : carburant embarqué et masse (instructeur à bord en mission).
     if let Some(pv) = &p.plan {
         crate::plan_vol::appliquer(pv, &mut sim.0, p.is_mission());
@@ -1107,6 +1205,7 @@ fn track_mission(
     mut am: ResMut<ActiveMission>,
     mut career: ResMut<Career>,
     mut next: ResMut<NextState<AppState>>,
+    radio: Res<crate::radio::Radio>,
 ) {
     if !am.active || am.finished || am.idx.is_none() {
         return;
@@ -1135,6 +1234,8 @@ fn track_mission(
         est: sim.0.state.position.y,
         alt_m,
         air_secs: am.air_secs,
+        moteur: sim.0.engine_running,
+        radio: radio.obtenues,
     };
 
     // Exercices dans l'ordre : seul l'exercice en cours est évalué.
@@ -1145,7 +1246,7 @@ fn track_mission(
             if m.panne_a == Some(i) && !am.panne_faite {
                 am.panne_faite = true;
                 sim.0.fail_engine();
-                ins.annoncer("Panne moteur ! Tiens soixante-huit nœuds, choisis un terrain, check-list de panne.");
+                ins.annoncer("Panne moteur ! Tiens soixante-huit nœuds, choisis un terrain, check-list de panne, puis MAYDAY à la radio.");
             } else if i > 0 && !matches!(m.objectives[i].kind, ObjKind::Land(_)) {
                 ins.annoncer(&format!("Exercice suivant : {}.", m.objectives[i].label));
             }

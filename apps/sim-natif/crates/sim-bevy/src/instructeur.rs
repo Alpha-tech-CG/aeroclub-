@@ -130,6 +130,10 @@ pub(crate) enum Correction {
     Survitesse,
     Volets,
     TauxDeChute,
+    /// Décollage sans l'autorisation de la Tour (relevé par `radio.rs`).
+    RadioDecollage,
+    /// Atterrissage sans l'autorisation de la Tour (relevé par `radio.rs`).
+    RadioAtterrissage,
 }
 
 impl Correction {
@@ -142,6 +146,8 @@ impl Correction {
             Correction::Survitesse => "Trop vite : réduis la puissance.",
             Correction::Volets => "Volets sortis trop vite : ralentis ou rentre-les.",
             Correction::TauxDeChute => "Taux de chute trop fort près du sol : remets un peu de puissance.",
+            Correction::RadioDecollage => "Tu as décollé sans l'autorisation de la Tour ! Toujours attendre « autorisé décollage ».",
+            Correction::RadioAtterrissage => "Tu t'es posé sans l'autorisation de la Tour : annonce-toi en finale et attends « autorisé atterrissage ».",
         }
     }
 
@@ -155,6 +161,8 @@ impl Correction {
             Correction::Survitesse => "survitesse",
             Correction::Volets => "volets au-delà de leur vitesse limite",
             Correction::TauxDeChute => "taux de chute trop fort près du sol",
+            Correction::RadioDecollage => "décollage sans autorisation de la Tour",
+            Correction::RadioAtterrissage => "atterrissage sans autorisation de la Tour",
         }
     }
 }

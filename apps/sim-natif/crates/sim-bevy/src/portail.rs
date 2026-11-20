@@ -713,7 +713,7 @@ fn enter_accueil(mut commands: Commands, fonts: Res<UiFonts>, art: Res<PortalArt
         })
         .with_children(|row| {
             for (value, label) in [
-                ("3 avions", "Cessna 172 · PA-28 · DA40"),
+                ("1 avion maison", "Diam's PI 01"),
                 ("6 DDL", "Modèle de vol physique, testé"),
                 ("Quiz 70 %", "Seuil de validation de chaque leçon"),
                 ("Piste 23", "FCBB · Brazzaville Maya-Maya"),
@@ -837,7 +837,7 @@ fn auth_shell(
                     .with_children(|ul| {
                         for item in [
                             "Cours théoriques et quiz, même hors ligne",
-                            "Cessna 172, PA-28 et DA40 au modèle de vol 6 DDL",
+                            "Diam's PI 01, notre avion école, au modèle de vol 6 DDL",
                             "Carnet de vol et progression enregistrés",
                         ] {
                             ul.spawn(Node { align_items: AlignItems::Center, column_gap: Val::Px(10.0), ..default() })

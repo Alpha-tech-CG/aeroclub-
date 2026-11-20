@@ -14,12 +14,17 @@ use std::sync::OnceLock;
 use bevy::log::{info, warn};
 use fdm::{Aircraft, AircraftDef};
 
+/// Flotte de l'Académie : uniquement les avions de la marque maison Diam's
+/// (aucune licence de constructeur à payer). Le code interne « C172 » est
+/// gardé pour la compatibilité des carrières enregistrées.
 const EMBARQUES: &[(&str, &str)] = &[
     ("C172", include_str!("../../../assets/aircraft/C172/avion.toml")),
-    ("PA28", include_str!("../../../assets/aircraft/PA28/avion.toml")),
-    ("DA40", include_str!("../../../assets/aircraft/DA40/avion.toml")),
-    ("C421", include_str!("../../../assets/aircraft/C421/avion.toml")),
 ];
+
+/// Avions de constructeurs tiers (noms déposés, modèle 3D sous licence) :
+/// gardés dans le dépôt pour les tests du moteur de vol, mais jamais proposés
+/// au joueur.
+const HORS_FLOTTE: &[&str] = &["PA28", "DA40", "C421"];
 
 static FLOTTE: OnceLock<Vec<AircraftDef>> = OnceLock::new();
 
@@ -80,7 +85,11 @@ pub(crate) fn aircraft(code: &str) -> Aircraft {
 
 /// (nom affiché, code) de chaque avion, pour les listes de choix.
 pub(crate) fn liste() -> Vec<(String, String)> {
-    flotte().iter().map(|d| (d.nom.clone(), d.code.clone())).collect()
+    flotte()
+        .iter()
+        .filter(|d| !HORS_FLOTTE.iter().any(|c| d.code.eq_ignore_ascii_case(c)))
+        .map(|d| (d.nom.clone(), d.code.clone()))
+        .collect()
 }
 
 // ---------------------------------------------------------------------------

@@ -292,7 +292,7 @@ pub(crate) fn contenu(c: &mut ChildBuilder, f: &Fonts, art: &DashArt, portrait: 
         ))
         .with_children(|a| {
             icon(a, art.img("icon_plane"), 92.0, GOLD);
-            text(a, "Cessna 172 S", f.b(19.0), BLANC);
+            text(a, "Diam's PI 01", f.b(19.0), BLANC);
             text(a, "TN-APV · FCBB", f.m(15.0), Color::srgb(0.66, 0.72, 0.84));
         });
         // Progression.
@@ -323,7 +323,7 @@ pub(crate) fn contenu(c: &mut ChildBuilder, f: &Fonts, art: &DashArt, portrait: 
                 tuile(r, f, art.img("icon_route"), "Vol encadré", None, Some(Dyn::Missions), DashAction::Go(AppState::Mission), false);
             });
             g.spawn(Node { column_gap: Val::Px(12.0), ..default() }).with_children(|r| {
-                tuile(r, f, art.img("icon_star"), "Vol libre", Some("C172 · Maya-Maya"), None, DashAction::Go(AppState::Selection), false);
+                tuile(r, f, art.img("icon_star"), "Vol libre", Some("PI 01 · Maya-Maya"), None, DashAction::Go(AppState::Selection), false);
                 tuile(r, f, art.img("icon_calendar"), "Planifier", Some("un vol"), None, DashAction::Go(AppState::Planner), true);
             });
         });

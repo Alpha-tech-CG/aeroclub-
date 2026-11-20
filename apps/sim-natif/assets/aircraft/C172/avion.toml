@@ -1,11 +1,12 @@
-# Cessna 172 Skyhawk — Monomoteur école de référence : stable, tolérant, aile haute.
+# Diam's PI 01 — Monomoteur école de la marque Diam's : stable, tolérant, aile haute.
+# (Dossier « C172 » gardé pour la compatibilité des carrières enregistrées.)
 # Format : voir crates/fdm/src/fichier.rs. Unités SI (kg, m, m², N, m/s, rad).
 # Valeurs approchées, réglées pour un vol crédible (pas des données constructeur).
 # Ajouter un avion = copier ce dossier, changer le code et les valeurs : aucune ligne de Rust.
 
 [identite]
 code = "C172"
-nom = "Cessna 172 Skyhawk"
+nom = "Diam's PI 01"
 
 [masse]
 masse_kg = 1013.0          # masse à vide + équipage, sans carburant (+ pleins = 1 158 kg, masse max)

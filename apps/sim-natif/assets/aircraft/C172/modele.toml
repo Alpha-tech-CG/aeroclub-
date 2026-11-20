@@ -1,4 +1,4 @@
-# Apparence du C172 : modèle « HD » de l'Académie, généré par
+# Apparence du Diam's PI 01 : modèle « HD » de l'Académie, généré par
 # tools/blender/c172/assembler.py (une pièce par module), aux cotes du C172
 # relevées sur un plan 3 vues à l'échelle et recoupées avec les cotes
 # publiques du C172S. Livrée tout blanc, immatriculée TN-2742.
@@ -8,7 +8,7 @@ echelle = 1.0
 rotation_deg = [0.0, 0.0, 0.0]    # déjà nez vers −Z
 decalage_m = [0.0, 0.0, 0.0]      # origine au centre de gravité, roues à 1,5 m dessous
 distribuable = true
-credit = "Cessna 172 : modèle de l'Académie (tools/blender/c172/)"
+credit = "Diam's PI 01 : modèle maison (tools/blender/c172/)"
 
 [feux]                            # positions dans le repère avion du jeu (m)
 gauche = [-5.49, 0.502, -0.162]

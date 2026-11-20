@@ -54,6 +54,11 @@ struct Slide {
 // Illustrations du tableau (une image par diapo) : catalogue, dessins, étiquettes.
 mod illus;
 use illus::{Ali, Anim};
+// Explications parlées longues (ce que raconte l'instructeur), par diapo.
+mod explications;
+mod expl_p3;
+mod expl_p4;
+mod expl_p57;
 
 /// Taille d'affichage de l'illustration sur le tableau (px d'interface).
 const IMG_W: f32 = 540.0;
@@ -327,7 +332,7 @@ fn slides_radio() -> Vec<Slide> {
         ),
         diapo(
             "Indicatifs d'appel",
-            &["Avion : type + immatriculation (Cessna F-GXYZ)", "1er appel complet ; ensuite l'ATC peut abréger (F-YZ)", "N'abrège ton indicatif qu'après l'ATC", "Station : lieu + organisme (Brazzaville Tour)"],
+            &["Avion : type + immatriculation (Diam's TN-2742)", "1er appel complet ; ensuite l'ATC peut abréger (TN-42)", "N'abrège ton indicatif qu'après l'ATC", "Station : lieu + organisme (Brazzaville Tour)"],
             "Ton indicatif, c'est le type et l'immatriculation de l'avion. Au premier appel tu le donnes en entier ; ensuite la tour peut l'abréger, et tu la suis. L'indicatif de la station, c'est le lieu suivi de l'organisme.",
         ),
         diapo(
@@ -357,7 +362,7 @@ fn slides_radio() -> Vec<Slide> {
         ),
         diapo(
             "Exemple : au départ",
-            &["Sol : « Brazzaville Sol, F-GXYZ, Cessna 172, parking, demande roulage »", "Collationne la clairance de roulage", "Tour : « Brazzaville Tour, F-GXYZ, prêt au décollage 05 »", "Change de fréquence seulement sur instruction"],
+            &["Sol : « Brazzaville Sol, TN-2742, Diam's PI 01, parking aéroclub, demande roulage »", "Collationne la clairance de roulage", "Tour : « Brazzaville Tour, TN-2742, prêt au départ 05 »", "Change de fréquence seulement sur instruction"],
             "Au départ, tu contactes le Sol pour le roulage, tu collationnes, puis la Tour pour le décollage en piste 05. Tu quittes la fréquence seulement quand on te le demande.",
         ),
         diapo(
@@ -2070,6 +2075,14 @@ fn entrer(
         }),
         None => construire_slides("Cours", "THÉORIE", "Choisis une leçon dans la formation pour la suivre en salle."),
     };
+    // Explication longue et fluide à la place de la narration courte.
+    if let Some(l) = lecon {
+        for s in slides.iter_mut() {
+            if let Some(e) = explications::explication(&l.code, &s.titre) {
+                s.narration = e.to_string();
+            }
+        }
+    }
     // Une image par diapo pour les leçons illustrées (les animations déjà posées restent).
     if let Some(images_lecon) = lecon.and_then(|l| illus::illustrations(&l.code)) {
         for (s, a) in slides.iter_mut().zip(images_lecon) {
@@ -2268,11 +2281,12 @@ fn maj_cours(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, mut cours: ResMut
         cours.idx = cours.idx.saturating_sub(1);
         cours.t = 0.0;
     }
-    // Avance automatique au fil de la narration.
-    if cours.lecture && cours.idx + 1 < n {
+    // Avance automatique au fil de la narration (le temps avance aussi sur la
+    // dernière diapo : il règle les sous-titres phrase par phrase).
+    if cours.lecture {
         cours.t += time.delta_secs();
         let fin = cours.slide().map(duree).unwrap_or(5.0);
-        if cours.t >= fin {
+        if cours.t >= fin && cours.idx + 1 < n {
             cours.idx += 1;
             cours.t = 0.0;
         }
@@ -2316,11 +2330,50 @@ fn maj_ui(
             t.0 = compteur.clone();
         }
     }
+    // Sous-titre : la phrase en cours de lecture, pas tout le paragraphe.
+    let phrase = phrase_courante(&s.narration, cours.t);
     for mut t in q.p3().iter_mut() {
-        if t.0 != s.narration {
-            t.0 = s.narration.clone();
+        if t.0 != phrase {
+            t.0 = phrase.to_string();
         }
     }
+}
+
+/// Phrases d'une narration (coupées après « . », « ! », « ? », « : » suivi d'une majuscule).
+fn phrases(n: &str) -> Vec<&str> {
+    let mut v = Vec::new();
+    let mut debut = 0;
+    let b: Vec<(usize, char)> = n.char_indices().collect();
+    for k in 0..b.len() {
+        let (i, ch) = b[k];
+        if matches!(ch, '.' | '!' | '?') && b.get(k + 1).is_some_and(|(_, c)| *c == ' ') {
+            let fin = i + ch.len_utf8();
+            let p = n[debut..fin].trim();
+            if !p.is_empty() {
+                v.push(p);
+            }
+            debut = fin;
+        }
+    }
+    let reste = n[debut..].trim();
+    if !reste.is_empty() {
+        v.push(reste);
+    }
+    v
+}
+
+/// Phrase prononcée `t` secondes après le début de la narration (même débit
+/// que `duree` : ~0,37 s par mot).
+fn phrase_courante(n: &str, t: f32) -> &str {
+    let ps = phrases(n);
+    let mut fin = 0.0;
+    for p in &ps {
+        fin += p.split_whitespace().count() as f32 * 0.37;
+        if t < fin {
+            return p;
+        }
+    }
+    ps.last().copied().unwrap_or("")
 }
 
 /// Place la caméra au fond de la salle, en léger surplomb, vers le tableau.
@@ -2721,6 +2774,31 @@ fn animer(time: Res<Time>, mut q: Query<&mut Transform, With<Pointeur>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explications_sur_de_vraies_diapos() {
+        let toutes = explications::toutes();
+        // Chaque leçon écrite à la main a ses explications, sur chaque diapo.
+        for code in ["aero-portance", "comm-radio", "nav-cartes", "meteo-info", "av-securite", "fh-performances"] {
+            let n = slides_lecon(code).map_or(0, |s| s.len());
+            assert_eq!(toutes.iter().filter(|(c, _, _)| *c == code).count(), n, "{code} : diapos sans explication");
+        }
+        for (code, titre, texte) in toutes {
+            let s = slides_lecon(code).unwrap_or_else(|| panic!("leçon inconnue : {code}"));
+            assert!(s.iter().any(|d| d.titre == *titre), "{code} : pas de diapo « {titre} »");
+            // De vraies explications : nettement plus longues que les puces.
+            assert!(texte.split_whitespace().count() >= 60, "{code} / {titre} : explication trop courte");
+        }
+    }
+
+    #[test]
+    fn sous_titres_phrase_par_phrase() {
+        let n = "Première phrase ici. Deuxième phrase un peu plus longue ! Et la fin";
+        assert_eq!(phrases(n).len(), 3);
+        assert_eq!(phrase_courante(n, 0.0), "Première phrase ici.");
+        assert_eq!(phrase_courante(n, 2.0), "Deuxième phrase un peu plus longue !");
+        assert_eq!(phrase_courante(n, 99.0), "Et la fin");
+    }
 
     #[test]
     fn slides_construites() {

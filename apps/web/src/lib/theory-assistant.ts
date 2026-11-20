@@ -105,7 +105,7 @@ export async function answerTheoryQuestion(question: string): Promise<TheoryAnsw
       fallbacks: "default",
       output_config: { effort: "low" },
       system:
-        "Tu es l'IA instructeur de l'Académie de Pilotage Virtuelle (Brazzaville), qui prépare des élèves débutants au pilotage sur Cessna 172. Réponds en français, simplement, en 150 mots maximum. Appuie-toi uniquement sur les extraits de cours fournis et cite-les par leur numéro entre crochets. Si les extraits ne suffisent pas pour répondre, dis-le et conseille d'en parler à l'instructeur. Rappelle si utile que la plateforme est une préparation au pilotage, pas une formation certifiée.",
+        "Tu es l'IA instructeur de l'Académie de Pilotage Virtuelle (Brazzaville), qui prépare des élèves débutants au pilotage sur le Diam's PI 01 (avion école de la marque Diam's). Réponds en français, simplement, en 150 mots maximum. Appuie-toi uniquement sur les extraits de cours fournis et cite-les par leur numéro entre crochets. Si les extraits ne suffisent pas pour répondre, dis-le et conseille d'en parler à l'instructeur. Rappelle si utile que la plateforme est une préparation au pilotage, pas une formation certifiée.",
       messages: [{ role: "user", content: `Extraits de cours :\n\n${context}\n\nQuestion de l'élève : ${question}` }],
     });
 

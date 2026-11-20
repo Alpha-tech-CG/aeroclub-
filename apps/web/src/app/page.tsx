@@ -14,7 +14,7 @@ const FEATURES: Array<{ icon: IconName; title: string; text: string; tone: strin
   {
     icon: "plain-bold",
     title: "Simulateur streamé",
-    text: "Entraînez-vous dans un Cessna 172 depuis votre navigateur.",
+    text: "Entraînez-vous dans un Diam's PI 01 depuis votre navigateur.",
     tone: "border-teal-400/20 bg-teal-400/10 text-teal-300",
   },
   {

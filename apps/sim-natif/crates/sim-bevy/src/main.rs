@@ -73,6 +73,8 @@ mod carte_vol;
 mod carte_approche;
 mod profil_vertical;
 mod rejeu;
+mod gps;
+mod radio;
 mod salle_cours;
 mod materiaux;
 mod sol_detail;
@@ -193,6 +195,8 @@ fn main() {
         .add_plugins(carte_approche::CarteApprochePlugin)
         .add_plugins(profil_vertical::ProfilVerticalPlugin)
         .add_plugins(rejeu::RejeuPlugin)
+        .add_plugins(gps::GpsPlugin)
+        .add_plugins(radio::RadioPlugin)
         .add_plugins(salle_cours::SalleCoursPlugin)
         .add_plugins(render::RenderPlugin)
         .add_audio_source::<EngineAudio>()

@@ -744,11 +744,11 @@ fn demarrer_au_vol(
         return;
     }
     let dev = std::env::var("ACADEMIE_TRAJET").ok();
+    // Le trajet en ville est mis de côté (demande du 2026-11-20 : on garde le
+    // vol). Il ne se lance plus qu'avec `ACADEMIE_TRAJET=aller|retour`.
     let sens = match dev.as_deref() {
         Some("retour") => Sens::Retour,
         Some(_) => Sens::Aller,
-        // En carrière : avant chaque vol au sol (visite prévol prévue).
-        None if prevol.actif => Sens::Aller,
         None => return,
     };
     // (Démarrage direct en vol : le relevé n'est pas encore chargé, on le lit.)

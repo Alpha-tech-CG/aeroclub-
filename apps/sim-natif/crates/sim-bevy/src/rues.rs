@@ -89,7 +89,8 @@ pub(crate) fn texturer_rues(
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     for (e, nom, mut mat, mesh) in &mut q {
-        commands.entity(e).insert(RueFaite);
+        // `try_insert` : la tuile peut avoir été déchargée entre-temps (même image).
+        commands.entity(e).try_insert(RueFaite);
         if let Some(h) = materiau_rue(&nom.0, &tex, &mut cache, &mut materials) {
             mat.0 = h;
             // Dessus des chaussées et trottoirs : normales verticales. Les quads

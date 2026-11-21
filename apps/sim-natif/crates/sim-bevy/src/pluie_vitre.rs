@@ -116,7 +116,7 @@ fn maj_pluie(
     mut mats: ResMut<Assets<MatPluie>>,
     mut intensite: Local<f32>,
 ) {
-    let pleut = meteo.ciel.reglages().pluie || std::env::var("ACADEMIE_PLUIE_VITRE").is_ok();
+    let pleut = meteo.reglages().pluie || std::env::var("ACADEMIE_PLUIE_VITRE").is_ok();
     // L'eau arrive et s'en va progressivement (essuyée par le vent après l'averse).
     let cible = if pleut { 1.0 } else { 0.0 };
     let dt = time.delta_secs();

@@ -13,6 +13,10 @@ struct Ciel {
     params: vec4<f32>,
     // Teinte de la lumière du soleil (transmission) pour le blanchiment.
     teinte: vec4<f32>,
+    // Brume de l'horizon (même formule que la brume de Bevy) : base + exposant,
+    // lobe côté soleil.
+    brume_base: vec4<f32>,
+    brume_lobe: vec4<f32>,
 }
 
 @group(2) @binding(0) var<uniform> ciel: Ciel;
@@ -102,10 +106,13 @@ fn etoiles(d: vec3<f32>, t: f32) -> vec3<f32> {
     let centre = cellule + vec3<f32>(hash3(cellule + 1.3), hash3(cellule + 2.7), hash3(cellule + 4.1));
     let dist = length(g - centre);
     let eclat = pow((h - 0.965) / 0.035, 3.0) * (0.75 + 0.25 * sin(t * (2.0 + h * 5.0) + h * 40.0));
-    let forme = smoothstep(0.35, 0.0, dist);
+    let forme = (1.0 - smoothstep(0.0, 0.35, dist));
     let couleur = mix(vec3<f32>(0.8, 0.85, 1.0), vec3<f32>(1.0, 0.85, 0.7), hash3(cellule + 9.1));
     return couleur * eclat * forme * 3.0 * smoothstep(0.02, 0.25, d.y);
 }
+
+// NB : smoothstep(a, b, x) exige a < b en WGSL (sinon résultat indéfini :
+// marche brutale sur cartes AMD) ; pour une rampe descendante, 1 − smoothstep.
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
@@ -116,9 +123,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Ciel nocturne : bleu très sombre (lune, ville) + étoiles.
     let nuit = ciel.params.y;
     let voile = clamp(ciel.params.x, 0.0, 1.0);
-    let fond_nuit = mix(vec3<f32>(0.006, 0.009, 0.022), vec3<f32>(0.012, 0.014, 0.020), smoothstep(0.3, 0.0, d.y));
+    let fond_nuit = mix(vec3<f32>(0.006, 0.009, 0.022), vec3<f32>(0.012, 0.014, 0.020), (1.0 - smoothstep(0.0, 0.3, d.y)));
     c += fond_nuit * nuit;
     c += etoiles(d, ciel.params.z) * nuit * (1.0 - voile);
+    // Bas du ciel : il se fond dans la brume, de la même couleur que celle qui
+    // noie le relief lointain dans cette direction (plus de ligne d'horizon).
+    let brume = ciel.brume_base.rgb + ciel.brume_lobe.rgb * pow(max(dot(d, s), 0.0), ciel.brume_base.w);
+    c = mix(c, brume, (1.0 - smoothstep(0.0, 0.08, d.y)));
     // Couvert : gris de même luminance, plus sombre au zénith.
     let lum = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
     let gris = vec3<f32>(lum) * mix(1.0, 0.75, clamp(d.y, 0.0, 1.0)) * vec3<f32>(0.95, 0.97, 1.0);

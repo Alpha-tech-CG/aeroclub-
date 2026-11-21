@@ -189,10 +189,26 @@ pub(crate) fn ecart_isa_c(heure: f32, ciel: Ciel) -> f32 {
 #[derive(Resource, Default)]
 pub(crate) struct Meteo {
     pub(crate) ciel: Ciel,
-    /// Situation dont les réglages sont en place (vent, nuages…).
-    applique: Option<Ciel>,
+    /// Météo réelle (METAR de Maya-Maya) en vigueur, si elle est active.
+    pub(crate) reel: Option<crate::metar::Metar>,
+    /// Le joueur a choisi une situation (F4) : la météo réelle ne l'écrase plus.
+    manuel: bool,
+    /// Situation dont les réglages sont en place (vent, nuages…) et version du METAR.
+    applique: Option<(Ciel, u32)>,
+    version: u32,
     /// Annonce affichée (s restantes).
     annonce: f32,
+}
+
+impl Meteo {
+    /// Réglages en vigueur : ceux du METAR réel s'il y en a un, sinon ceux de
+    /// la situation simulée.
+    pub(crate) fn reglages(&self) -> Reglages {
+        match &self.reel {
+            Some(m) => m.reglages(),
+            None => self.ciel.reglages(),
+        }
+    }
 }
 
 pub(crate) struct MeteoPlugin;
@@ -209,6 +225,7 @@ impl Plugin for MeteoPlugin {
                 Update,
                 (
                     changer_meteo,
+                    suivre_metar,
                     appliquer,
                     orienter_bouffees,
                     teinter_nuages,
@@ -431,8 +448,32 @@ fn changer_meteo(keys: Res<ButtonInput<KeyCode>>, state: Res<State<AppState>>, m
     if *state.get() == AppState::Flight && keys.just_pressed(KeyCode::F4) {
         let i = Ciel::TOUS.iter().position(|c| *c == meteo.ciel).unwrap_or(0);
         meteo.ciel = Ciel::TOUS[(i + 1) % Ciel::TOUS.len()];
+        // Choix du joueur : on quitte la météo réelle jusqu'au prochain vol.
+        meteo.manuel = true;
+        meteo.reel = None;
         meteo.annonce = 6.0;
     }
+}
+
+/// Météo réelle : un nouveau METAR remplace la situation (sauf choix du
+/// joueur avec F4, ou option coupée).
+fn suivre_metar(recu: Res<crate::metar::MetarRecu>, opts: Res<crate::pages::GameOptions>, mut meteo: ResMut<Meteo>) {
+    if !opts.meteo_reelle || meteo.manuel {
+        if meteo.reel.is_some() && !opts.meteo_reelle {
+            meteo.reel = None;
+            meteo.version += 1;
+        }
+        return;
+    }
+    let Ok(m) = recu.0.lock() else { return };
+    let Some(m) = m.as_ref() else { return };
+    if meteo.reel.as_ref() == Some(m) {
+        return;
+    }
+    meteo.ciel = m.ciel();
+    meteo.reel = Some(m.clone());
+    meteo.version += 1;
+    meteo.annonce = 8.0;
 }
 
 /// Met en place la situation : nuages visibles et à la bonne hauteur, vent
@@ -444,12 +485,16 @@ fn appliquer(
     mut bouffees: Query<(&Bouffee, &mut Transform, &mut Visibility)>,
     mut plafond: Query<&mut Visibility, (With<Plafond>, Without<Bouffee>)>,
 ) {
-    if meteo.applique == Some(meteo.ciel) {
+    if meteo.applique == Some((meteo.ciel, meteo.version)) {
         return;
     }
     let premiere = meteo.applique.is_none();
-    meteo.applique = Some(meteo.ciel);
-    let r = meteo.ciel.reglages();
+    meteo.applique = Some((meteo.ciel, meteo.version));
+    let r = meteo.reglages();
+    // QNH réel : l'altimètre doit être calé, comme en vrai.
+    if let Some(q) = meteo.reel.as_ref().and_then(|m| m.qnh_hpa) {
+        sim.0.qnh_actual = q;
+    }
     gfx.voile = r.voile;
     gfx.visibility_m = r.visibilite_m;
     let visibles = (r.couverture * NUAGES as f32).round() as usize;
@@ -486,7 +531,7 @@ fn soleil(
     mats: Option<Res<MateriauxMeteo>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let r = meteo.ciel.reglages();
+    let r = meteo.reglages();
     let Ok(cam) = cams.get_single() else { return };
     let Some((sun_g, mut lumiere)) = suns.iter_mut().next() else { return };
     // La lumière voyage vers −toward_sun : son avant (−Z local) pointe à l'opposé du soleil.
@@ -526,13 +571,28 @@ fn brume(
     meteo: Res<Meteo>,
     sky: Res<crate::render::SkyColors>,
     cams: Query<&GlobalTransform, With<ChaseCam>>,
+    suns: Query<&DirectionalLight, With<crate::world::Sun>>,
     mut fogs: Query<&mut DistanceFog>,
     mut clear: ResMut<ClearColor>,
 ) {
-    let r = meteo.ciel.reglages();
+    let r = meteo.reglages();
     let h = cams.get_single().map(|c| c.translation().y - FIELD_ELEV_M).unwrap_or(500.0);
     let (vis, blanc) = visibilite(meteo.ciel, h, r.visibilite_m);
-    let horizon = sky.horizon.to_linear();
+    let b = sky.brume;
+    let horizon = LinearRgba::rgb(b.base.x, b.base.y, b.base.z);
+    // Lobe côté soleil : Bevy le multiplie par la lumière du soleil (couleur ×
+    // éclairement × exposition de la caméra) ; on divise d'autant pour obtenir
+    // exactement le lobe du ciel.
+    let expo = bevy::render::camera::Exposure::default().exposure();
+    let lumiere = suns
+        .iter()
+        .next()
+        .map(|l| {
+            let c = l.color.to_linear();
+            Vec3::new(c.red, c.green, c.blue) * l.illuminance * expo
+        })
+        .unwrap_or(Vec3::ZERO);
+    let lobe = if lumiere.min_element() > 1e-4 { b.lobe / lumiere } else { Vec3::ZERO } * (1.0 - blanc);
     let laiteux = LinearRgba::rgb(0.78, 0.80, 0.82);
     let c = Color::LinearRgba(LinearRgba::rgb(
         horizon.red + (laiteux.red - horizon.red) * blanc,
@@ -542,6 +602,8 @@ fn brume(
     for mut f in &mut fogs {
         f.falloff = FogFalloff::from_visibility_squared(vis);
         f.color = c;
+        f.directional_light_color = Color::LinearRgba(LinearRgba::new(lobe.x, lobe.y, lobe.z, 1.0));
+        f.directional_light_exponent = b.exposant;
     }
     if blanc > 0.5 {
         clear.0 = c;
@@ -594,7 +656,7 @@ fn teinter_nuages(
 ) {
     let Some(mats) = mats else { return };
     let soleil = crate::atmosphere::soleil_vrai(clock.hours);
-    let voile = meteo.ciel.reglages().voile;
+    let voile = meteo.reglages().voile;
     if (soleil.y - prec.0).abs() < 0.004 && (voile - prec.1).abs() < 0.01 && prec.0 != 0.0 {
         return;
     }
@@ -627,7 +689,7 @@ pub(crate) fn nuage_eclaire(soleil: Vec3, horizon: LinearRgba, voile: f32) -> Ve
 }
 
 fn suivre_plafond(meteo: Res<Meteo>, cams: Query<&GlobalTransform, With<ChaseCam>>, mut q: Query<&mut Transform, With<Plafond>>) {
-    let Some(base) = meteo.ciel.reglages().plafond_m else { return };
+    let Some(base) = meteo.reglages().plafond_m else { return };
     let Ok(cam) = cams.get_single() else { return };
     let p = cam.translation();
     for mut t in &mut q {
@@ -643,7 +705,7 @@ fn pluie(
     cams: Query<&GlobalTransform, With<ChaseCam>>,
     mut q: Query<(&mut Goutte, &mut Transform, &mut Visibility)>,
 ) {
-    let r = meteo.ciel.reglages();
+    let r = meteo.reglages();
     let Ok(cam) = cams.get_single() else { return };
     let p = cam.translation();
     let sous_plafond = r.plafond_m.is_none_or(|b| p.y < FIELD_ELEV_M + b);
@@ -686,7 +748,11 @@ fn spawn_annonce(mut commands: Commands, fonts: Res<crate::pages::UiFonts>) {
 /// modèle de vol, qui en déduit la densité de l'air (performances).
 fn temperature(clock: Res<crate::world::GameClock>, meteo: Res<Meteo>, sim: Option<ResMut<Sim>>) {
     let Some(mut sim) = sim else { return };
-    let e = ecart_isa_c(clock.hours, meteo.ciel);
+    // Température réelle (METAR) si elle est connue.
+    let e = match meteo.reel.as_ref().and_then(|m| m.temp_c) {
+        Some(t) => t - fdm::isa_temperature_c(FIELD_ELEV_M),
+        None => ecart_isa_c(clock.hours, meteo.ciel),
+    };
     // Évolution lente : pas de saut quand on change de météo (F4).
     let actuel = sim.0.ecart_isa_c;
     // Avion neuf ou à l'arrêt : valeur directe (sinon le premier décollage se
@@ -697,7 +763,7 @@ fn temperature(clock: Res<crate::world::GameClock>, meteo: Res<Meteo>, sim: Opti
     } else if (actuel - e).abs() > 0.01 {
         sim.0.ecart_isa_c = actuel + (e - actuel).clamp(-0.02, 0.02);
     }
-    sim.0.humidite = humidite(clock.hours, meteo.ciel);
+    sim.0.humidite = meteo.reel.as_ref().and_then(|m| m.humidite()).unwrap_or_else(|| humidite(clock.hours, meteo.ciel));
     let hauteur = sim.0.state.altitude() - FIELD_ELEV_M;
     sim.0.thermique = if sim.0.telemetry.on_ground { 0.0 } else { thermiques(clock.hours, meteo.ciel, hauteur) };
 }
@@ -711,7 +777,10 @@ fn maj_annonce(
     meteo.annonce = (meteo.annonce - time.delta_secs()).max(0.0);
     let montre = meteo.annonce > 0.0;
     let t = temperature_sol_c(clock.hours, meteo.ciel);
-    let txt = format!("Météo : {}, {t:.0} °C   (F4 : changer)", meteo.ciel.resume());
+    let txt = match &meteo.reel {
+        Some(m) => format!("Météo réelle Maya-Maya : {}   (F4 : changer)", m.en_clair()),
+        None => format!("Météo : {}, {t:.0} °C   (F4 : changer)", meteo.ciel.resume()),
+    };
     for (mut t, mut v) in &mut q {
         v.set_if_neq(if montre { Visibility::Inherited } else { Visibility::Hidden });
         if montre && t.0 != txt {

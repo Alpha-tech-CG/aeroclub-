@@ -37,8 +37,11 @@ fn couche(uv: vec2<f32>, echelle: f32, t: f32, glisse: f32, etirement: f32, grai
     // Vie de la goutte : apparaît, puis s'efface (les gouttes se renouvellent).
     let vie = fract(t * (0.15 + 0.3 * h) + h * 10.0);
     let presence = smoothstep(0.0, 0.1, vie) * (1.0 - smoothstep(0.75, 1.0, vie));
-    return smoothstep(r, r * 0.55, length(d)) * presence;
+    return (1.0 - smoothstep(r * 0.55, r, length(d))) * presence;
 }
+
+// NB : smoothstep(a, b, x) exige a < b en WGSL (sinon résultat indéfini :
+// marche brutale sur cartes AMD) ; pour une rampe descendante, 1 − smoothstep.
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {

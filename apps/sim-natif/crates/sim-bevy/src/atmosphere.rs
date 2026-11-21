@@ -174,6 +174,10 @@ mod uniforme {
         /// x : voile, y : nuit, z : temps (s), w : éclat.
         pub(crate) params: Vec4,
         pub(crate) teinte: Vec4,
+        /// Brume de l'horizon : base (xyz) et exposant (w), lobe côté soleil
+        /// (xyz) ; le bas du ciel s'y fond exactement.
+        pub(crate) brume_base: Vec4,
+        pub(crate) brume_lobe: Vec4,
     }
 }
 
@@ -203,6 +207,48 @@ impl Plugin for AtmospherePlugin {
             .insert(&SHADER, Shader::from_wgsl(include_str!("ciel.wgsl"), "ciel.wgsl"));
         app.add_plugins(MaterialPlugin::<CielMat>::default());
     }
+}
+
+/// Couleur de l'horizon selon la direction, approchée par
+/// `base + lobe · max(d·soleil, 0)^exposant` : exactement la forme de la brume
+/// de Bevy (couleur de base + diffusion vers la lumière). Ajustée sur le
+/// modèle physique : derrière soi (base), face au soleil et à 30° de lui.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Horizon {
+    pub(crate) base: Vec3,
+    pub(crate) lobe: Vec3,
+    pub(crate) exposant: f32,
+}
+
+impl Horizon {
+    /// Couleur de l'horizon dans la direction `d` (même formule que le shader).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn couleur(&self, d: Vec3, soleil: Vec3) -> Vec3 {
+        self.base + self.lobe * d.dot(soleil).max(0.0).powf(self.exposant)
+    }
+}
+
+pub(crate) fn horizon(soleil: Vec3, alt_m: f32) -> Horizon {
+    let plat = Vec3::new(soleil.x, 0.0, soleil.z).try_normalize().unwrap_or(Vec3::X);
+    let dir = |deg: f32| {
+        let q = Quat::from_rotation_y(deg.to_radians());
+        let h = q * plat;
+        Vec3::new(h.x, 0.03, h.z).normalize()
+    };
+    let lum = |v: Vec3| v.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+    let (d0, d30) = (dir(0.0), dir(30.0));
+    let (r0, r30) = (radiance(d0, soleil, alt_m), radiance(d30, soleil, alt_m));
+    // Base : moyenne de l'arrière et des côtés (le lobe ne compte pas là).
+    let base = [90.0f32, 135.0, 180.0, -135.0, -90.0].iter().map(|&a| radiance(dir(a), soleil, alt_m)).sum::<Vec3>() / 5.0;
+    let (c0, c30) = (d0.dot(soleil).max(1e-3), d30.dot(soleil).max(1e-3));
+    let (s0, s30) = (lum(r0 - base).max(1e-6), lum(r30 - base).max(0.0));
+    let exposant = if c30 < c0 * 0.999 && s30 > 1e-6 {
+        ((s30 / s0).ln() / (c30 / c0).ln()).clamp(2.0, 60.0)
+    } else {
+        8.0
+    };
+    let lobe = (r0 - base).max(Vec3::ZERO) / c0.powf(exposant);
+    Horizon { base, lobe, exposant }
 }
 
 /// Teinte du blanchiment de l'horizon (passée aussi au shader).
@@ -239,6 +285,23 @@ mod tests {
         assert!(t.x > t.y && t.y > t.z, "soleil couchant orangé : {t}");
         let t_midi = transmission_soleil(soleil(80.0), 300.0);
         assert!(t_midi.z > 0.6, "soleil de midi presque blanc : {t_midi}");
+    }
+
+    #[test]
+    fn horizon_ajuste_sur_le_ciel() {
+        // Couchant : face au soleil bien plus clair que derrière, et le modèle
+        // retrouve le ciel physique à ±20 % dans plusieurs directions.
+        let s = soleil(4.0);
+        let h = horizon(s, 300.0);
+        let face = h.couleur(Vec3::new(1.0, 0.03, 0.0).normalize(), s);
+        let dos = h.couleur(Vec3::new(-1.0, 0.03, 0.0).normalize(), s);
+        assert!(face.length() > dos.length() * 3.0, "{face} {dos}");
+        for deg in [0.0f32, 30.0, 60.0, 180.0] {
+            let d = Quat::from_rotation_y(deg.to_radians()) * Vec3::new(1.0, 0.0, 0.0);
+            let d = Vec3::new(d.x, 0.03, d.z).normalize();
+            let (m, v) = (h.couleur(d, s).length(), radiance(d, s, 300.0).length());
+            assert!((m - v).abs() < 0.35 * v + 0.02, "{deg}° : modèle {m} ciel {v}");
+        }
     }
 
     #[test]

@@ -52,12 +52,13 @@ impl Plugin for EauPlugin {
 }
 
 /// Le clapot suit le vent de la météo (direction et force).
-fn suivre_vent(meteo: Res<crate::meteo::Meteo>, mut mats: ResMut<Assets<MatEau>>, mut dernier: Local<Option<crate::meteo::Ciel>>) {
-    if *dernier == Some(meteo.ciel) {
+fn suivre_vent(meteo: Res<crate::meteo::Meteo>, mut mats: ResMut<Assets<MatEau>>, mut dernier: Local<Option<(f32, f32)>>) {
+    let vent = meteo.reglages().vent;
+    if *dernier == Some(vent) {
         return;
     }
-    *dernier = Some(meteo.ciel);
-    let (depuis, kt) = meteo.ciel.reglages().vent;
+    *dernier = Some(vent);
+    let (depuis, kt) = vent;
     let d = direction_sous_le_vent(depuis);
     let force = (kt / 20.0).clamp(0.0, 1.0);
     for (_, m) in mats.iter_mut() {

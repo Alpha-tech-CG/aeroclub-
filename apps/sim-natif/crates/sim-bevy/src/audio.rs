@@ -273,7 +273,7 @@ pub(crate) fn update_bruits(
         s.set_speed(0.8 + (kt / 150.0).min(0.8));
     }
     if let Ok(s) = pluie.get_single() {
-        let pleut = meteo.ciel.reglages().pluie;
+        let pleut = meteo.reglages().pluie;
         // Plus la vitesse est grande, plus les gouttes frappent fort la verrière.
         let cible = if actif && pleut { (0.25 + 0.2 * (kt / 100.0).min(1.0)) * if input.cockpit_view { 1.0 } else { 0.5 } } else { 0.0 };
         s.set_volume(s.volume() + (cible - s.volume()) * 0.03);

@@ -45,6 +45,9 @@ fn fbm(p: vec3<f32>) -> f32 {
     return 0.5 * bruit(p) + 0.3 * bruit(p * 2.13 + 7.1) + 0.2 * bruit(p * 4.37 + 3.3);
 }
 
+// NB : smoothstep(a, b, x) exige a < b en WGSL (sinon résultat indéfini :
+// marche brutale sur cartes AMD) ; pour une rampe descendante, 1 − smoothstep.
+
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
@@ -54,13 +57,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let k = usure.x;
 
     // Ventre et bas des flancs : poussière rouge des pistes et des parkings.
-    let ventre = smoothstep(-0.5, -0.95, p.y) * (0.45 + 0.55 * fbm(p * 2.7));
+    let ventre = (1.0 - smoothstep(-0.95, -0.5, p.y)) * (0.45 + 0.55 * fbm(p * 2.7));
     // Suie : de la sortie d'échappement (x ≈ 0,21, z ≈ −1,3) vers l'arrière,
     // traînée qui s'élargit et pâlit, collée sous le fuselage.
     let dz = p.z + 1.25;
     let largeur = 0.07 + 0.05 * clamp(dz, 0.0, 4.0);
     let axe = 0.21 - 0.04 * clamp(dz, 0.0, 4.0);
-    let suie = step(0.0, dz) * exp(-max(dz, 0.0) * 0.5) * exp(-pow((p.x - axe) / largeur, 2.0)) * smoothstep(-0.45, -0.9, p.y)
+    let suie = step(0.0, dz) * exp(-max(dz, 0.0) * 0.5) * exp(-pow((p.x - axe) / largeur, 2.0)) * (1.0 - smoothstep(-0.9, -0.45, p.y))
         * (0.6 + 0.4 * fbm(vec3(p.x * 6.0, p.y * 6.0, p.z * 1.5)));
     // Coulures : traînées verticales fines sous les fenêtres et le long des flancs.
     let coulure = smoothstep(0.66, 0.92, bruit(vec3(p.x * 1.3, p.y * 0.7, p.z * 13.0))) * (1.0 - smoothstep(-0.3, 0.35, p.y));

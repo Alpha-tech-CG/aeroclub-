@@ -78,6 +78,7 @@ pub(crate) enum Act {
     ChoisirScenario(usize),
     Decoller,
     BasculerSon,
+    BasculerMeteoReelle,
     BasculerPilote,
     ChangerGraphismes,
     /// Paramètres : changer la touche (false) ou le bouton de manette (true) de la commande `i`.
@@ -572,6 +573,7 @@ fn traiter_actes(
                 });
                 ecrans.rev += 1;
             }
+            Act::BasculerMeteoReelle => opts.meteo_reelle = !opts.meteo_reelle,
             Act::BasculerPilote => {
                 let femme = !career.pilote_femme;
                 career.choisir_pilote(femme);
@@ -2014,6 +2016,13 @@ fn page_parametres(c: &mut ChildBuilder, f: &Fonts, d: &Donnees) {
         });
     };
     reglage(c, "Son", "Bruit du moteur pendant le vol.", if d.opts.sound_on { "Activé" } else { "Coupé" }, Act::BasculerSon);
+    reglage(
+        c,
+        "Météo",
+        "Réelle : le bulletin officiel de Maya-Maya (METAR, en ligne), mis à jour toutes les 15 min. Simulée : selon l'heure. F4 en vol choisit une situation.",
+        if d.opts.meteo_reelle { "Réelle" } else { "Simulée" },
+        Act::BasculerMeteoReelle,
+    );
     reglage(
         c,
         "Pilote",

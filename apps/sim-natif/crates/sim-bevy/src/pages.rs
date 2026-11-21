@@ -67,11 +67,13 @@ pub struct InFlight(pub bool);
 #[derive(Resource)]
 pub struct GameOptions {
     pub sound_on: bool,
+    /// Météo réelle de Maya-Maya (METAR, en ligne) ; sinon météo simulée.
+    pub meteo_reelle: bool,
 }
 
 impl Default for GameOptions {
     fn default() -> Self {
-        Self { sound_on: true }
+        Self { sound_on: true, meteo_reelle: true }
     }
 }
 

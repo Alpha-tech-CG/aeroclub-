@@ -388,7 +388,7 @@ pub(crate) fn mouiller_pistes(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let Some(mut rev) = rev else { return };
-    let pluie = meteo.ciel.reglages().pluie || std::env::var("ACADEMIE_PISTE_MOUILLEE").is_ok();
+    let pluie = meteo.reglages().pluie || std::env::var("ACADEMIE_PISTE_MOUILLEE").is_ok();
     let (_, elev) = crate::world::soleil(clock.hours);
     rev.humidite = evolution_humidite(rev.humidite, pluie, elev, time.delta_secs());
     if std::env::var("ACADEMIE_PISTE_MOUILLEE").is_ok() {

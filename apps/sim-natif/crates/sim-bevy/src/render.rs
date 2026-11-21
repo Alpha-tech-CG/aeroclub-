@@ -98,6 +98,8 @@ pub(crate) struct SkyColors {
     pub(crate) zenith: Color,
     pub(crate) horizon: Color,
     pub(crate) ground_haze: Color,
+    /// Horizon selon la direction (brume), déjà exposé et grisé.
+    pub(crate) brume: crate::atmosphere::Horizon,
 }
 
 impl Default for SkyColors {
@@ -106,6 +108,7 @@ impl Default for SkyColors {
             zenith: Color::srgb(0.20, 0.42, 0.80),
             horizon: Color::srgb(0.70, 0.80, 0.92),
             ground_haze: Color::srgb(0.62, 0.70, 0.78),
+            brume: crate::atmosphere::Horizon::default(),
         }
     }
 }
@@ -282,12 +285,15 @@ fn update_sky(
     let k = expo.unwrap_or(1.0);
 
     // Dôme : chaque image (quelques nombres), pour les étoiles qui scintillent.
+    let b = sky.brume;
     for m in &domes {
         if let Some(mat) = ciel_mats.get_mut(&m.0) {
             mat.u = atmo::CielUniforme {
                 soleil: soleil.extend(0.0),
                 params: Vec4::new(voile, nuit, time.elapsed_secs(), atmo::ECLAT * k),
                 teinte: teinte.extend(1.0),
+                brume_base: b.base.extend(b.exposant),
+                brume_lobe: b.lobe.extend(0.0),
             };
         }
     }
@@ -299,7 +305,10 @@ fn update_sky(
     let plancher_z = Vec3::new(0.006, 0.009, 0.022);
     let plancher_h = Vec3::new(0.012, 0.014, 0.022);
     let (z, h) = (z.max(plancher_z), h.max(plancher_h));
-    *sky = SkyColors { zenith: lin(z), horizon: lin(h), ground_haze: lin(h * 0.85) };
+    let mut brume = atmo::horizon(soleil, alt);
+    brume.base = (brume.base * k).max(plancher_h);
+    brume.lobe *= k;
+    *sky = SkyColors { zenith: lin(z), horizon: lin(h), ground_haze: lin(h * 0.85), brume };
     // Ciel couvert : le bleu tourne au gris, plus sombre au zénith qu'à l'horizon.
     if voile > 0.0 {
         let gris = |v: Vec3, f: f32| {
@@ -309,21 +318,17 @@ fn update_sky(
         sky.zenith = lerp(sky.zenith, gris(z, 0.75), voile);
         sky.horizon = lerp(sky.horizon, gris(h, 1.0), voile);
         sky.ground_haze = lerp(sky.ground_haze, gris(h * 0.85, 1.0), voile);
+        let g = |v: Vec3| Vec3::splat(v.dot(Vec3::new(0.2126, 0.7152, 0.0722)));
+        sky.brume.base = sky.brume.base.lerp(g(sky.brume.base) * Vec3::new(0.95, 0.97, 1.0), voile);
+        sky.brume.lobe *= 1.0 - voile;
     }
 
     clear.0 = sky.horizon;
     if let Some(env) = env {
         crate::ciel_env::mettre_a_jour(&mut images, &env, &sky);
     }
-    // La brume s'éclaire côté soleil, de l'écart entre l'horizon côté soleil
-    // et l'horizon moyen (orangé au coucher, blanc à midi).
-    let surplus = ((cote - h).max(Vec3::ZERO) / cote.max_element().max(1e-3)).min(Vec3::ONE) * (1.0 - voile);
-    for mut fog in &mut fogs {
-        fog.color = sky.horizon;
-        fog.falloff = FogFalloff::from_visibility_squared(gfx.visibility_m);
-        fog.directional_light_color = Color::LinearRgba(LinearRgba::new(surplus.x, surplus.y, surplus.z, 0.7));
-        fog.directional_light_exponent = 10.0 + 30.0 * soleil.y.max(0.0);
-    }
+    // (Couleur de la brume : `meteo::brume`, qui connaît la lumière du soleil.)
+    let _ = (cote, &mut fogs);
 }
 
 /// Le dôme suit la caméra (on n'atteint jamais le « bord » du ciel).

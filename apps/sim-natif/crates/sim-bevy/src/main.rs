@@ -84,6 +84,7 @@ mod herbe;
 mod citerne;
 mod ressenti;
 mod demo;
+mod metar;
 mod situation;
 mod alarmes;
 mod voix_radio;
@@ -211,6 +212,7 @@ fn main() {
         .add_plugins(citerne::CiternePlugin)
         .add_plugins(ressenti::RessentiPlugin)
         .add_plugins(demo::DemoPlugin)
+        .add_plugins(metar::MetarPlugin)
         .add_plugins(commandes::CommandesPlugin)
         .add_plugins(prevol::PrevolPlugin)
         .add_plugins(carburant::CarburantPlugin)

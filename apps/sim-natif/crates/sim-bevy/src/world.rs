@@ -253,6 +253,7 @@ pub(crate) fn setup_world(
                 Mesh3d(meshes.add(build_terrain_tile(satellite.is_some(), i0, j0, pas.min(nx - i0), pas.min(ny - j0)))),
                 MeshMaterial3d(terrain_mat.clone()),
                 Transform::default(),
+                Name::new("Relief"),
                 // Le relief (collines douces) ne projette pas d'ombre visible :
                 // le redessiner dans chaque cascade coûtait cher pour rien.
                 bevy::pbr::NotShadowCaster,

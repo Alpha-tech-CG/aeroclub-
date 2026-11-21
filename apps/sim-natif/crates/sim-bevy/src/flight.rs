@@ -37,6 +37,11 @@ pub(crate) fn dev_start_state() -> State {
     if std::env::var("ACADEMIE_VOL").as_deref() == Ok("parking") {
         return crate::aerodrome::parking_aeroclub_state();
     }
+    // `ACADEMIE_VOL=courte` : courte finale, gaz réduits (essai du poser et
+    // de l'enchaînement atterrissage → débriefing).
+    if std::env::var("ACADEMIE_VOL").as_deref() == Ok("courte") {
+        return crate::aerodrome::final_approach_state(500.0, 25.0, 33.0);
+    }
     if std::env::var("ACADEMIE_VOL").as_deref() == Ok("air") {
         crate::aerodrome::final_approach_state(4000.0, 250.0, 50.0)
     } else {
@@ -50,6 +55,11 @@ pub(crate) fn dev_start_input() -> FlightInput {
     if std::env::var("ACADEMIE_VOL").as_deref() == Ok("air") || std::env::var("ACADEMIE_DEPART").is_ok() {
         i.throttle = 0.65;
         i.parking = false;
+    }
+    if std::env::var("ACADEMIE_VOL").as_deref() == Ok("courte") {
+        i.throttle = 0.0;
+        i.parking = false;
+        i.flaps = 0.66;
     }
     if std::env::var("ACADEMIE_FROID").is_ok() || std::env::var("ACADEMIE_PREVOL").is_ok() {
         i.feux = Feux::eteints();

@@ -56,11 +56,9 @@ fn charger() -> Vec<AircraftDef> {
             Err(e) => warn!("avion intégré {code} invalide : {e}"),
         }
     }
-    let mut dirs = vec![PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/aircraft"))];
-    if let Some(exe_dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) {
-        dirs.push(exe_dir.join("assets").join("aircraft"));
-    }
-    dirs.push(crate::career::data_dir().join("avions"));
+    // Avions livrés (même dossier que les autres fichiers du jeu), puis ceux
+    // ajoutés par le joueur.
+    let dirs = [asset_root().join("aircraft"), crate::career::data_dir().join("avions")];
     for d in dirs {
         lire_dossier(&d, &mut flotte);
     }
@@ -99,14 +97,18 @@ pub(crate) fn liste() -> Vec<(String, String)> {
 /// Racine des ressources chargées par Bevy (`assets/` du simulateur) : celle du
 /// dépôt en développement, sinon le dossier `assets` à côté de l'exécutable.
 pub(crate) fn asset_root() -> PathBuf {
+    // Jeu installé : le dossier `assets` posé à côté du programme passe en
+    // premier (sinon, sur la machine de développement, une copie distribuée
+    // irait lire les fichiers du dépôt, y compris `dev-only`).
+    let a_cote = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("assets")));
+    if let Some(d) = a_cote.filter(|d| d.is_dir()) {
+        return d;
+    }
     let dev = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets"));
     if dev.is_dir() {
         return dev.canonicalize().unwrap_or(dev);
     }
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join("assets")))
-        .unwrap_or_else(|| PathBuf::from("assets"))
+    PathBuf::from("assets")
 }
 
 /// Description du modèle 3D d'un avion et de la façon de le poser.

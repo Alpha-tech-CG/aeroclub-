@@ -226,6 +226,7 @@ pub(crate) fn setup_balisage(mut commands: Commands, mut meshes: ResMut<Assets<M
         let mut e = commands.spawn((
             Mesh3d(globe.clone()),
             MeshMaterial3d(mat),
+            Name::new("Feu de balisage"),
             Transform::from_xyz(pt.p.x, sol + 0.15 + crate::aerodrome::REVETEMENT + pt.h, -pt.p.y).with_scale(Vec3::splat(taille)),
             Feu(taille),
             NotShadowCaster,

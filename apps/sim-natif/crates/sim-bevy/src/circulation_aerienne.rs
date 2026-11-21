@@ -200,7 +200,7 @@ impl Plugin for CirculationAeriennePlugin {
         app.init_resource::<EtatTrafic>()
             .init_resource::<Reservation>()
             .add_systems(Startup, creer_trafic)
-            .add_systems(Update, (avancer_trafic, preparer_scenes));
+            .add_systems(Update, (avancer_trafic, preparer_scenes, portee_ia));
     }
 }
 
@@ -618,6 +618,41 @@ fn poser(av: &mut AvionIA, t: &mut Transform, dt: f32, dir: Option<Vec2>) {
 
 /// Dans les scènes du trafic : pale fixe et disque lent cachés, disque rapide
 /// visible (moteur tournant).
+/// Distance (m) au-delà de laquelle les petits détails des avions du trafic
+/// (rivets, joints, lettres) ne sont plus dessinés : ils font un tiers des
+/// triangles du modèle HD et sont invisibles à cette distance.
+const PORTEE_DETAILS_IA: f32 = 150.0;
+/// Distance (m) d'affichage d'un avion du trafic (× portée du préréglage).
+const PORTEE_IA: f32 = 8_000.0;
+
+fn detail_fin(nom: &str) -> bool {
+    ["rivet", "joint", "lettre", "detail", "antenne", "vis_"].iter().any(|m| nom.contains(m))
+}
+
+/// Portée d'affichage des maillages des avions du trafic (posée à leur
+/// apparition, puis à chaque changement de préréglage graphique).
+fn portee_ia(
+    mut commands: Commands,
+    gfx: Res<crate::render::Graphics>,
+    nouveaux: Query<Entity, Added<Mesh3d>>,
+    tous: Query<Entity, With<Mesh3d>>,
+    parents: Query<&Parent>,
+    noms: Query<&Name>,
+    scenes: Query<(), With<SceneIA>>,
+) {
+    let changement = gfx.is_changed();
+    let fin = PORTEE_IA * gfx.preset.portee();
+    let liste: Vec<Entity> = if changement { tous.iter().collect() } else { nouveaux.iter().collect() };
+    for e in liste {
+        if !parents.iter_ancestors(e).any(|a| scenes.contains(a)) {
+            continue;
+        }
+        let fin_detail = std::iter::once(e).chain(parents.iter_ancestors(e).take(2)).filter_map(|a| noms.get(a).ok()).any(|n| detail_fin(n.as_str()));
+        let d = if fin_detail { PORTEE_DETAILS_IA } else { fin };
+        commands.entity(e).insert(bevy::render::view::VisibilityRange::abrupt(0.0, d));
+    }
+}
+
 fn preparer_scenes(nouveaux: Query<(Entity, &Name), Added<Name>>, parents: Query<&Parent>, scenes: Query<(), With<SceneIA>>, mut vis: Query<&mut Visibility>) {
     for (e, n) in &nouveaux {
         if !matches!(n.as_str(), "helice" | "helice_lente") {

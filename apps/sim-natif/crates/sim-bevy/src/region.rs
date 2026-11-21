@@ -260,6 +260,7 @@ pub(crate) fn setup_region(
                     MeshMaterial3d(city_mat.clone()),
                     NotShadowCaster,
                     TuileProcedurale(tx, ty),
+                    Name::new("Ville procédurale"),
                 ));
             }
         }

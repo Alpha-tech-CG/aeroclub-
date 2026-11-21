@@ -370,6 +370,30 @@ impl Rng {
     }
 }
 
+/// Arbre du décor (portée d'affichage réglée par le préréglage graphique).
+#[derive(Component)]
+pub(crate) struct ArbreDecor;
+
+/// Distance (m) au-delà de laquelle les arbres du décor ne sont plus dessinés,
+/// multipliée par `Preset::portee` (Bas : 2,5 km).
+const PORTEE_ARBRES: f32 = 5_000.0;
+
+/// Règle la portée d'affichage des arbres quand le préréglage change.
+pub(crate) fn portee_arbres(
+    gfx: Res<crate::render::Graphics>,
+    mut q: Query<&mut bevy::render::view::VisibilityRange, With<ArbreDecor>>,
+    mut dernier: Local<Option<crate::render::Preset>>,
+) {
+    if *dernier == Some(gfx.preset) {
+        return;
+    }
+    *dernier = Some(gfx.preset);
+    let fin = PORTEE_ARBRES * gfx.preset.portee();
+    for mut r in &mut q {
+        *r = bevy::render::view::VisibilityRange { start_margin: 0.0..0.0, end_margin: fin..fin + 300.0, use_aabb: false };
+    }
+}
+
 /// Rayon (m) jusqu'où l'on plante des arbres.
 const TREE_RADIUS: f32 = 5600.0;
 
@@ -434,6 +458,9 @@ pub(crate) fn setup_decor(
             MeshMaterial3d(bark.clone()),
             Transform::from_xyz(e, h + trunk_h / 2.0, -n).with_scale(Vec3::new(size * 0.12, trunk_h, size * 0.12)),
             NotShadowCaster,
+            ArbreDecor,
+            Name::new("Arbre (tronc)"),
+            bevy::render::view::VisibilityRange::abrupt(0.0, PORTEE_ARBRES),
         ));
         commands.spawn((
             Mesh3d(crown.clone()),
@@ -441,6 +468,9 @@ pub(crate) fn setup_decor(
             Transform::from_xyz(e, h + trunk_h + size * flat * 0.6, -n)
                 .with_rotation(Quat::from_rotation_y(rng.range(0.0, 6.28)))
                 .with_scale(Vec3::new(size, size * flat, size * rng.range(0.8, 1.1))),
+            ArbreDecor,
+            Name::new("Arbre (houppier)"),
+            bevy::render::view::VisibilityRange::abrupt(0.0, PORTEE_ARBRES),
         ));
         planted += 1;
     }

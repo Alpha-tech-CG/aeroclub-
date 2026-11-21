@@ -274,6 +274,7 @@ fn main() {
         .add_systems(Update, trafic::maj_trafic.after(update_camera).run_if(generique::scene_3d).run_if(|| !std::env::var("ACADEMIE_SANS").unwrap_or_default().split(',').any(|x| x == "trafic")))
         .add_systems(Update, pietons::maj_pietons.after(update_camera).run_if(generique::scene_3d).run_if(|| !std::env::var("ACADEMIE_SANS").unwrap_or_default().split(',').any(|x| x == "pietons")))
         // Arbres réels (détectés sur l'imagerie, dev) autour de la caméra.
+        .add_systems(Update, decor::portee_arbres)
         .add_systems(Update, arbres::maj_arbres.run_if(generique::scene_3d).run_if(|| !std::env::var("ACADEMIE_SANS").unwrap_or_default().split(',').any(|x| x == "arbres")))
         .run();
 }

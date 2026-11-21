@@ -46,6 +46,18 @@ impl Preset {
             Preset::Haut => "Haut",
         }
     }
+    /// Facteur de portée du détail (quartiers 3D, arbres) : sur un GPU intégré,
+    /// le coût vient du NOMBRE d'objets dessinés, pas de la résolution (mesuré :
+    /// même cadence en 640 et 1280 px de large). En Bas, le détail s'arrête plus
+    /// près ; au-delà, la brume et le sol satellite prennent le relais.
+    pub(crate) fn portee(self) -> f32 {
+        match self {
+            Preset::Bas => 0.5,
+            Preset::Moyen => 0.75,
+            Preset::Haut => 1.0,
+        }
+    }
+
     pub(crate) fn next(self) -> Self {
         match self {
             Preset::Bas => Preset::Moyen,
@@ -105,6 +117,7 @@ impl Plugin for RenderPlugin {
             .init_resource::<SkyColors>()
             .add_systems(PostStartup, (preset_selon_gpu, setup_render).chain())
             .add_systems(Update, (update_sky, follow_sky, crate::ciel_env::ambiance, ombres_selon_vue, apply_graphics, fps_toggle, fps_update, mesure_perf))
+            .add_systems(Update, qualite_auto.run_if(in_state(AppState::Flight)))
             .add_systems(OnEnter(AppState::Flight), spawn_fps);
     }
 }
@@ -370,10 +383,79 @@ fn follow_sky(cams: Query<&Transform, (With<ChaseCam>, Without<SkyDome>)>, mut d
     }
 }
 
+/// Cadence minimale visée (images/s) : en dessous, le jeu baisse d'un cran.
+const CADENCE_MINI: f32 = 25.0;
+/// Durée de mesure (s) avant de décider, après une chauffe de 8 s (chargements).
+const FENETRE_QUALITE_S: f32 = 10.0;
+
+/// Préréglage à adopter si la cadence moyenne mesurée est trop basse.
+pub(crate) fn baisse_qualite(moyenne: f32, preset: Preset) -> Option<Preset> {
+    match preset {
+        _ if moyenne >= CADENCE_MINI => None,
+        Preset::Haut => Some(Preset::Moyen),
+        Preset::Moyen => Some(Preset::Bas),
+        Preset::Bas => None,
+    }
+}
+
+/// Qualité automatique : en vol, si la cadence reste sous 25 i/s pendant 10 s,
+/// on baisse d'un cran (Haut → Moyen → Bas) et on le dit au joueur. Un
+/// changement fait par le joueur (Options) relance la mesure.
+fn qualite_auto(
+    time: Res<Time<Real>>,
+    mut gfx: ResMut<Graphics>,
+    mut annonce: ResMut<crate::carburant::Annonce>,
+    mut etat: Local<(f32, f32, u32, Option<Preset>, f32)>,
+) {
+    if std::env::var("ACADEMIE_PERF").is_ok() || std::env::var("ACADEMIE_QUALITE_FIXE").is_ok() {
+        return;
+    }
+    let (depuis, fenetre, images, vu, pire) = &mut *etat;
+    if *vu != Some(gfx.preset) {
+        // Nouveau vol ou réglage changé : on repart de zéro (avec chauffe).
+        (*depuis, *fenetre, *images, *vu, *pire) = (0.0, 0.0, 0, Some(gfx.preset), 0.0);
+    }
+    let dt = time.delta_secs();
+    *depuis += dt;
+    if *depuis < 8.0 {
+        return;
+    }
+    *fenetre += dt;
+    *images += 1;
+    *pire = pire.max(dt);
+    if *fenetre < FENETRE_QUALITE_S {
+        return;
+    }
+    let moyenne = *images as f32 / *fenetre;
+    let gel = *pire > 0.5;
+    (*fenetre, *images, *pire) = (0.0, 0, 0.0);
+    // Une image de plus d'une demi-seconde = chargement (chunks, textures) :
+    // la fenêtre ne dit rien de la cadence normale, on l'ignore.
+    if gel {
+        return;
+    }
+    if let Some(p) = baisse_qualite(moyenne, gfx.preset) {
+        info!("qualité auto : {moyenne:.1} i/s → préréglage {}", p.label());
+        gfx.preset = p;
+        *vu = Some(p);
+        *depuis = 0.0;
+        annonce.dire(format!("Graphismes réglés sur {} pour rester fluide (Options pour changer)", p.label()));
+    }
+}
+
 /// Préréglage par défaut selon la carte graphique : GPU intégré → Bas (mesure
 /// sur Radeon intégrée, ville de Brazzaville : Bas ≈ 33 i/s, Moyen ≈ 20,
 /// Haut ≈ 18) ; GPU dédié → Haut. Modifiable ensuite dans Options.
 fn preset_selon_gpu(info: Option<Res<bevy::render::renderer::RenderAdapterInfo>>, mut gfx: ResMut<Graphics>) {
+    // `ACADEMIE_GRAPHISMES=bas|moyen|haut` : préréglage de départ imposé (essais).
+    if let Ok(p) = std::env::var("ACADEMIE_GRAPHISMES") {
+        gfx.preset = match p.as_str() {
+            "bas" => Preset::Bas,
+            "moyen" => Preset::Moyen,
+            _ => Preset::Haut,
+        };
+        return;
+    }
     let Some(info) = info else { return };
     if format!("{:?}", info.device_type) == "IntegratedGpu" {
         gfx.preset = Preset::Bas;
@@ -502,11 +584,30 @@ fn fps_update(diag: Res<DiagnosticsStore>, gfx: Res<Graphics>, mut q: Query<(&mu
 /// Outil de mesure : `ACADEMIE_PERF=n` écrit dans la console, toutes les
 /// 2 s, les images/seconde moyennes et le pire temps d'image, puis quitte
 /// après `n` secondes. Préréglage graphique : `ACADEMIE_GRAPHISMES=bas|moyen|haut`.
+#[cfg(test)]
+mod tests_qualite {
+    use super::*;
+
+    #[test]
+    fn baisse_d_un_cran_sous_25_images() {
+        assert_eq!(baisse_qualite(18.0, Preset::Haut), Some(Preset::Moyen));
+        assert_eq!(baisse_qualite(22.0, Preset::Moyen), Some(Preset::Bas));
+        assert_eq!(baisse_qualite(12.0, Preset::Bas), None);
+        assert_eq!(baisse_qualite(40.0, Preset::Haut), None);
+    }
+}
+
 fn mesure_perf(
     time: Res<Time<Real>>,
     mut gfx: ResMut<Graphics>,
     mut etat: Local<(f32, u32, f32, f32, bool)>,
     mut exit: EventWriter<AppExit>,
+    maillages: Query<(&ViewVisibility, &Mesh3d)>,
+    entites: Query<Entity>,
+    meshes: Res<Assets<Mesh>>,
+    detail: Query<(Entity, &ViewVisibility, &Mesh3d, Option<&MeshMaterial3d<StandardMaterial>>)>,
+    noms: Query<&Name>,
+    parents: Query<&Parent>,
 ) {
     let Ok(duree) = std::env::var("ACADEMIE_PERF").map(|v| v.parse::<f32>().unwrap_or(30.0)) else { return };
     let (t_fen, n, pire, total, init) = &mut *etat;
@@ -529,7 +630,54 @@ fn mesure_perf(
     *n += 1;
     *pire = pire.max(dt);
     if *t_fen >= 2.0 {
-        info!("PERF t={:.0}s  {:.1} i/s  pire {:.1} ms", *total, *n as f32 / *t_fen, *pire * 1000.0);
+        // Objets dessinés (appels de dessin) et triangles visibles : le GPU
+        // intégré sature sur leur nombre, pas sur la résolution.
+        let (mut vus, mut tri) = (0usize, 0usize);
+        for (v, m) in &maillages {
+            if v.get() {
+                vus += 1;
+                tri += meshes.get(&m.0).map(|m| m.indices().map_or(m.count_vertices(), |i| i.len()) / 3).unwrap_or(0);
+            }
+        }
+        if std::env::var("ACADEMIE_PERF_DETAIL").is_ok() {
+            // Familles d'objets : nom de l'entité ou de son parent le plus proche.
+            let mut par: std::collections::HashMap<String, (usize, usize)> = std::collections::HashMap::new();
+            let mut paires = std::collections::HashSet::new();
+            for (e, v, m, mat) in &detail {
+                if !v.get() {
+                    continue;
+                }
+                paires.insert((m.0.id(), mat.map(|x| x.0.id())));
+                let mut nom = None;
+                let mut cur = Some(e);
+                for _ in 0..6 {
+                    let Some(c) = cur else { break };
+                    if let Ok(n) = noms.get(c) {
+                        nom = Some(n.as_str().chars().take_while(|c| !c.is_ascii_digit()).collect::<String>());
+                        break;
+                    }
+                    cur = parents.get(c).ok().map(|p| p.get());
+                }
+                let t = meshes.get(&m.0).map(|m| m.indices().map_or(m.count_vertices(), |i| i.len()) / 3).unwrap_or(0);
+                let k = par.entry(nom.unwrap_or_else(|| "(sans nom)".into())).or_default();
+                k.0 += 1;
+                k.1 += t;
+            }
+            let mut v: Vec<_> = par.into_iter().collect();
+            v.sort_by(|a, b| b.1 .1.cmp(&a.1 .1));
+            info!("PERF paires maillage+matériau distinctes (≈ appels de dessin) : {}", paires.len());
+            for (n, (c, t)) in v.iter().take(15) {
+                info!("PERF   {c:5} objets  {:.2} M tri  {n}", *t as f32 / 1e6);
+            }
+        }
+        info!(
+            "PERF t={:.0}s  {:.1} i/s  pire {:.1} ms  entités {}  maillages vus {vus}  triangles {:.2} M",
+            *total,
+            *n as f32 / *t_fen,
+            *pire * 1000.0,
+            entites.iter().len(),
+            tri as f32 / 1e6
+        );
         (*t_fen, *n, *pire) = (0.0, 0, 0.0);
     }
     if *total >= duree {

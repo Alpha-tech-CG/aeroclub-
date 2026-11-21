@@ -80,6 +80,10 @@ pub(crate) enum Act {
     BasculerSon,
     BasculerPilote,
     ChangerGraphismes,
+    /// Paramètres : changer la touche (false) ou le bouton de manette (true) de la commande `i`.
+    Remapper(usize, bool),
+    /// Paramètres : toutes les commandes par défaut.
+    CommandesParDefaut,
     Compte,
     ActualiserCarnet,
 }
@@ -173,6 +177,8 @@ struct Ecrans {
     message: Option<String>,
     /// Incrémenté à chaque changement : déclenche la reconstruction de la page.
     rev: u32,
+    /// Remappage en attente : (indice de la commande, manette ?).
+    remap: Option<(usize, bool)>,
 }
 
 /// Image de la carte de navigation cliquable (ajout de points tournants).
@@ -235,9 +241,42 @@ impl Plugin for ScreensPlugin {
         }
         app.add_systems(
             Update,
-            (dev_actes, echap, traiter_actes, clic_carte, clic_atlas, preparer_cartes, preparer_graphe, reconstruire.in_set(ReconstructionPages), survol_modules).chain().run_if(|s: Res<State<AppState>>| ETATS.contains(s.get())),
+            (dev_actes, echap, capturer_remap, traiter_actes, clic_carte, clic_atlas, preparer_cartes, preparer_graphe, reconstruire.in_set(ReconstructionPages), survol_modules).chain().run_if(|s: Res<State<AppState>>| ETATS.contains(s.get())),
         );
     }
+}
+
+/// Remappage en attente : la prochaine touche (ou le prochain bouton de
+/// manette) devient la commande choisie, enregistrée dans `controls.toml`, et
+/// les affectations du jeu sont rechargées aussitôt.
+fn capturer_remap(
+    mut commands: Commands,
+    keys: Res<ButtonInput<KeyCode>>,
+    gamepads: Query<&Gamepad>,
+    mut ecrans: ResMut<Ecrans>,
+) {
+    let Some((i, manette)) = ecrans.remap else { return };
+    if keys.just_pressed(KeyCode::Escape) {
+        ecrans.remap = None;
+        ecrans.rev += 1;
+        return;
+    }
+    let valeur = if manette {
+        gamepads.iter().flat_map(|g| g.get_just_pressed().copied().collect::<Vec<_>>()).find_map(crate::input::nom_bouton)
+    } else {
+        keys.get_just_pressed().copied().find_map(crate::input::nom_touche)
+    };
+    let Some(v) = valeur else { return };
+    let liste = crate::input::commandes_actuelles();
+    let Some((nom, lib, _, _)) = liste.get(i) else { return };
+    ecrans.message = Some(match crate::input::affecter(manette, nom, &v) {
+        Ok(Some(autre)) => format!("{lib} : {v} (retiré de « {autre} »)."),
+        Ok(None) => format!("{lib} : {v}."),
+        Err(e) => format!("Impossible d'écrire controls.toml : {e}"),
+    });
+    commands.insert_resource(crate::input::load_bindings());
+    ecrans.remap = None;
+    ecrans.rev += 1;
 }
 
 /// En entrant sur une page : coque + conteneur vide, sous-vue de départ.
@@ -258,8 +297,12 @@ fn entrer(
     // Outil de dev (lu une seule fois) : ACADEMIE_LECON=<code> [ACADEMIE_QUIZ=1],
     // ACADEMIE_MISSION=<n> ouvrent directement une leçon, un quiz, un briefing.
     let mut dev_mission = None;
-    if !*dev_lu {
-        *dev_lu = true;
+    // `entrer` est enregistré une fois PAR écran (une mémoire locale chacun) :
+    // le drapeau doit être global, sinon ACADEMIE_MISSION_VOL relançait le vol
+    // en arrivant au débriefing.
+    static DEV_LU: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let _ = &mut dev_lu;
+    if !DEV_LU.swap(true, std::sync::atomic::Ordering::Relaxed) {
         if let Ok(code) = std::env::var("ACADEMIE_LECON") {
             open.0 = Some((code, std::env::var("ACADEMIE_QUIZ").is_ok()));
         }
@@ -312,7 +355,8 @@ fn echap(
     mut ecrans: ResMut<Ecrans>,
     mut next: ResMut<NextState<AppState>>,
 ) {
-    if !keys.just_pressed(KeyCode::Escape) || search.focused {
+    // Remappage en attente : Échap l'annule seulement (voir `capturer_remap`).
+    if !keys.just_pressed(KeyCode::Escape) || search.focused || ecrans.remap.is_some() {
         return;
     }
     match (*state.get(), ecrans.cours, ecrans.missions) {
@@ -516,6 +560,18 @@ fn traiter_actes(
                 });
             }
             Act::BasculerSon => opts.sound_on = !opts.sound_on,
+            Act::Remapper(i, manette) => {
+                ecrans.remap = Some((i, manette));
+                ecrans.rev += 1;
+            }
+            Act::CommandesParDefaut => {
+                ecrans.remap = None;
+                ecrans.message = Some(match crate::input::reinitialiser_commandes() {
+                    Ok(()) => "Commandes remises par défaut.".to_string(),
+                    Err(e) => format!("Impossible d'écrire controls.toml : {e}"),
+                });
+                ecrans.rev += 1;
+            }
             Act::BasculerPilote => {
                 let femme = !career.pilote_femme;
                 career.choisir_pilote(femme);
@@ -1979,7 +2035,24 @@ fn page_parametres(c: &mut ChildBuilder, f: &Fonts, d: &Donnees) {
     };
     reglage(c, "Compte", &compte, label, Act::Compte);
 
-    section(c, f, "COMMANDES", |k| text(k, pages::CONTROLS_HELP, f.r(15.0), SOFT));
+    // Commandes : cliquer sur une touche ou un bouton, puis appuyer sur le nouveau.
+    let attente = d.ecrans_etat.remap;
+    section(c, f, "COMMANDES — CLAVIER ET MANETTE", |k| {
+        text(k, "Clique sur une touche ou un bouton pour le changer, puis appuie sur le nouveau (Échap : annuler). Une touche déjà prise est retirée de l'autre commande.", f.r(14.0), MUTED);
+        if let Some(m) = &d.ecrans_etat.message {
+            text(k, m, f.b(14.0), GOLD);
+        }
+        for (i, (_, nom, touche, bouton_pad)) in crate::input::commandes_actuelles().into_iter().enumerate() {
+            ligne(k, |r| {
+                r.spawn(Node { width: Val::Px(260.0), ..default() }).with_children(|t| text(t, &nom, f.r(15.0), SOFT));
+                let lib = |v: &str, attend: bool| if attend { "Appuie…".to_string() } else if v.is_empty() { "—".to_string() } else { v.to_string() };
+                bouton(r, f, &lib(&touche, attente == Some((i, false))), act(Act::Remapper(i, false)), attente == Some((i, false)));
+                bouton(r, f, &lib(&bouton_pad, attente == Some((i, true))), act(Act::Remapper(i, true)), attente == Some((i, true)));
+            });
+        }
+        ligne(k, |r| bouton(r, f, "Tout remettre par défaut", act(Act::CommandesParDefaut), false));
+        text(k, pages::CONTROLS_HELP, f.r(14.0), MUTED);
+    });
     let credits = crate::fleet::credits();
     if !credits.is_empty() {
         section(c, f, "CRÉDITS DES MODÈLES 3D", |k| {

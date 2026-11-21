@@ -391,8 +391,10 @@ pub(crate) fn streamer_chunks(
     cam: Query<&GlobalTransform, With<ChaseCam>>,
     mut tuiles: Query<(&TuileProcedurale, &mut Visibility)>,
     mut minuterie: Local<f32>,
+    gfx: Res<crate::render::Graphics>,
 ) {
     let now = time.elapsed_secs();
+    let portee = gfx.preset.portee();
     // Retraits différés.
     actifs.retraits.retain(|&(e, t)| {
         if now >= t {
@@ -423,7 +425,7 @@ pub(crate) fn streamer_chunks(
         let dy = (n0 - nord).max(nord - (n0 + t)).max(0.0);
         let d = (dx * dx + dy * dy).sqrt();
         let actuel = actifs.charges.get(&(cx, cy)).map(|c| c.lod);
-        let Some(voulu) = lod_voulu(d, actuel).and_then(|l| lod_dispo(mask, l)) else { continue };
+        let Some(voulu) = lod_voulu(d / portee, actuel).and_then(|l| lod_dispo(mask, l)) else { continue };
         vus.insert((cx, cy));
         if actuel == Some(voulu) {
             continue;

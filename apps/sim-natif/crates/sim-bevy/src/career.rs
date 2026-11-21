@@ -292,6 +292,11 @@ impl Career {
 }
 
 pub fn data_dir() -> PathBuf {
+    // `ACADEMIE_DONNEES=dossier` : sauvegardes ailleurs (essais automatiques :
+    // ne jamais écrire dans la vraie carrière du joueur).
+    if let Some(d) = std::env::var_os("ACADEMIE_DONNEES") {
+        return PathBuf::from(d);
+    }
     let base = std::env::var_os("APPDATA")
         .or_else(|| std::env::var_os("XDG_DATA_HOME"))
         .or_else(|| std::env::var_os("HOME"))
@@ -1006,6 +1011,7 @@ impl Plugin for CareerPlugin {
             .init_resource::<ActiveMission>()
             .init_resource::<LaunchRequest>()
             .add_systems(Update, launch_requested_flight)
+            .add_systems(Update, journal_etats)
             // (Pages Missions, Débriefing, Planifier : voir `screens.rs`.)
             // Suivi des objectifs + panneau pendant le vol.
             .add_systems(OnEnter(AppState::Flight), setup_mission_hud)
@@ -1197,6 +1203,13 @@ fn heading_diff(a: f32, b: f32) -> f32 {
         360.0 - d
     } else {
         d
+    }
+}
+
+/// Journal des changements d'écran (diagnostic des enchaînements).
+fn journal_etats(mut ev: EventReader<StateTransitionEvent<AppState>>) {
+    for e in ev.read() {
+        info!("écran : {:?} → {:?}", e.exited, e.entered);
     }
 }
 

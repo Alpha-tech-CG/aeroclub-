@@ -366,6 +366,107 @@ fn resolve(file: &ControlsFile) -> Bindings {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Remappage depuis le jeu (page Paramètres) : lecture et écriture de
+// `controls.toml` sans perdre les commentaires du joueur.
+// ---------------------------------------------------------------------------
+fn chemin_commandes() -> std::path::PathBuf {
+    crate::career::data_dir().join("controls.toml")
+}
+
+fn texte_commandes() -> String {
+    std::fs::read_to_string(chemin_commandes()).unwrap_or_else(|_| default_file_text())
+}
+
+/// Commandes affichées : (nom dans le fichier, libellé, touche, bouton) avec
+/// les valeurs effectives (défaut si la ligne manque).
+pub(crate) fn commandes_actuelles() -> Vec<(&'static str, String, String, String)> {
+    let file: ControlsFile = toml::from_str(&texte_commandes()).unwrap_or_default();
+    ACTIONS
+        .iter()
+        .map(|(name, _, key, pad)| {
+            let k = file.clavier.get(*name).cloned().unwrap_or_else(|| key.to_string());
+            let b = file.manette.get(*name).cloned().unwrap_or_else(|| pad.to_string());
+            (*name, libelle(name), k, b)
+        })
+        .collect()
+}
+
+/// « palonnier_gauche » → « Palonnier gauche ».
+pub(crate) fn libelle(name: &str) -> String {
+    let s = name.replace('_', " ");
+    let mut c = s.chars();
+    c.next().map(|p| p.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
+/// Nom de fichier d'une touche (`KeyQ`, `F5`…) si le jeu sait la relire.
+pub(crate) fn nom_touche(k: KeyCode) -> Option<String> {
+    let n = format!("{k:?}");
+    key_from_name(&n).map(|_| n)
+}
+
+/// Nom de fichier d'un bouton de manette si le jeu sait le relire.
+pub(crate) fn nom_bouton(b: GamepadButton) -> Option<String> {
+    let n = format!("{b:?}");
+    button_from_name(&n).map(|_| n)
+}
+
+/// Remplace (ou ajoute) `nom = "valeur"` dans la section `[section]` du texte.
+fn remplacer_ligne(texte: &str, section: &str, nom: &str, valeur: &str) -> String {
+    let mut out = Vec::new();
+    let mut dans = false;
+    let mut fait = false;
+    let entete = format!("[{section}]");
+    for l in texte.lines() {
+        let t = l.trim();
+        if t.starts_with('[') {
+            if dans && !fait {
+                out.push(format!("{nom} = \"{valeur}\""));
+                fait = true;
+            }
+            dans = t == entete;
+        } else if dans && !fait && t.split('=').next().map(str::trim) == Some(nom) && !t.starts_with('#') {
+            out.push(format!("{nom} = \"{valeur}\""));
+            fait = true;
+            continue;
+        }
+        out.push(l.to_string());
+    }
+    if !fait {
+        if !dans {
+            out.push(String::new());
+            out.push(entete);
+        }
+        out.push(format!("{nom} = \"{valeur}\""));
+    }
+    out.join("\n") + "\n"
+}
+
+/// Affecte `valeur` à la commande `nom` (clavier ou manette). Si une autre
+/// commande utilisait déjà cette touche, elle est libérée ; son nom est renvoyé.
+pub(crate) fn affecter(manette: bool, nom: &str, valeur: &str) -> std::io::Result<Option<String>> {
+    let section = if manette { "manette" } else { "clavier" };
+    let mut texte = texte_commandes();
+    let mut liberee = None;
+    for (autre, _, k, b) in commandes_actuelles() {
+        let v = if manette { b } else { k };
+        if autre != nom && v == valeur {
+            texte = remplacer_ligne(&texte, section, autre, "");
+            liberee = Some(libelle(autre));
+        }
+    }
+    texte = remplacer_ligne(&texte, section, nom, valeur);
+    std::fs::create_dir_all(crate::career::data_dir())?;
+    std::fs::write(chemin_commandes(), texte)?;
+    Ok(liberee)
+}
+
+/// Remet toutes les commandes par défaut.
+pub(crate) fn reinitialiser_commandes() -> std::io::Result<()> {
+    std::fs::create_dir_all(crate::career::data_dir())?;
+    std::fs::write(chemin_commandes(), default_file_text())
+}
+
 /// Charge `controls.toml` (et le crée avec les défauts s'il n'existe pas).
 pub(crate) fn load_bindings() -> Bindings {
     let path = crate::career::data_dir().join("controls.toml");
@@ -509,6 +610,23 @@ mod tests {
         assert!(b.keys.iter().any(|(a, k)| *a == Action::Command(SimCommand::FlapsCycle) && *k == KeyCode::KeyF));
         assert!(b.buttons.iter().any(|(a, k)| *a == Action::GazPlus && *k == GamepadButton::RightTrigger2));
         assert_eq!(b.pitch, Some((GamepadAxis::LeftStickY, true)));
+    }
+
+    #[test]
+    fn remappage_garde_les_commentaires_et_libere_le_doublon() {
+        let t = default_file_text();
+        let t2 = remplacer_ligne(&t, "clavier", "volets", "KeyQ");
+        assert!(t2.contains("volets = \"KeyQ\"") && t2.contains("# Commandes de l'Académie"));
+        // La section manette n'est pas touchée.
+        assert!(t2.contains("[manette]\n") && t2.matches("volets = ").count() == 2);
+        let f: ControlsFile = toml::from_str(&t2).unwrap();
+        assert_eq!(f.clavier.get("volets").map(String::as_str), Some("KeyQ"));
+        // Ligne absente : ajoutée à la fin de sa section.
+        let t3 = remplacer_ligne("[clavier]\n[manette]\n", "manette", "train", "West");
+        assert!(t3.contains("[manette]\ntrain = \"West\""));
+        assert_eq!(nom_touche(KeyCode::KeyQ).as_deref(), Some("KeyQ"));
+        assert_eq!(nom_bouton(GamepadButton::South).as_deref(), Some("South"));
+        assert_eq!(libelle("palonnier_gauche"), "Palonnier gauche");
     }
 
     #[test]

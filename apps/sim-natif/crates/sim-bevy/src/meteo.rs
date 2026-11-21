@@ -363,6 +363,7 @@ fn setup_meteo(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mat
                 MeshMaterial3d(mat),
                 Transform::from_xyz(ce + off.x, FIELD_ELEV_M + 1_500.0 + h, -cn + off.y).with_scale(Vec3::new(t * 1.4, t, 1.0)),
                 Visibility::Hidden,
+                Name::new("Nuage"),
                 NotShadowCaster,
                 NotShadowReceiver,
                 Bouffee { nuage: i, centre: Vec2::new(ce + off.x, -cn + off.y), dessus_base: h, tour },

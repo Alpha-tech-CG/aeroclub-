@@ -95,6 +95,15 @@ impl Situation {
         sim.set_tanks(self.carburant_l[0], self.carburant_l[1]);
         sim.engine_power = self.moteur.clamp(0.0, 1.0);
         sim.engine_running = self.moteur_tourne;
+        if self.moteur_tourne {
+            // Moteur en marche : circuit électrique et allumage aussi (sinon
+            // l'avion vole « hors tension », jauges et radios éteintes).
+            sim.magnetos = fdm::Magnetos::Both;
+            sim.set_mixture(1.0);
+            sim.master_on = true;
+            sim.master_alt = true;
+            sim.avionics_on = true;
+        }
         sim.ice = self.givre.clamp(0.0, 1.0);
         sim.qnh_actual = self.qnh_reel;
         sim.qnh_set = self.qnh_affiche;
@@ -156,7 +165,10 @@ fn charger(
     meteo: &mut Meteo,
     ins: &mut Instructeur,
     annonce: &mut Annonce,
+    prevol: &mut crate::prevol::Prevol,
 ) {
+    // Une situation est un vol déjà commencé : pas de visite prévol.
+    prevol.actif = false;
     s.appliquer(&mut sim.0, input);
     clock.hours = s.heure.rem_euclid(24.0);
     meteo.ciel = s.ciel();
@@ -175,10 +187,11 @@ fn au_demarrage(
     mut meteo: ResMut<Meteo>,
     mut ins: ResMut<Instructeur>,
     mut annonce: ResMut<Annonce>,
+    mut prevol: ResMut<crate::prevol::Prevol>,
 ) {
     let Ok(chemin) = std::env::var("ACADEMIE_SITUATION") else { return };
     match Situation::lire(Path::new(&chemin)) {
-        Ok(s) => charger(&s, &mut sim, &mut input, &mut clock, &mut meteo, &mut ins, &mut annonce),
+        Ok(s) => charger(&s, &mut sim, &mut input, &mut clock, &mut meteo, &mut ins, &mut annonce, &mut prevol),
         Err(e) => {
             warn!("situation illisible : {e}");
             annonce.dire("Situation illisible : voir le journal");
@@ -196,6 +209,7 @@ fn touches(
     mut meteo: ResMut<Meteo>,
     mut ins: ResMut<Instructeur>,
     mut annonce: ResMut<Annonce>,
+    mut prevol: ResMut<crate::prevol::Prevol>,
 ) {
     if keys.just_pressed(KeyCode::F10) {
         let s = Situation::capturer(&sim.0, &input, clock.hours, meteo.ciel);
@@ -212,7 +226,7 @@ fn touches(
     }
     if keys.just_pressed(KeyCode::F11) {
         match derniere(&dossier()).map(|p| Situation::lire(&p)) {
-            Some(Ok(s)) => charger(&s, &mut sim, &mut input, &mut clock, &mut meteo, &mut ins, &mut annonce),
+            Some(Ok(s)) => charger(&s, &mut sim, &mut input, &mut clock, &mut meteo, &mut ins, &mut annonce, &mut prevol),
             Some(Err(e)) => {
                 warn!("situation illisible : {e}");
                 annonce.dire("Dernière situation illisible");

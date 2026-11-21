@@ -134,6 +134,47 @@ pub(crate) fn dire(canal: Canal, texte: &str) -> bool {
     true
 }
 
+/// Voix Windows (SAPI) de l'instructeur : elle parle dans un processus à part
+/// qui ne dit pas quand il a fini ; on retient l'heure de fin estimée.
+static FIN_WINDOWS_MS: AtomicU64 = AtomicU64::new(0);
+
+fn horloge_ms() -> u64 {
+    static DEBUT: OnceLock<std::time::Instant> = OnceLock::new();
+    DEBUT.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
+}
+
+/// Durée de lecture estimée (s) d'une phrase par la voix Windows française
+/// (débit +1 : environ 15 caractères par seconde, plus une respiration).
+pub(crate) fn duree_windows(texte: &str) -> f32 {
+    texte.chars().count() as f32 / 15.0 + 0.5
+}
+
+/// L'instructeur commence une phrase avec la voix Windows (la nouvelle coupe
+/// l'ancienne : la fin estimée est remplacée).
+pub(crate) fn instructeur_windows_dit(texte: &str) {
+    let fin = horloge_ms() + (duree_windows(texte) * 1000.0) as u64;
+    info!("instructeur (voix Windows) : {:.1} s", duree_windows(texte));
+    FIN_WINDOWS_MS.store(fin, Ordering::Relaxed);
+}
+
+/// Fin (estimée à la milliseconde près : durée du son) du message radio en cours.
+static FIN_RADIO_MS: AtomicU64 = AtomicU64::new(0);
+
+/// Un message radio de `secondes` commence.
+pub(crate) fn radio_commence(secondes: f32) {
+    FIN_RADIO_MS.store(horloge_ms() + (secondes * 1000.0) as u64, Ordering::Relaxed);
+}
+
+/// Vrai tant que la radio parle (voix Windows ou ElevenLabs).
+pub(crate) fn radio_parle() -> bool {
+    parle(Canal::Radio) || horloge_ms() < FIN_RADIO_MS.load(Ordering::Relaxed)
+}
+
+/// Vrai tant que l'instructeur parle, quelle que soit sa voix.
+pub(crate) fn instructeur_parle() -> bool {
+    parle(Canal::Instructeur) || horloge_ms() < FIN_WINDOWS_MS.load(Ordering::Relaxed)
+}
+
 /// Vrai tant que la voix ElevenLabs parle (ou va parler) sur ce canal.
 pub(crate) fn parle(canal: Canal) -> bool {
     EN_LIGNE.load(Ordering::Relaxed)
@@ -268,6 +309,13 @@ fn jouer(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn instructeur_windows_occupe_le_temps_de_sa_phrase() {
+        assert!((duree_windows("Belle montée, bien stable. Continue comme ça.") - 3.5).abs() < 0.3);
+        instructeur_windows_dit("Une phrase assez longue pour durer plusieurs secondes.");
+        assert!(instructeur_parle());
+    }
 
     #[test]
     fn empreinte_stable() {

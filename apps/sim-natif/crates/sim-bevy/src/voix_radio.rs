@@ -155,8 +155,11 @@ fn jouer(
         voix.en_cours = None;
     }
     // Une seule voix sur la fréquence, et on laisse finir l'instructeur.
-    if voix.en_cours.is_none() && !crate::voix::parle(crate::voix::Canal::Instructeur) {
+    if voix.en_cours.is_none() && !crate::voix::instructeur_parle() {
         if let Some(son) = voix.file.pop_front() {
+            let duree = son.echantillons.len() as f32 / son.sr as f32;
+            info!("voix radio : lecture de {duree:.1} s");
+            crate::voix::radio_commence(duree);
             let volume = if opts.sound_on { 1.0 } else { 0.0 };
             let e = commands.spawn((AudioPlayer(sons.add(son)), PlaybackSettings { mode: PlaybackMode::Despawn, volume: Volume::new(volume), ..default() })).id();
             voix.en_cours = Some(e);
@@ -174,7 +177,7 @@ fn jouer(
             continue;
         };
         let son = SonRadio { sr, echantillons: Arc::new(effet_radio(&ech, sr)) };
-        info!("voix radio : {:.1} s jouées ({chemin})", son.echantillons.len() as f32 / sr as f32);
+        debug!("voix radio : {:.1} s prêtes ({chemin})", son.echantillons.len() as f32 / sr as f32);
         prets.push(son);
     }
     drop(rx);

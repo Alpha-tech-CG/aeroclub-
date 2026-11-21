@@ -347,6 +347,8 @@ pub(crate) struct Instructeur {
     actif_avant: bool,
     voix: Option<Mutex<std::process::ChildStdin>>,
     voix_essayee: bool,
+    /// Phrase à dire dès que la radio se tait (la plus récente remplace).
+    a_dire_apres_radio: Option<String>,
     /// Bonnes pratiques saluées pendant le vol (lues par le débriefing).
     pub(crate) bravos: Vec<Bravo>,
     /// Depuis combien de temps (s) chaque bravo est tenu.
@@ -392,6 +394,13 @@ impl Instructeur {
         if std::env::var("ACADEMIE_VOIX").as_deref() == Ok("0") {
             return;
         }
+        // On ne parle pas par-dessus la radio : la phrase attend (la bulle,
+        // elle, s'affiche tout de suite).
+        if crate::voix::radio_parle() {
+            self.a_dire_apres_radio = Some(texte.to_string());
+            return;
+        }
+        self.a_dire_apres_radio = None;
         // Voix ElevenLabs si elle est configurée, sinon la voix Windows.
         if crate::voix::dire(crate::voix::Canal::Instructeur, texte) {
             return;
@@ -404,6 +413,10 @@ impl Instructeur {
         if let Some(v) = &self.voix {
             if let Ok(mut w) = v.lock() {
                 perdu = writeln!(w, "{texte}").and_then(|_| w.flush()).is_err();
+            }
+            // La radio attend la fin de la phrase (pas de voix superposées).
+            if !perdu {
+                crate::voix::instructeur_windows_dit(texte);
             }
         }
         if perdu {
@@ -453,6 +466,12 @@ fn suivre_vol(
         ins.reset();
     }
     ins.actif_avant = actif;
+    // Phrase retenue pendant un message radio : dite dès que la radio se tait.
+    if !crate::voix::radio_parle() {
+        if let Some(t) = ins.a_dire_apres_radio.take() {
+            ins.parler(&t);
+        }
+    }
     let dt = time.delta_secs();
     ins.reste = (ins.reste - dt).max(0.0);
     ins.depuis_dernier += dt;

@@ -76,6 +76,7 @@ mod rejeu;
 mod gps;
 mod marque;
 mod meteo;
+mod atmosphere;
 mod situation;
 mod alarmes;
 mod voix_radio;
@@ -195,6 +196,7 @@ fn main() {
         .add_plugins(trajet::TrajetPlugin)
         // Ciel, brume, HDR, ombres, préréglages graphiques, compteur F3.
         .add_plugins(sol_detail::SolDetailPlugin)
+        .add_plugins(atmosphere::AtmospherePlugin)
         .add_plugins(commandes::CommandesPlugin)
         .add_plugins(prevol::PrevolPlugin)
         .add_plugins(carburant::CarburantPlugin)

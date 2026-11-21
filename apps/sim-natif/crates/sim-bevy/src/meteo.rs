@@ -501,7 +501,10 @@ fn soleil(
     }
     if let Some(m) = mats.and_then(|m| materials.get_mut(&m.soleil)) {
         let a = (1.0 - r.voile * 1.6).clamp(0.0, 1.0) * if r.visibilite_m < 8_000.0 { 0.6 } else { 1.0 };
-        let c = Color::srgba(1.0, 0.95, 0.85, a);
+        // Teinte de la lumière du soleil (atmosphère) : blanc doré le jour,
+        // orange puis rouge quand il se couche.
+        let l = lumiere.color.to_linear();
+        let c = Color::LinearRgba(LinearRgba::new(l.red, l.green * 0.97, l.blue * 0.9, a));
         if m.base_color != c {
             m.base_color = c;
         }

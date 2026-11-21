@@ -209,10 +209,6 @@ pub(crate) fn nuit(h: f32) -> f32 {
 }
 
 /// Interpolation linéaire entre deux couleurs sRGB.
-pub(crate) fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> Color {
-    Color::srgb(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t)
-}
-
 // ---------------------------------------------------------------------------
 // Monde (engine/world + renderer).
 // ---------------------------------------------------------------------------
@@ -289,8 +285,12 @@ pub(crate) fn update_daynight(
     let (toward_sun, elev) = soleil(clock.hours);
     for (mut t, mut light) in &mut q {
         t.look_to(-toward_sun, Vec3::Y); // la lumière voyage à l'opposé du soleil
-        light.illuminance = 11000.0 * elev;
-        light.color = lerp3([1.0, 0.6, 0.35], [1.0, 0.98, 0.95], elev); // chaud → blanc
+        // Couleur et force : la lumière qui traverse l'atmosphère (même modèle
+        // que le ciel) — blanche à midi, dorée puis rouge au ras de l'horizon.
+        let tr = crate::atmosphere::transmission_soleil(crate::atmosphere::soleil_vrai(clock.hours), FIELD_ELEV_M);
+        let m = tr.max_element().max(1e-4);
+        light.illuminance = 11000.0 * elev * (0.4 + 0.6 * m);
+        light.color = Color::linear_rgb(tr.x / m, tr.y / m, tr.z / m);
     }
 
     // L'ambiance (ciel + reste uniforme) est réglée par `ciel_env::ambiance`.

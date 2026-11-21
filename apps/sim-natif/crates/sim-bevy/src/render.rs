@@ -18,7 +18,6 @@ use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::pbr::{CascadeShadowConfigBuilder, DistanceFog, FogFalloff, NotShadowCaster};
 use bevy::prelude::*;
-use bevy::render::mesh::VertexAttributeValues;
 
 use crate::camera::ChaseCam;
 use crate::instruments::InstrumentCam;
@@ -133,6 +132,7 @@ fn lerp(a: Color, b: Color, t: f32) -> Color {
 }
 
 /// Caméra HDR + portée longue + brume ; dôme de ciel ; sol lointain ; ombres.
+#[allow(clippy::too_many_arguments)]
 fn setup_render(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -143,6 +143,7 @@ fn setup_render(
     gfx: Res<Graphics>,
     tex: Option<Res<crate::decor::Textures>>,
     mut images: ResMut<Assets<Image>>,
+    mut ciel_mats: ResMut<Assets<crate::atmosphere::CielMat>>,
 ) {
     use crate::region::{REGION_E, REGION_N};
     // Couleur moyenne de l'image satellite si elle existe (raccord sans couture).
@@ -199,17 +200,12 @@ fn setup_render(
     }
 
     // Dôme de ciel (sphère vue de l'intérieur, sans éclairage ni brume).
-    let mut dome = Sphere::new(1.0).mesh().uv(48, 24);
-    paint_dome(&mut dome, &sky, Lueur { vers_soleil: Vec3::Y, teinte: Vec3::ZERO, oppose: 0.0 });
+    // Le ciel est calculé pixel par pixel (`ciel.wgsl`) : la sphère ne sert
+    // que de support (vue de l'intérieur).
+    let dome = Sphere::new(1.0).mesh().uv(48, 24);
     commands.spawn((
         Mesh3d(meshes.add(dome)),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::WHITE,
-            unlit: true,
-            fog_enabled: false,
-            cull_mode: None,
-            ..default()
-        })),
+        MeshMaterial3d(ciel_mats.add(crate::atmosphere::CielMat::default())),
         Transform::from_scale(Vec3::splat(SKY_R)),
         NotShadowCaster,
         SkyDome,
@@ -236,142 +232,91 @@ fn setup_render(
 }
 
 /// Couleurs de sommet du dôme : dégradé horizon → zénith (sous l'horizon : brume).
-/// Éclairage du dôme par le soleil (en plus du dégradé horizon → zénith).
-#[derive(Clone, Copy)]
-struct Lueur {
-    /// Direction vers le soleil (monde).
-    vers_soleil: Vec3,
-    /// Couleur de la diffusion autour du soleil (linéaire, déjà pondérée).
-    teinte: Vec3,
-    /// Assombrissement du côté opposé au soleil (0..1), fort au crépuscule.
-    oppose: f32,
-}
+/// Luminance visée de l'horizon (radiance relative) : au-delà, l'exposition baisse.
+const EXPO_CIBLE: f32 = 0.6;
 
-/// Peint le dôme : dégradé vertical, halo autour du soleil (diffusion de Mie,
-/// serrée), bande d'horizon plus claire et plus chaude côté soleil, et côté
-/// opposé plus bleu-sombre au lever et au coucher.
-fn paint_dome(mesh: &mut Mesh, sky: &SkyColors, lueur: Lueur) {
-    let Some(VertexAttributeValues::Float32x3(pos)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { return };
-    let colors: Vec<[f32; 4]> = pos
-        .iter()
-        .map(|p| {
-            let d = Vec3::from_array(*p).normalize_or(Vec3::Y);
-            let y = d.y;
-            let base = if y <= 0.0 { sky.horizon } else { lerp(sky.horizon, sky.zenith, y.powf(0.55)) };
-            let c = base.to_linear();
-            let mut v = Vec3::new(c.red, c.green, c.blue);
-            let cos = d.dot(lueur.vers_soleil);
-            // Halo serré autour du disque + halo large, surtout près de l'horizon.
-            let serre = ((cos - 1.0) * 40.0).exp();
-            let large = ((cos - 1.0) * 3.0).exp() * (1.0 - y.max(0.0)).powi(2);
-            v += lueur.teinte * (0.9 * serre + 0.45 * large);
-            // Côté opposé : ciel plus sombre et plus bleu (ombre de la Terre).
-            let anti = ((-cos).max(0.0) * (1.0 - y.abs())).powf(1.5) * lueur.oppose;
-            v = v * (1.0 - 0.35 * anti) + Vec3::new(0.0, 0.004, 0.02) * anti;
-            [v.x, v.y, v.z, 1.0]
-        })
-        .collect();
-    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
-}
-
-/// Couleurs du ciel selon l'heure du jeu ; met à jour dôme, brume et fond.
+/// Couleurs du ciel selon l'heure du jeu : le dôme (shader) reçoit le soleil
+/// et le voile ; la brume, le fond et l'ambiance reçoivent les couleurs du
+/// même modèle physique (`atmosphere.rs`), calculées en Rust.
+#[allow(clippy::too_many_arguments)]
 fn update_sky(
     clock: Res<GameClock>,
+    time: Res<Time>,
     mut sky: ResMut<SkyColors>,
     mut clear: ResMut<ClearColor>,
     gfx: Res<Graphics>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    domes: Query<&Mesh3d, With<SkyDome>>,
+    domes: Query<&MeshMaterial3d<crate::atmosphere::CielMat>, With<SkyDome>>,
+    mut ciel_mats: ResMut<Assets<crate::atmosphere::CielMat>>,
     mut fogs: Query<&mut DistanceFog>,
-    mut last: Local<f32>,
-    mut voile_prec: Local<f32>,
+    mut dernier: Local<Option<(i32, i32, i32)>>,
+    mut expo: Local<Option<f32>>,
     env: Option<Res<crate::ciel_env::CielEnv>>,
     mut images: ResMut<Assets<Image>>,
     cams: Query<&GlobalTransform, With<ChaseCam>>,
-    mut tranche_prec: Local<i32>,
 ) {
-    // Hauteur du soleil (0 la nuit, 1 à midi), comme `update_daynight`.
-    let h = clock.hours;
-    let (vers_soleil, elev) = crate::world::soleil(h);
-    // Altitude de la caméra par tranches de 250 m : le ciel fonce en montant.
-    let alt = cams.get_single().map(|c| c.translation().y - crate::world::FIELD_ELEV_M).unwrap_or(0.0).max(0.0);
-    let tranche = (alt / 250.0) as i32;
-    // Pas besoin de repeindre le dôme à chaque image : seulement si le soleil a bougé.
-    if (elev - *last).abs() < 0.01 && *last != 0.0 && (gfx.voile - *voile_prec).abs() < 0.01 && tranche == *tranche_prec {
-        return;
+    use crate::atmosphere as atmo;
+    let soleil = atmo::soleil_vrai(clock.hours);
+    let nuit = atmo::nuit(soleil);
+    let alt = cams.get_single().map(|c| c.translation().y).unwrap_or(crate::world::FIELD_ELEV_M).max(1.0);
+    let voile = gfx.voile.clamp(0.0, 1.0);
+    let teinte = atmo::teinte_horizon(soleil, alt);
+
+    // Brume et ambiance : seulement quand le soleil, le voile ou l'altitude
+    // (tranches de 250 m) ont changé.
+    let cle = ((soleil.y * 400.0) as i32, (voile * 50.0) as i32, (alt / 250.0) as i32);
+    let recalcul = *dernier != Some(cle);
+    let resume = recalcul.then(|| atmo::resume(soleil, alt));
+    if let Some((_, h, _)) = resume {
+        // Exposition : comme l'œil, on se règle sur la lumière du ciel. Au
+        // coucher, l'horizon côté soleil est des dizaines de fois plus
+        // lumineux : sans réglage, tout l'écran sature en beige.
+        let lum = h.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+        *expo = Some((EXPO_CIBLE / lum.max(1e-4)).clamp(0.25, 1.0));
     }
-    *last = elev.max(1e-4);
-    *voile_prec = gfx.voile;
-    *tranche_prec = tranche;
+    let k = expo.unwrap_or(1.0);
 
-    let night = SkyColors {
-        zenith: Color::srgb(0.01, 0.015, 0.05),
-        horizon: Color::srgb(0.04, 0.05, 0.10),
-        ground_haze: Color::srgb(0.03, 0.035, 0.06),
-    };
-    let dawn = SkyColors {
-        zenith: Color::srgb(0.18, 0.26, 0.52),
-        horizon: Color::srgb(0.98, 0.62, 0.40),
-        ground_haze: Color::srgb(0.62, 0.50, 0.46),
-    };
-    let noon = SkyColors::default();
-    let mix = |a: SkyColors, b: SkyColors, t: f32| SkyColors {
-        zenith: lerp(a.zenith, b.zenith, t),
-        horizon: lerp(a.horizon, b.horizon, t),
-        ground_haze: lerp(a.ground_haze, b.ground_haze, t),
-    };
-    *sky = if elev <= 0.01 {
-        night
-    } else if elev < 0.25 {
-        mix(night, dawn, elev / 0.25)
-    } else {
-        mix(dawn, noon, ((elev - 0.25) / 0.5).min(1.0))
-    };
-    // Ciel couvert : le bleu tourne au gris, plus sombre au zénith qu'à l'horizon.
-    if gfx.voile > 0.0 {
-        let l = 0.15 + 0.85 * elev;
-        let gris = SkyColors {
-            zenith: Color::srgb(0.42 * l, 0.45 * l, 0.50 * l),
-            horizon: Color::srgb(0.62 * l, 0.64 * l, 0.67 * l),
-            ground_haze: Color::srgb(0.55 * l, 0.57 * l, 0.60 * l),
-        };
-        *sky = mix(*sky, gris, gfx.voile.clamp(0.0, 1.0));
-    }
-
-    // En altitude, moins d'air au-dessus : zénith plus profond, horizon plus pâle.
-    let a = (tranche as f32 * 250.0 / 4000.0).clamp(0.0, 1.0) * (1.0 - gfx.voile.clamp(0.0, 1.0));
-    if a > 0.0 {
-        let profond = Color::srgb(0.06, 0.20, 0.55);
-        sky.zenith = lerp(sky.zenith, lerp(profond, sky.zenith, 1.0 - elev.min(1.0)), 0.55 * a);
-        sky.horizon = lerp(sky.horizon, Color::srgb(0.80, 0.86, 0.94), 0.25 * a * elev);
-    }
-
-    // Diffusion autour du soleil : orangée au ras de l'horizon, blanc-jaune
-    // en journée, éteinte sous un ciel couvert et la nuit.
-    let bas = 1.0 - elev.clamp(0.0, 1.0);
-    let ouvert = (1.0 - gfx.voile.clamp(0.0, 1.0) * 1.2).max(0.0);
-    let visible = (elev / 0.05).clamp(0.0, 1.0);
-    let chaud = Vec3::new(1.0, 0.42, 0.12);
-    let blanc = Vec3::new(1.0, 0.90, 0.70);
-    let teinte = chaud.lerp(blanc, elev.sqrt()) * (0.35 + 0.65 * bas) * ouvert * visible;
-    let lueur = Lueur { vers_soleil, teinte, oppose: bas.powi(2) * ouvert * visible };
-
-    clear.0 = sky.horizon;
+    // Dôme : chaque image (quelques nombres), pour les étoiles qui scintillent.
     for m in &domes {
-        if let Some(mesh) = meshes.get_mut(&m.0) {
-            paint_dome(mesh, &sky, lueur);
+        if let Some(mat) = ciel_mats.get_mut(&m.0) {
+            mat.u = atmo::CielUniforme {
+                soleil: soleil.extend(0.0),
+                params: Vec4::new(voile, nuit, time.elapsed_secs(), atmo::ECLAT * k),
+                teinte: teinte.extend(1.0),
+            };
         }
     }
+    let Some((z, h, cote)) = resume else { return };
+    *dernier = Some(cle);
+    let (z, h, cote) = (z * k, h * k, cote * k);
+    let lin = |v: Vec3| Color::LinearRgba(LinearRgba::new(v.x, v.y, v.z, 1.0));
+    // Plancher de nuit (lune, ville) : jamais tout noir.
+    let plancher_z = Vec3::new(0.006, 0.009, 0.022);
+    let plancher_h = Vec3::new(0.012, 0.014, 0.022);
+    let (z, h) = (z.max(plancher_z), h.max(plancher_h));
+    *sky = SkyColors { zenith: lin(z), horizon: lin(h), ground_haze: lin(h * 0.85) };
+    // Ciel couvert : le bleu tourne au gris, plus sombre au zénith qu'à l'horizon.
+    if voile > 0.0 {
+        let gris = |v: Vec3, f: f32| {
+            let l = v.dot(Vec3::new(0.2126, 0.7152, 0.0722)) * f;
+            Color::LinearRgba(LinearRgba::new(l * 0.95, l * 0.97, l, 1.0))
+        };
+        sky.zenith = lerp(sky.zenith, gris(z, 0.75), voile);
+        sky.horizon = lerp(sky.horizon, gris(h, 1.0), voile);
+        sky.ground_haze = lerp(sky.ground_haze, gris(h * 0.85, 1.0), voile);
+    }
+
+    clear.0 = sky.horizon;
     if let Some(env) = env {
         crate::ciel_env::mettre_a_jour(&mut images, &env, &sky);
     }
-    // La brume s'éclaire aussi côté soleil, de la même teinte que le halo.
-    let t = teinte.min(Vec3::ONE);
+    // La brume s'éclaire côté soleil, de l'écart entre l'horizon côté soleil
+    // et l'horizon moyen (orangé au coucher, blanc à midi).
+    let surplus = ((cote - h).max(Vec3::ZERO) / cote.max_element().max(1e-3)).min(Vec3::ONE) * (1.0 - voile);
     for mut fog in &mut fogs {
         fog.color = sky.horizon;
         fog.falloff = FogFalloff::from_visibility_squared(gfx.visibility_m);
-        fog.directional_light_color = Color::LinearRgba(LinearRgba::new(t.x, t.y, t.z, 0.6 * ouvert * visible));
-        fog.directional_light_exponent = 12.0 + 20.0 * elev;
+        fog.directional_light_color = Color::LinearRgba(LinearRgba::new(surplus.x, surplus.y, surplus.z, 0.7));
+        fog.directional_light_exponent = 10.0 + 30.0 * soleil.y.max(0.0);
     }
 }
 
@@ -597,6 +542,7 @@ mod tests_qualite {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn mesure_perf(
     time: Res<Time<Real>>,
     mut gfx: ResMut<Graphics>,
@@ -664,7 +610,7 @@ fn mesure_perf(
                 k.1 += t;
             }
             let mut v: Vec<_> = par.into_iter().collect();
-            v.sort_by(|a, b| b.1 .1.cmp(&a.1 .1));
+            v.sort_by_key(|x| std::cmp::Reverse(x.1 .1));
             info!("PERF paires maillage+matériau distinctes (≈ appels de dessin) : {}", paires.len());
             for (n, (c, t)) in v.iter().take(15) {
                 info!("PERF   {c:5} objets  {:.2} M tri  {n}", *t as f32 / 1e6);

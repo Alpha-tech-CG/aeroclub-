@@ -33,6 +33,10 @@ pub(crate) fn dev_start_state() -> State {
             return s;
         }
     }
+    // `ACADEMIE_VOL=parking` : au parking de l'aéroclub (roulage, trafic).
+    if std::env::var("ACADEMIE_VOL").as_deref() == Ok("parking") {
+        return crate::aerodrome::parking_aeroclub_state();
+    }
     if std::env::var("ACADEMIE_VOL").as_deref() == Ok("air") {
         crate::aerodrome::final_approach_state(4000.0, 250.0, 50.0)
     } else {

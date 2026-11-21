@@ -1,0 +1,7 @@
+# Voix ElevenLabs de l'Académie (instructeur, professeur, Tour et Sol).
+# Copier ce fichier vers %APPDATA%\academie-pilotage\voix.toml et le remplir.
+# Ne jamais committer le vrai fichier : il contient la clé du compte.
+
+cle_api = ""     # Profil ElevenLabs → API Keys
+voix_id = ""     # Voices → la voix choisie → « Voice ID »
+modele = "eleven_multilingual_v2"   # facultatif (ex. "eleven_v3")

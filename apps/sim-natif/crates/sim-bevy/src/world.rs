@@ -266,6 +266,17 @@ pub(crate) fn setup_world(
 // ---------------------------------------------------------------------------
 // Cycle jour/nuit : soleil animé et lumière selon l'heure (jour en 8 min).
 // ---------------------------------------------------------------------------
+
+/// Direction vers le soleil (repère monde, arc Est→Ouest) et élévation
+/// (0 la nuit, 1 à midi) à une heure donnée.
+pub(crate) fn soleil(h: f32) -> (Vec3, f32) {
+    // Progression du jour entre 6 h et 18 h ; élévation du soleil = sin.
+    let day = ((h - 6.0) / 12.0).clamp(0.0, 1.0);
+    let angle = day * std::f32::consts::PI;
+    let elev = if (6.0..=18.0).contains(&h) { angle.sin() } else { 0.0 };
+    (Vec3::new(angle.cos(), angle.sin().max(0.02), -0.25).normalize(), elev)
+}
+
 pub(crate) fn update_daynight(
     time: Res<Time>,
     mut clock: ResMut<GameClock>,
@@ -274,15 +285,7 @@ pub(crate) fn update_daynight(
     if std::env::var("ACADEMIE_HEURE_FIGE").is_err() {
         clock.hours = (clock.hours + time.delta_secs() * (24.0 / 480.0)) % 24.0;
     }
-    let h = clock.hours;
-
-    // Progression du jour entre 6 h et 18 h ; élévation du soleil = sin.
-    let day = ((h - 6.0) / 12.0).clamp(0.0, 1.0);
-    let angle = day * std::f32::consts::PI;
-    let elev = if (6.0..=18.0).contains(&h) { angle.sin() } else { 0.0 };
-
-    // Direction vers le soleil (arc Est→Ouest dans le plan X-Y).
-    let toward_sun = Vec3::new(angle.cos(), angle.sin().max(0.02), -0.25).normalize();
+    let (toward_sun, elev) = soleil(clock.hours);
     for (mut t, mut light) in &mut q {
         t.look_to(-toward_sun, Vec3::Y); // la lumière voyage à l'opposé du soleil
         light.illuminance = 11000.0 * elev;

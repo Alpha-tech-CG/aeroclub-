@@ -115,6 +115,20 @@ pub(crate) fn runway_start_state() -> fdm::State {
 /// along, lat), nez tourné vers la piste.
 pub(crate) const PARKING_AEROCLUB: (f32, f32) = (-420.0, 590.0);
 
+/// Places de parking de l'aéroclub (along, lat) : la 1re est celle de l'élève,
+/// les autres accueillent les avions du trafic.
+pub(crate) const PLACES_PARKING: [(f32, f32); 7] =
+    [(-420.0, 590.0), (-470.0, 590.0), (-370.0, 590.0), (-520.0, 590.0), (-570.0, 590.0), (-620.0, 590.0), (-670.0, 590.0)];
+
+/// Points d'arrêt (along, lat) : là où une bretelle de taxiway rejoint la
+/// piste, à 90 m de l'axe. On y attend l'autorisation de la Tour.
+pub(crate) const POINTS_ARRET: [(f32, f32); 5] = [(-1637.0, 90.0), (-226.0, 90.0), (691.0, 90.0), (-232.0, -90.0), (692.0, -90.0)];
+
+/// Hauteur des revêtements (piste, taxiways, aires) au-dessus du sol : la
+/// photo aérienne est plaquée à +12–14 cm sur l'aérodrome et les cachait.
+/// L'avion est relevé d'autant quand il roule (`aircraft_view::update_aircraft`).
+pub(crate) const REVETEMENT: f32 = 0.17;
+
 /// Avion garé devant l'aéroclub, nez vers la piste (départ « roulage et radio »).
 pub(crate) fn parking_aeroclub_state() -> fdm::State {
     let mut s = fdm::State::on_ground();
@@ -294,11 +308,53 @@ fn runway_markings() -> Quads {
     q
 }
 
+/// Marquages jaunes au sol : points d'arrêt (deux lignes pleines côté
+/// taxiway, deux pointillées côté piste, sur toute la largeur de la bretelle)
+/// et places de parking (ligne d'entrée depuis le taxiway + barre d'arrêt).
+fn marquages_sol() -> Quads {
+    let mut q = Quads::default();
+    let y = 0.035; // au-dessus des taxiways (+0,015) et de leur axe (+0,03)
+    for (along, lat) in POINTS_ARRET {
+        let s = lat.signum(); // vers le taxiway
+        for k in 0..4 {
+            // Lignes de 15 cm espacées de 15 cm ; k = 0, 1 pleines (côté taxiway).
+            let l = lat + s * (0.45 - k as f32 * 0.3);
+            if k < 2 {
+                q.rect(l, along, 0.15, 21.0, y, 1.0);
+            } else {
+                let mut a = along - 10.5;
+                while a + 1.0 <= along + 10.5 {
+                    q.rect(l, a + 0.5, 0.15, 1.0, y, 1.0);
+                    a += 2.0;
+                }
+            }
+        }
+    }
+    // Places de parking : ligne d'entrée depuis le taxiway (lat 435), barre
+    // d'arrêt en T à l'endroit où s'arrête la roue avant.
+    for (along, lat) in PLACES_PARKING {
+        let (debut, fin) = (435.0, lat - 2.0);
+        q.rect((debut + fin) / 2.0, along, fin - debut, 0.3, y, 1.0);
+        q.rect(fin - 2.0, along, 0.4, 3.0, y, 1.0);
+    }
+    q
+}
+
 /// Feu PAPI : blanc si l'angle de descente vu de l'avion dépasse `angle`,
 /// rouge sinon. Deux blancs + deux rouges = sur le plan de 3°.
 #[derive(Component)]
 pub(crate) struct Papi {
     pub(crate) angle: f32,
+    /// PAPI de la piste 23 (à gauche en approche 23).
+    pub(crate) piste23: bool,
+}
+
+/// Angle de descente (°) vu depuis le point de toucher de la piste 05
+/// (`piste23 = false`) ou 23, et vrai si l'avion est devant ce PAPI (côté approche).
+pub(crate) fn pente_papi(north: f32, east: f32, alt: f32, piste23: bool) -> (f32, bool) {
+    let (along, _) = ned_to_rwy(north, east);
+    let d = if piste23 { along + TD_ALONG } else { TD_ALONG - along };
+    ((alt - FIELD_ELEV_M).atan2(d.max(1.0)).to_degrees(), d > 0.0)
 }
 
 /// Construit l'aérodrome : chaussées, marquages, feux, PAPI, bâtiments.
@@ -319,14 +375,15 @@ pub(crate) fn setup_aerodrome(
     };
     let asphalt = mat(&mut materials, Color::WHITE, Some(tex.asphalt.clone()), 0.92);
     let asphalt_old = mat(&mut materials, Color::srgb(1.08, 1.06, 1.02), Some(tex.asphalt.clone()), 0.95);
-    let concrete = mat(&mut materials, Color::WHITE, Some(tex.concrete.clone()), 0.9);
+    // Béton des aires : grisé, sinon il se confond avec la latérite autour.
+    let concrete = mat(&mut materials, Color::srgb(0.78, 0.79, 0.80), Some(tex.concrete.clone()), 0.9);
     let paint_white = mat(&mut materials, Color::srgb(0.93, 0.93, 0.92), None, 0.8);
     let paint_yellow = mat(&mut materials, Color::srgb(0.95, 0.75, 0.12), None, 0.8);
 
     let root = commands
         .spawn((
             Name::new("Aérodrome FCBB"),
-            Transform::from_xyz(RWY_CENTER_E, FIELD_ELEV_M, -RWY_CENTER_N)
+            Transform::from_xyz(RWY_CENTER_E, FIELD_ELEV_M + REVETEMENT, -RWY_CENTER_N)
                 .with_rotation(Quat::from_rotation_y(std::f32::consts::PI - hdg_rad())),
             Visibility::default(),
         ))
@@ -341,9 +398,10 @@ pub(crate) fn setup_aerodrome(
     }
 
     let white = runway_markings();
+    let jaune_sol = marquages_sol();
 
     commands.entity(root).with_children(|p| {
-        for (q, m) in [(rwy, &asphalt), (white, &paint_white)] {
+        for (q, m) in [(rwy, &asphalt), (white, &paint_white), (jaune_sol, &paint_yellow)] {
             p.spawn((Mesh3d(meshes.add(q.mesh())), MeshMaterial3d(m.clone()), NotShadowCaster));
         }
     });
@@ -352,23 +410,26 @@ pub(crate) fn setup_aerodrome(
     let geo = geometrie();
     let (twy, yellow, apron) = (maillage_voies(&geo, false), maillage_voies(&geo, true), maillage_aires(&geo));
     for (m, mat) in [(twy, &asphalt_old), (yellow, &paint_yellow), (apron, &concrete)] {
-        commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mat.clone()), Transform::from_xyz(0.0, FIELD_ELEV_M, 0.0), NotShadowCaster));
+        commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mat.clone()), Transform::from_xyz(0.0, FIELD_ELEV_M + REVETEMENT, 0.0), NotShadowCaster));
     }
 
     // (Feux de piste, d'approche et de voies : `balisage.rs`.)
 
-    // --- PAPI piste 05 : 4 boîtiers à gauche, au droit du point de visée.
-    // Le boîtier le plus proche de la piste a le calage le plus haut (OACI).
+    // --- PAPI pistes 05 et 23 : 4 boîtiers à gauche de chaque piste, au droit
+    // du point de visée. Le boîtier le plus proche de la piste a le calage le
+    // plus haut (OACI). Gauche en 05 = lat négatif ; en 23 = lat positif.
     let papi_box = meshes.add(Cuboid::new(1.4, 0.7, 1.0));
     let papi_base = materials.add(StandardMaterial { base_color: Color::srgb(0.15, 0.15, 0.15), ..default() });
     let papi_foot = meshes.add(Cuboid::new(1.6, 0.4, 1.2));
     commands.entity(root).with_children(|p| {
-        for (i, ang) in [3.5_f32, 3.17, 2.83, 2.5].into_iter().enumerate() {
-            let lat = -(RWY_WIDTH / 2.0 + 15.0) - i as f32 * 9.0;
-            let along = TD_ALONG;
-            let m = materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, ..default() });
-            p.spawn((Mesh3d(papi_foot.clone()), MeshMaterial3d(papi_base.clone()), at(lat, 0.2, along)));
-            p.spawn((Mesh3d(papi_box.clone()), MeshMaterial3d(m), at(lat, 0.75, along), Papi { angle: ang }));
+        for piste23 in [false, true] {
+            let (cote, along) = if piste23 { (1.0, -TD_ALONG) } else { (-1.0, TD_ALONG) };
+            for (i, ang) in [3.5_f32, 3.17, 2.83, 2.5].into_iter().enumerate() {
+                let lat = cote * (RWY_WIDTH / 2.0 + 15.0 + i as f32 * 9.0);
+                let m = materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, ..default() });
+                p.spawn((Mesh3d(papi_foot.clone()), MeshMaterial3d(papi_base.clone()), at(lat, 0.2, along)));
+                p.spawn((Mesh3d(papi_box.clone()), MeshMaterial3d(m), at(lat, 0.75, along), Papi { angle: ang, piste23 }));
+            }
         }
     });
 
@@ -463,7 +524,7 @@ pub(crate) fn trianguler(p: &[Vec2]) -> Vec<[usize; 3]> {
 fn maillage_voies(g: &Geometrie, axe_jaune: bool) -> Mesh {
     let (mut pos, mut uv, mut idx) = (Vec::new(), Vec::new(), Vec::<u32>::new());
     for v in &g.voies {
-        let (larg, y) = if axe_jaune { (0.3, 0.06) } else { (v.largeur, 0.03) };
+        let (larg, y) = if axe_jaune { (0.3, 0.03) } else { (v.largeur, 0.015) };
         for w in v.axe.windows(2) {
             let (a, b) = (Vec2::new(w[0][0], w[0][1]), Vec2::new(w[1][0], w[1][1]));
             let l = a.distance(b);
@@ -497,7 +558,7 @@ fn maillage_aires(g: &Geometrie) -> Mesh {
         let p: Vec<Vec2> = a.contour.iter().map(|q| Vec2::new(q[0], q[1])).collect();
         let i0 = pos.len() as u32;
         for q in &p {
-            pos.push([q.x, 0.032, -q.y]);
+            pos.push([q.x, 0.0, -q.y]);
             uv.push([q.x / 7.5, q.y / 7.5]);
         }
         for t in trianguler(&p) {
@@ -612,10 +673,17 @@ pub(crate) fn update_papi(
     q: Query<(&Papi, &MeshMaterial3d<StandardMaterial>)>,
 ) {
     let pos = sim.0.state.position_arr();
-    let app = approach05(pos[0], pos[1], sim.0.state.altitude());
     for (papi, mat) in &q {
+        let (pente, devant) = pente_papi(pos[0], pos[1], sim.0.state.altitude(), papi.piste23);
         if let Some(m) = materials.get_mut(&mat.0) {
-            let c = if app.slope_deg >= papi.angle { Color::WHITE } else { Color::srgb(1.0, 0.08, 0.05) };
+            // Vu de dos (avion déjà passé), le PAPI ne montre rien.
+            let c = if !devant {
+                Color::srgb(0.08, 0.08, 0.08)
+            } else if pente >= papi.angle {
+                Color::WHITE
+            } else {
+                Color::srgb(1.0, 0.08, 0.05)
+            };
             if m.base_color != c {
                 m.base_color = c;
             }

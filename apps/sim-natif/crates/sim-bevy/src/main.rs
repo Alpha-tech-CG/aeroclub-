@@ -74,6 +74,13 @@ mod carte_approche;
 mod profil_vertical;
 mod rejeu;
 mod gps;
+mod marque;
+mod meteo;
+mod alarmes;
+mod voix_radio;
+mod voix;
+mod circulation_aerienne;
+mod panneaux;
 mod radio;
 mod salle_cours;
 mod materiaux;
@@ -196,6 +203,13 @@ fn main() {
         .add_plugins(profil_vertical::ProfilVerticalPlugin)
         .add_plugins(rejeu::RejeuPlugin)
         .add_plugins(gps::GpsPlugin)
+        .add_plugins(marque::MarquePlugin)
+        .add_plugins(meteo::MeteoPlugin)
+        .add_plugins(alarmes::AlarmesPlugin)
+        .add_plugins(voix_radio::VoixRadioPlugin)
+        .add_plugins(voix::VoixPlugin)
+        .add_plugins(circulation_aerienne::CirculationAeriennePlugin)
+        .add_plugins(panneaux::PanneauxPlugin)
         .add_plugins(radio::RadioPlugin)
         .add_plugins(salle_cours::SalleCoursPlugin)
         .add_plugins(render::RenderPlugin)
@@ -241,6 +255,7 @@ fn main() {
         )
         // Modèle 3D de l'avion choisi + animation des gouvernes et de l'hélice.
         .add_systems(Update, (sync_aircraft_model, bind_animated_parts, animate_aircraft).chain())
+        .add_systems(Update, (aircraft_view::masquer_pieces_dev, aircraft_view::marquer_pieces_cockpit, aircraft_view::masquer_en_cockpit).chain())
         // Toujours actifs : coupent le son et les instruments hors du vol.
         .add_systems(Update, (update_engine_audio, update_panel_power))
         // Carte : progression, monuments, chunks OSM (LOD) et POI interactifs.
@@ -249,7 +264,7 @@ fn main() {
         .add_systems(Startup, (ronds_points::setup_ronds_points, passants::setup_passants))
         .add_systems(Update, (passants::maj_passants.after(update_camera).run_if(generique::scene_3d), passants::habiller_passants))
         .add_systems(Update, (eclairage::maj_eclairage, eclairage::poser_mats, trafic::habiller_vehicules, rues::texturer_rues, maisons::maj_maisons, maisons::masquer_boites, murs::maj_murs))
-        .add_systems(Update, balisage::maj_balisage.after(update_camera))
+        .add_systems(Update, (balisage::maj_balisage, balisage::maj_bidir).after(update_camera))
         .add_systems(Update, (carte::streamer_chunks, carte::maj_poi).run_if(generique::scene_3d).run_if(|| !std::env::var("ACADEMIE_SANS").unwrap_or_default().split(',').any(|x| x == "chunks")))
         // Imagerie HD (dev) : sol drapé et toits, par chunk proche.
         .add_systems(Update, (hd::maj_hd, hd::classer_toits, hd::toits_hd, facades::appliquer_facades, facades::eclairer_facades).chain().run_if(in_state(AppState::Flight)).run_if(|| !std::env::var("ACADEMIE_SANS").unwrap_or_default().split(',').any(|x| x == "hd")))

@@ -89,6 +89,10 @@ impl Cours {
         if std::env::var("ACADEMIE_VOIX").as_deref() == Ok("0") {
             return;
         }
+        // Voix ElevenLabs si elle est configurée, sinon la voix Windows.
+        if crate::voix::dire(crate::voix::Canal::Cours, texte) {
+            return;
+        }
         if !self.voix_essayee {
             self.voix_essayee = true;
             self.voix = crate::instructeur::lancer_voix().map(Mutex::new);
@@ -106,6 +110,7 @@ impl Cours {
     }
 
     fn taire(&mut self) {
+        crate::voix::dire(crate::voix::Canal::Cours, "");
         if self.voix.is_some() {
             self.parler(" ");
         }
@@ -2286,7 +2291,9 @@ fn maj_cours(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, mut cours: ResMut
     if cours.lecture {
         cours.t += time.delta_secs();
         let fin = cours.slide().map(duree).unwrap_or(5.0);
-        if cours.t >= fin && cours.idx + 1 < n {
+        // Avec la voix ElevenLabs, on attend la fin de la phrase (son débit
+        // n'est pas celui estimé par `duree`).
+        if cours.t >= fin && cours.idx + 1 < n && !crate::voix::parle(crate::voix::Canal::Cours) {
             cours.idx += 1;
             cours.t = 0.0;
         }

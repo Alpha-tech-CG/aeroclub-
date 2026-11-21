@@ -179,11 +179,25 @@ pub(crate) fn update_aircraft(
     fixed: Res<Time<Fixed>>,
     mut q: Query<&mut Transform, With<AircraftRoot>>,
 ) {
-    let (pos, rot) = pose.render(&sim, fixed.overstep_fraction());
+    let (mut pos, rot) = pose.render(&sim, fixed.overstep_fraction());
+    // Sur l'aérodrome, les revêtements sont relevés au-dessus de la photo :
+    // l'avion l'est d'autant près du sol (pas de roues enfoncées).
+    pos.y += rehausse_aerodrome(pos);
     for mut t in &mut q {
         t.translation = pos;
         t.rotation = rot;
     }
+}
+
+/// Relèvement d'affichage (m) d'un avion au point `pos` (repère Bevy) : la
+/// hauteur des revêtements sur l'aérodrome, effacée entre 3 et 15 m de haut.
+pub(crate) fn rehausse_aerodrome(pos: Vec3) -> f32 {
+    let (n, e) = (-pos.z, pos.x);
+    if crate::aerodrome::airfield_distance(n, e) > 0.0 {
+        return 0.0;
+    }
+    let h = pos.y - crate::world::FIELD_ELEV_M;
+    crate::aerodrome::REVETEMENT * (1.0 - ((h - 3.0) / 12.0).clamp(0.0, 1.0))
 }
 
 /// Allume les feux de navigation si le bus électrique est sous tension ; la
@@ -432,6 +446,46 @@ pub(crate) fn bind_animated_parts(
     courant.a_lier = None;
 }
 
+/// Pièces du modèle extérieur masquées en vue cockpit : vues de l'intérieur,
+/// le haut du capot et du fuselage ne dépassaient de l'auvent qu'en une
+/// mince bande blanche (« ligne qui déborde »). L'auvent et le tableau du
+/// cockpit les remplacent.
+const MASQUEES_EN_COCKPIT: &[&str] = &[
+    "fuselage", "joints", "rivets_fuselage", "nez_capot", "attaches_capot", "cone_helice", "echappement",
+    "conduit_entree_0", "conduit_entree_1", "levre_entree_0", "levre_entree_1", "prise_filtre",
+];
+
+#[derive(Component)]
+pub(crate) struct MasqueeEnCockpit;
+
+/// Marque les pièces de `MASQUEES_EN_COCKPIT` à leur apparition.
+pub(crate) fn marquer_pieces_cockpit(mut commands: Commands, q: Query<(Entity, &Name), Added<Name>>) {
+    for (e, n) in &q {
+        if MASQUEES_EN_COCKPIT.contains(&n.as_str()) {
+            commands.entity(e).insert(MasqueeEnCockpit);
+        }
+    }
+}
+
+/// Cache ces pièces en vue cockpit, les montre en vue extérieure.
+pub(crate) fn masquer_en_cockpit(input: Res<FlightInput>, mut q: Query<&mut Visibility, With<MasqueeEnCockpit>>) {
+    let v = if input.cockpit_view { Visibility::Hidden } else { Visibility::Inherited };
+    for mut vis in &mut q {
+        vis.set_if_neq(v);
+    }
+}
+
+/// Outil de dev : `ACADEMIE_MASQUER=nom1,nom2` masque des pièces du modèle
+/// (repérer une pièce sur une capture).
+pub(crate) fn masquer_pieces_dev(mut q: Query<(&Name, &mut Visibility), Added<Name>>) {
+    let Ok(liste) = std::env::var("ACADEMIE_MASQUER") else { return };
+    for (n, mut v) in &mut q {
+        if liste.split(',').any(|x| x == n.as_str()) {
+            *v = Visibility::Hidden;
+        }
+    }
+}
+
 /// Anime gouvernes et hélice selon les commandes et le régime moteur.
 pub(crate) fn animate_aircraft(
     time: Res<Time>,
@@ -466,11 +520,14 @@ pub(crate) fn animate_aircraft(
             Partie::Helice | Partie::HeliceLente | Partie::HeliceRapide => spin,
         };
         tr.rotation = p.repos * Quat::from_axis_angle(p.axe, angle);
-        // Hélice : pale nette à l'arrêt, disque flou quand elle tourne.
+        // Hélice : pale nette à l'arrêt, disque flou quand elle tourne. Vu du
+        // cockpit, le disque faisait un grand voile rond au milieu du ciel :
+        // l'œil ne voit presque rien d'une hélice qui tourne, on le cache.
+        let cockpit = input.cockpit_view;
         let shown = match p.partie {
             Partie::Helice => rpm < 0.12,
-            Partie::HeliceLente => (0.12..0.45).contains(&rpm),
-            Partie::HeliceRapide => rpm >= 0.45,
+            Partie::HeliceLente => !cockpit && (0.12..0.45).contains(&rpm),
+            Partie::HeliceRapide => !cockpit && rpm >= 0.45,
             _ => true,
         };
         let v = if shown { Visibility::Inherited } else { Visibility::Hidden };

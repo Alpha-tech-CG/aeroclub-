@@ -412,6 +412,29 @@ pub fn air_density(altitude_m: f32) -> f32 {
     rho0 * (t / t0).powf(4.256).max(0.0)
 }
 
+/// Température ISA (°C) à une altitude : 15 °C au niveau de la mer, −6,5 °C/km,
+/// bornée à −56,5 °C (tropopause).
+pub fn isa_temperature_c(altitude_m: f32) -> f32 {
+    (15.0 - 0.0065 * altitude_m).max(-56.5)
+}
+
+/// Masse volumique de l'air réel : pression ISA de l'altitude, mais
+/// température ISA + `ecart_isa_c`. Un jour chaud (écart positif) donne un air
+/// moins dense : décollage plus long, montée plus molle, moteur moins puissant.
+pub fn air_density_ecart(altitude_m: f32, ecart_isa_c: f32) -> f32 {
+    let t_isa = isa_temperature_c(altitude_m) + 273.15;
+    let t_reel = (t_isa + ecart_isa_c).max(150.0);
+    air_density(altitude_m) * t_isa / t_reel
+}
+
+/// Altitude-densité (m) : altitude ISA qui aurait la même masse volumique.
+/// Ce que « ressent » l'avion (performances).
+pub fn density_altitude(altitude_m: f32, ecart_isa_c: f32) -> f32 {
+    let rho = air_density_ecart(altitude_m, ecart_isa_c);
+    // Inverse de `air_density` en troposphère.
+    (1.0 - (rho / 1.225).powf(1.0 / 4.256)) * 288.15 / 0.0065
+}
+
 /// Effet de sol : fraction de traînée induite subsistant à une hauteur donnée.
 ///
 /// Modèle de McCormick. Vaut ~1 loin du sol (aucun effet) et tend vers 0 au ras
@@ -710,6 +733,9 @@ pub struct Simulation {
     pub engine_running: bool,
     /// Durée de lancement au démarreur en cours (s).
     crank_s: f32,
+    /// Écart de température par rapport à l'atmosphère type (°C) : +15 par
+    /// une après-midi de saison chaude à Brazzaville. 0 = atmosphère ISA.
+    pub ecart_isa_c: f32,
 }
 
 impl Simulation {
@@ -743,7 +769,18 @@ impl Simulation {
             fuel_pump: false,
             engine_running: true,
             crank_s: 0.0,
+            ecart_isa_c: 0.0,
         }
+    }
+
+    /// Température de l'air extérieur (°C) à l'altitude de l'avion.
+    pub fn oat_c(&self) -> f32 {
+        isa_temperature_c(self.state.altitude()) + self.ecart_isa_c
+    }
+
+    /// Altitude-densité (m) à la position de l'avion.
+    pub fn density_altitude(&self) -> f32 {
+        density_altitude(self.state.altitude(), self.ecart_isa_c)
     }
 
     /// Règle le calage altimétrique du pilote (hPa, borné à une plage réaliste).
@@ -1074,7 +1111,7 @@ impl Simulation {
         //    l'avion. C'est l'air qui crée les forces, pas le déplacement/sol.
         let v_body = st.orientation.inverse() * (st.velocity - wind);
         let v = v_body.length();
-        let rho = air_density(st.altitude());
+        let rho = air_density_ecart(st.altitude(), self.ecart_isa_c);
 
         // 2) Incidence (α) et dérapage (β).
         //    α : angle entre l'axe avant et la vitesse, dans le plan vertical avion.
@@ -1359,6 +1396,39 @@ mod tests {
     fn atmosphere_decroit_avec_altitude() {
         assert!(air_density(0.0) > air_density(3000.0));
         assert!((air_density(0.0) - 1.225).abs() < 0.01);
+    }
+
+    #[test]
+    fn jour_chaud_air_moins_dense() {
+        // ISA pur : rien ne change.
+        assert!((air_density_ecart(300.0, 0.0) - air_density(300.0)).abs() < 1e-4);
+        assert!((isa_temperature_c(0.0) - 15.0).abs() < 1e-4);
+        // Brazzaville l'après-midi : 320 m, ~31 °C, soit ISA + 18.
+        let da = density_altitude(320.0, 18.0);
+        assert!(da > 850.0 && da < 1050.0, "altitude-densité {da}");
+        assert!((density_altitude(500.0, 0.0) - 500.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn decollage_plus_long_par_jour_chaud() {
+        // Même avion, même poussée : par forte chaleur, il faut plus de piste
+        // pour atteindre 55 kt.
+        let roulage = |ecart: f32| {
+            let mut sim = Simulation::new(Aircraft::cessna_172(), State::on_ground());
+            sim.ecart_isa_c = ecart;
+            let c = Controls { throttle: 1.0, ..Controls::default() };
+            let x0 = sim.state.position;
+            for _ in 0..6000 {
+                sim.step(1.0 / 120.0, c);
+                if sim.state.airspeed() > 55.0 * 0.514_44 {
+                    break;
+                }
+            }
+            (sim.state.position - x0).length()
+        };
+        let froid = roulage(0.0);
+        let chaud = roulage(20.0);
+        assert!(chaud > froid * 1.04, "ISA {froid:.0} m, ISA+20 {chaud:.0} m");
     }
 
     #[test]

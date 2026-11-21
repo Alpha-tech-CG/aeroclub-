@@ -45,13 +45,24 @@ enum Alerte {
 }
 
 #[derive(Resource)]
-struct ProfilVertical {
+pub(crate) struct ProfilVertical {
     /// Affichage demandé par le pilote (touche S).
     demande: bool,
     alerte: Alerte,
     image: Handle<Image>,
     timer: Timer,
     clignote: f32,
+}
+
+impl ProfilVertical {
+    /// Niveau d'alerte relief (0 aucune, 1 attention, 2 relief) — lu par `alarmes.rs`.
+    pub(crate) fn niveau_alerte(&self) -> u8 {
+        match self.alerte {
+            Alerte::Aucune => 0,
+            Alerte::Attention => 1,
+            Alerte::Relief => 2,
+        }
+    }
 }
 
 impl Default for ProfilVertical {

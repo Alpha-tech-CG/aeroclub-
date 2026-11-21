@@ -5,14 +5,14 @@
 //! textures ont leurs niveaux de mipmap (pas de scintillement au loin).
 
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
-use bevy::pbr::{NotShadowCaster, NotShadowReceiver};
+use bevy::pbr::NotShadowCaster;
 use bevy::prelude::*;
 use bevy::render::render_asset::RenderAssetUsages;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
 use crate::aerodrome::{airfield_distance, in_approach_funnel};
 use crate::region::{shore_distance, urban_density};
-use crate::world::{terrain_height, FIELD_ELEV_M};
+use crate::world::terrain_height;
 
 /// Textures partagées par le terrain et l'aérodrome.
 #[derive(Resource)]
@@ -446,35 +446,7 @@ pub(crate) fn setup_decor(
     }
     info!("décor : {planted} arbres");
 
-    // Cumulus de beau temps : grappes de « bulles » aplaties, base 1 500–1 900 m sol.
-    let puff = meshes.add(Sphere::new(1.0).mesh().ico(3).expect("icosphère"));
-    let cloud = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.97, 0.98, 1.0),
-        perceptual_roughness: 1.0,
-        reflectance: 0.0,
-        emissive: LinearRgba::rgb(0.25, 0.26, 0.28), // dessous pas trop sombre
-        ..default()
-    });
-    let mut rng = Rng(0x0C0F_FEE5);
-    for _ in 0..42 {
-        let (r, a) = (rng.range(2500.0, 16000.0), rng.range(0.0, std::f32::consts::TAU));
-        let (cn, ce) = (r * a.cos(), r * a.sin());
-        let base = FIELD_ELEV_M + rng.range(1500.0, 1900.0);
-        let size = rng.range(180.0, 420.0);
-        let puffs = rng.range(4.0, 8.0) as usize;
-        for k in 0..puffs {
-            let pr = size * rng.range(0.45, 0.9);
-            let off = Vec3::new(rng.range(-1.0, 1.0) * size, 0.0, rng.range(-0.6, 0.6) * size);
-            let up = if k == 0 { pr * 0.35 } else { pr * rng.range(0.2, 0.5) };
-            commands.spawn((
-                Mesh3d(puff.clone()),
-                MeshMaterial3d(cloud.clone()),
-                Transform::from_xyz(ce + off.x, base + up, -cn + off.z).with_scale(Vec3::new(pr, pr * 0.6, pr)),
-                NotShadowCaster,
-                NotShadowReceiver,
-            ));
-        }
-    }
+    // (Les nuages sont gérés par `meteo.rs` : billboards selon la météo.)
 }
 
 #[cfg(test)]

@@ -267,6 +267,10 @@ impl Instructeur {
         if std::env::var("ACADEMIE_VOIX").as_deref() == Ok("0") {
             return;
         }
+        // Voix ElevenLabs si elle est configurée, sinon la voix Windows.
+        if crate::voix::dire(crate::voix::Canal::Instructeur, texte) {
+            return;
+        }
         if !self.voix_essayee {
             self.voix_essayee = true;
             self.voix = lancer_voix().map(Mutex::new);

@@ -61,11 +61,14 @@ pub(crate) struct Graphics {
     pub(crate) preset: Preset,
     /// Visibilité météo (m) : distance à laquelle la brume masque presque tout.
     pub(crate) visibility_m: f32,
+    /// Voile nuageux (0 = ciel clair, 1 = couvert sombre) : grise le ciel.
+    /// Réglé par `meteo.rs`.
+    pub(crate) voile: f32,
 }
 
 impl Default for Graphics {
     fn default() -> Self {
-        Self { preset: Preset::Haut, visibility_m: 18_000.0 }
+        Self { preset: Preset::Haut, visibility_m: 18_000.0, voile: 0.0 }
     }
 }
 
@@ -184,7 +187,7 @@ fn setup_render(
 
     // Dôme de ciel (sphère vue de l'intérieur, sans éclairage ni brume).
     let mut dome = Sphere::new(1.0).mesh().uv(48, 24);
-    paint_dome(&mut dome, &sky);
+    paint_dome(&mut dome, &sky, Lueur { vers_soleil: Vec3::Y, teinte: Vec3::ZERO, oppose: 0.0 });
     commands.spawn((
         Mesh3d(meshes.add(dome)),
         MeshMaterial3d(materials.add(StandardMaterial {
@@ -220,18 +223,39 @@ fn setup_render(
 }
 
 /// Couleurs de sommet du dôme : dégradé horizon → zénith (sous l'horizon : brume).
-fn paint_dome(mesh: &mut Mesh, sky: &SkyColors) {
+/// Éclairage du dôme par le soleil (en plus du dégradé horizon → zénith).
+#[derive(Clone, Copy)]
+struct Lueur {
+    /// Direction vers le soleil (monde).
+    vers_soleil: Vec3,
+    /// Couleur de la diffusion autour du soleil (linéaire, déjà pondérée).
+    teinte: Vec3,
+    /// Assombrissement du côté opposé au soleil (0..1), fort au crépuscule.
+    oppose: f32,
+}
+
+/// Peint le dôme : dégradé vertical, halo autour du soleil (diffusion de Mie,
+/// serrée), bande d'horizon plus claire et plus chaude côté soleil, et côté
+/// opposé plus bleu-sombre au lever et au coucher.
+fn paint_dome(mesh: &mut Mesh, sky: &SkyColors, lueur: Lueur) {
     let Some(VertexAttributeValues::Float32x3(pos)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { return };
     let colors: Vec<[f32; 4]> = pos
         .iter()
         .map(|p| {
-            let y = p[1];
-            let c = if y <= 0.0 {
-                sky.horizon
-            } else {
-                lerp(sky.horizon, sky.zenith, y.powf(0.55))
-            };
-            c.to_linear().to_f32_array()
+            let d = Vec3::from_array(*p).normalize_or(Vec3::Y);
+            let y = d.y;
+            let base = if y <= 0.0 { sky.horizon } else { lerp(sky.horizon, sky.zenith, y.powf(0.55)) };
+            let c = base.to_linear();
+            let mut v = Vec3::new(c.red, c.green, c.blue);
+            let cos = d.dot(lueur.vers_soleil);
+            // Halo serré autour du disque + halo large, surtout près de l'horizon.
+            let serre = ((cos - 1.0) * 40.0).exp();
+            let large = ((cos - 1.0) * 3.0).exp() * (1.0 - y.max(0.0)).powi(2);
+            v += lueur.teinte * (0.9 * serre + 0.45 * large);
+            // Côté opposé : ciel plus sombre et plus bleu (ombre de la Terre).
+            let anti = ((-cos).max(0.0) * (1.0 - y.abs())).powf(1.5) * lueur.oppose;
+            v = v * (1.0 - 0.35 * anti) + Vec3::new(0.0, 0.004, 0.02) * anti;
+            [v.x, v.y, v.z, 1.0]
         })
         .collect();
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
@@ -247,18 +271,25 @@ fn update_sky(
     domes: Query<&Mesh3d, With<SkyDome>>,
     mut fogs: Query<&mut DistanceFog>,
     mut last: Local<f32>,
+    mut voile_prec: Local<f32>,
     env: Option<Res<crate::ciel_env::CielEnv>>,
     mut images: ResMut<Assets<Image>>,
+    cams: Query<&GlobalTransform, With<ChaseCam>>,
+    mut tranche_prec: Local<i32>,
 ) {
     // Hauteur du soleil (0 la nuit, 1 à midi), comme `update_daynight`.
     let h = clock.hours;
-    let day = ((h - 6.0) / 12.0).clamp(0.0, 1.0);
-    let elev = if (6.0..=18.0).contains(&h) { (day * std::f32::consts::PI).sin() } else { 0.0 };
+    let (vers_soleil, elev) = crate::world::soleil(h);
+    // Altitude de la caméra par tranches de 250 m : le ciel fonce en montant.
+    let alt = cams.get_single().map(|c| c.translation().y - crate::world::FIELD_ELEV_M).unwrap_or(0.0).max(0.0);
+    let tranche = (alt / 250.0) as i32;
     // Pas besoin de repeindre le dôme à chaque image : seulement si le soleil a bougé.
-    if (elev - *last).abs() < 0.01 && *last != 0.0 {
+    if (elev - *last).abs() < 0.01 && *last != 0.0 && (gfx.voile - *voile_prec).abs() < 0.01 && tranche == *tranche_prec {
         return;
     }
     *last = elev.max(1e-4);
+    *voile_prec = gfx.voile;
+    *tranche_prec = tranche;
 
     let night = SkyColors {
         zenith: Color::srgb(0.01, 0.015, 0.05),
@@ -283,19 +314,51 @@ fn update_sky(
     } else {
         mix(dawn, noon, ((elev - 0.25) / 0.5).min(1.0))
     };
+    // Ciel couvert : le bleu tourne au gris, plus sombre au zénith qu'à l'horizon.
+    if gfx.voile > 0.0 {
+        let l = 0.15 + 0.85 * elev;
+        let gris = SkyColors {
+            zenith: Color::srgb(0.42 * l, 0.45 * l, 0.50 * l),
+            horizon: Color::srgb(0.62 * l, 0.64 * l, 0.67 * l),
+            ground_haze: Color::srgb(0.55 * l, 0.57 * l, 0.60 * l),
+        };
+        *sky = mix(*sky, gris, gfx.voile.clamp(0.0, 1.0));
+    }
+
+    // En altitude, moins d'air au-dessus : zénith plus profond, horizon plus pâle.
+    let a = (tranche as f32 * 250.0 / 4000.0).clamp(0.0, 1.0) * (1.0 - gfx.voile.clamp(0.0, 1.0));
+    if a > 0.0 {
+        let profond = Color::srgb(0.06, 0.20, 0.55);
+        sky.zenith = lerp(sky.zenith, lerp(profond, sky.zenith, 1.0 - elev.min(1.0)), 0.55 * a);
+        sky.horizon = lerp(sky.horizon, Color::srgb(0.80, 0.86, 0.94), 0.25 * a * elev);
+    }
+
+    // Diffusion autour du soleil : orangée au ras de l'horizon, blanc-jaune
+    // en journée, éteinte sous un ciel couvert et la nuit.
+    let bas = 1.0 - elev.clamp(0.0, 1.0);
+    let ouvert = (1.0 - gfx.voile.clamp(0.0, 1.0) * 1.2).max(0.0);
+    let visible = (elev / 0.05).clamp(0.0, 1.0);
+    let chaud = Vec3::new(1.0, 0.42, 0.12);
+    let blanc = Vec3::new(1.0, 0.90, 0.70);
+    let teinte = chaud.lerp(blanc, elev.sqrt()) * (0.35 + 0.65 * bas) * ouvert * visible;
+    let lueur = Lueur { vers_soleil, teinte, oppose: bas.powi(2) * ouvert * visible };
 
     clear.0 = sky.horizon;
     for m in &domes {
         if let Some(mesh) = meshes.get_mut(&m.0) {
-            paint_dome(mesh, &sky);
+            paint_dome(mesh, &sky, lueur);
         }
     }
     if let Some(env) = env {
         crate::ciel_env::mettre_a_jour(&mut images, &env, &sky);
     }
+    // La brume s'éclaire aussi côté soleil, de la même teinte que le halo.
+    let t = teinte.min(Vec3::ONE);
     for mut fog in &mut fogs {
         fog.color = sky.horizon;
         fog.falloff = FogFalloff::from_visibility_squared(gfx.visibility_m);
+        fog.directional_light_color = Color::LinearRgba(LinearRgba::new(t.x, t.y, t.z, 0.6 * ouvert * visible));
+        fog.directional_light_exponent = 12.0 + 20.0 * elev;
     }
 }
 

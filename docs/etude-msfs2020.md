@@ -378,3 +378,71 @@ sur un PC moyen.
 - **Un pack = un manifeste** versionné (nom, version, empreintes des fichiers, licences), servi par le backend Java.
 - **Le rendu ne calcule jamais la physique** et la physique ne connaît jamais le rendu (règle déjà appliquée).
 - **Tout ce qui touche au disque ou au réseau est asynchrone.**
+
+---
+
+## 9. Complément : ce que change MSFS 2024 (lu dans la doc SDK le 21/11/2026)
+
+*Il n'existe pas de « MSFS 2025 » : la version suivante de 2020 est **MSFS 2024** (sortie en novembre 2024).
+MSFS 2024 n'est pas installé sur ce PC ; ce chapitre vient uniquement de la documentation publique du SDK.*
+
+| Nouveauté MSFS 2024 | Ce que dit la doc | Leçon pour APV |
+| --- | --- | --- |
+| **SimObjects modulaires** | Un avion = une **base commune** (fuselage, cockpit, la plupart des cfg) + des **attachements** réutilisables (flotteurs, skis, train, instruments) + des **presets** qui combinent base et attachements, + des **livrées** applicables à tous les presets. Les fichiers se **fusionnent** par héritage (`[Inherit] base = …` dans `attachment.cfg`). Seuls les avions modulaires sont acceptés en mode Carrière. ([source](https://docs.flightsimulator.com/msfs2024/retail/content-configuration/modular-simobjects/modular-simobjects/), [attachment.cfg](https://docs.flightsimulator.com/msfs2024/retail/content-configuration/cfg-files/attachment.cfg/)) | Prévoir dès l'étape 1 un `avion.toml` qui **hérite** d'une base (`base = "c172"`) et ne surcharge que ce qui change. Les variantes (train classique / flotteurs, ou C172 école / C172 avec panne préréglée) deviennent des presets, pas des copies. |
+| **Objets physiques par pièce** | Chaque partie de l'avion peut être un objet physique : sections `[OBJ_EA1_FUSELAGE.N]`, `[OBJ_AIRGEO_WING.N]`, `[OBJ_AIRGEO_HTAIL.N]`, `[OBJ_AIRGEO_VTAIL.N]`… Chaque surface a des coefficients selon 3 axes, interpolés selon sa position : frottement tangent (« vieille peinture, rayures »), traînée en écoulement normal (vent de travers au sol), efficacité (traînée induite généralisée à toutes les surfaces). Tenseur d'inertie complet 3×3, pas seulement les 3 moments principaux. ([source](https://docs.flightsimulator.com/msfs2024/retail/content-configuration/cfg-files/flight-model/physics-objects-information/)) | Confirme la direction « modèle par surfaces » du §2.2. Pour `fdm` : décrire les surfaces dans le fichier avion (position, aire, coefficients), garder un **tenseur d'inertie complet** (avec Jxz, important pour le couplage roulis-lacet). |
+| **Groupes de surfaces** | Chaque surface porte des étiquettes (`wing`, `left`, `tip`, `blade`…) qui ne changent pas la physique mais alimentent les outils de debug (soufflerie virtuelle, fenêtre décrochage, couple hélice) et certaines SimVars (incidence de l'aile gauche ou droite). | Étiqueter nos surfaces de la même façon permettrait des **vues pédagogiques** : incidence de chaque demi-aile pendant une vrille, très parlant pour un élève. |
+| **Train d'atterrissage** | Ressorts non linéaires (exposant), formule corrigée activable (`spring_exponential_fix`), raideur et amortissement calculés automatiquement à partir de l'écrasement statique et de la masse max, solveur de suspension indépendant de l'ordre des points (`point_order_independent_suspension_solver`), roulette folle avec limites d'angle selon la vitesse. ([source](https://docs.flightsimulator.com/msfs2024/retail/content-configuration/cfg-files/flight-model/additional-flight-model-information/)) | Pour notre étape 1 « train et roulage » : déduire raideur et amortissement de l'écrasement statique (moins de paramètres à régler à la main) et rendre le solveur indépendant de l'ordre des roues dès le départ. |
+| **Carrières** | 14 métiers (épandage, cargo, charter, ligne, convoyage, baptême, évacuation sanitaire, recherche et sauvetage, parachutage, lutte anti-incendie…). Un avion **s'inscrit** aux métiers qu'il peut faire ; le jeu vérifie des prérequis : données de performance (`flight_performance.cfg`, surtout les distances d'atterrissage pour choisir les pistes), masse au décollage, plafond, plafond de croisière, consommation (rayon d'action estimé avec 45 min de réserve), radio COM active. ([source](https://docs.flightsimulator.com/msfs2024/retail/content-configuration/careers/career-activities/), [prérequis](https://docs.flightsimulator.com/msfs2024/retail/content-configuration/careers/general-career-information/general-career-mode-requirements/)) | Très proche de notre boucle carrière (`career.rs`). Idée directement utile : que chaque **mission** déclare ses besoins (longueur de piste, rayon d'action, masse) et que le jeu ne propose que les avions qui y répondent, calculés depuis le fichier avion. Ajouter un bloc « performances » (distances de décollage/atterrissage, consommation) dans `avion.toml`. |
+| **Systèmes plus fins** | Systèmes électrique et hydraulique modulaires, pneumatique/ECS, groupes de parc au sol (ASU/ACU), nouvelles SimVars d'alarme (MASTER CAUTION/WARNING actives et acquittées). ([notes de version SDK](https://docs.flightsimulator.com/msfs2024/retail/introduction/sdk-release-notes/)) | Notre système électrique (batterie, alternateur, master) suffit pour un monomoteur école. Retenir le principe des **alarmes avec état « acquittée »** pour le poste instructeur. |
+| **Outils intégrés (DevMode)** | Éditeurs dans le jeu : SimObject, matériaux, VFX, scènes, graphe de navigation, projet ; fenêtres de debug carburant, électrique, hydraulique, aérodynamique, soufflerie ; outil de compatibilité carrière ; validateur de paquets. | Un **panneau de debug** dans `sim-bevy` (forces, incidence, centrage, bus électrique) vaut mieux que de longs fichiers de log. À ajouter à l'étape 0, à côté du profilage. |
+| **Même socle qu'en 2020** | Les avions « monolithiques » de 2020 restent acceptés ; glTF + exporteur Blender, instruments en WASM ou JS (Coherent), SimConnect, événements clavier, RPN. | Notre feuille de route (§6) reste valable : MSFS 2024 a enrichi le contenu plus que changé l'architecture. |
+
+### Carte du SDK 2024 (relevée avec Craft Anything le 21/11/2026)
+
+Craft Anything a capturé la page d'accueil du SDK et ses liens : **746 pages de documentation**. Répartition :
+configuration du contenu 441 (dont comportements de modèles 290, fichiers cfg 46, environnement 34, carrières 21,
+missions 19, entrées 9), outils DevMode 182, modèles et textures 96, son 20.
+
+| Rubrique | Ce qu'elle contient | Écart avec APV |
+| --- | --- | --- |
+| **27 fichiers cfg** | `aircraft`, `flight_model`, `engines`, `systems`, `cockpit`, `panel`, `cameras`, `effects`, `ai`, `gameplay`, `sim`, `livery`, `attachment`, `attached_objects`, `reference_points`, `navigation_graph`, `flight_performance`… + un index des paramètres et une liste des paramètres obsolètes | Nous n'avons encore **aucun fichier** : tout est dans le code Rust. Un format unique `avion.toml` avec sections (`[masse]`, `[aero]`, `[moteur]`, `[systemes]`, `[contact]`, `[performances]`, `[cameras]`) couvrirait l'essentiel. Prévoir dès le départ un **index des paramètres** et une liste des paramètres obsolètes, pour faire évoluer le format sans casser les avions. |
+| **Entrées (9 pages)** | profils par **périphérique**, par **catégorie d'avion** et par **avion**, base de remappage, profils « transverses » | Confirme la priorité P0 « manette + remappage ». Modèle à suivre : profil par périphérique + profil par type d'avion, fusionnés. |
+| **Environnement (8)** | aéroports et installations, **monde vivant** (« living world »), objets de scène, **terrain**, **végétation**, conteneurs d'objets | Correspond à nos étapes 2 et 5 (région FCBB, vie autour de l'aéroport). |
+| **Carrières (21) + missions (19)** | métiers, prérequis, fichiers de mission XML, points de passage | Notre `career.rs` gère déjà missions et notes ; il manque des **fichiers de mission** (TOML/JSON) éditables sans recompiler, comme le prévoit la spec (§12). |
+| **Son (20)** | Wwise : RTPC liés aux SimVars, mixage, atténuation, migration | Confirme l'usage de Wwise (avec une page sur sa licence). Notre son synthétisé suit déjà le même principe : un paramètre audio piloté par une variable de simulation. |
+| **DevMode (182)** | 136 pages d'éditeurs (SimObject, scène, matériaux, VFX…), 42 de menus de debug | L'écart le plus grand. Pour une petite équipe : un **panneau de debug** en jeu et quelques outils en ligne de commande suffisent, pas des éditeurs complets. |
+
+**En résumé :** la principale évolution de MSFS 2024 pour nous est l'organisation des avions en **base + modules + presets
+qui se fusionnent**, et une physique **par pièce** encore plus détaillée. Les deux confirment l'étape 1 de la feuille de
+route (avions décrits par fichiers) et lui ajoutent deux exigences : **héritage entre fichiers avion** et **bloc de
+performances** utilisable par la carrière.
+
+## 10. Décorticage de FSX Demo installé (21/11/2026)
+
+Installé par l'utilisateur dans `C:\Program Files (x86)\Microsoft Games\Microsoft Flight Simulator X Demo` (1,3 Go).
+Analyse en lecture seule : inventaire, noms de sections et de clés, en-têtes de fichiers. Aucun exécutable lancé ni
+désassemblé, aucune valeur ni aucun asset recopié. Le zip n'est plus dans Téléchargements, donc pas d'empreinte SHA-256.
+
+**Contenu de la démo :** 4 avions (ULM pendulaire, Baron 58, Learjet 45, CRJ 700), 1 hélicoptère (R22), 9 bateaux,
+7 véhicules de piste, 1 zone de scène détaillée, 2 missions. 39 DLL (une par sous-système : `sim1`, `flight`, `panels`,
+`terrain`, `weather`, `atc`, `gps`, `sound`, `g3d`, `multiplayer`…).
+
+| Domaine | Comment FSX le fait | Ce que MSFS 2020/2024 en a fait | Écart avec APV |
+|---|---|---|---|
+| Moteur | Un exe + 39 DLL, une par sous-système | Moteur unique ; extensions en WASM isolé | Nos crates (`fdm`, `sim-bevy`…) jouent le rôle des DLL. Rien à changer |
+| Avion | Un dossier par avion : `aircraft.cfg` (420 à 610 lignes, ~35 sections), `.air` binaire (~7 Ko de tables), `model.cfg`, `panel/`, `sound/`, `soundai/`, `Texture.N/` | `.air` remplacé par `flight_model.cfg` en texte ; avions modulaires en 2024 | Le même schéma de dossier est notre cible pour `avion.toml`. Le `.air` binaire montre ce qu'il faut éviter : des tables illisibles sans outil |
+| Réglage fin | Section `flight_tuning` : 12 multiplicateurs (portance, traînées, efficacité et stabilité par axe) | Conservée | Très utile pour les instructeurs : des « boutons » simples au-dessus du modèle physique. **À ajouter** |
+| Train | 7 points de contact par avion, hauteur et assiette statiques | Ressorts non linéaires (2024) | Même idée que l'étape 1 |
+| Livrées | `[fltsim.N]` dans `aircraft.cfg` → `Texture.N/` | Dossiers de livrées séparés | Pour Diam's PI 01 : livrées = textures, sans dupliquer l'avion |
+| Tableau de bord | `panel.cfg` : fenêtres 2D + cockpits virtuels 3D ; jauges en `.cab` (XML) ou `.dll` (C++) | Instruments HTML/JS ou WASM | Notre cockpit 3D est déjà dans l'esprit 2020. Les DLL C++ de FSX expliquent pourquoi MSFS a imposé WASM : du code tiers sans bac à sable |
+| Son | ~40 événements par avion, ~80 WAV : boucles moteur par paliers de régime, faces avant/arrière, son IA à part plus léger | Wwise | Le son IA séparé est une bonne idée pour `circulation_aerienne` : un son simple pour les avions lointains |
+| Vol sauvegardé | `.FLT` en INI (~35 sections : position, SimVars, systèmes, météo, ATC, kneeboard…) + `.PLN` en XML + `.WX` | Format conservé | **Il nous manque un fichier « situation »** : reprendre un vol, préparer un exercice instructeur, partager une panne |
+| Missions | `.FLT` + script `.spb` (XML compilé) + briefing HTML + sons | Missions XML | Confirme : missions dans des fichiers, pas dans `career.rs` |
+| Scène | BGL compilés par tuile (aéroports, navigation, objets, vecteurs) ; autogen `.agn` + règles dans `terrain.cfg` par classe de sol | BGL conservés + photogrammétrie et IA en ligne | Notre approche (OSM + WorldCover → bâtiments/arbres) est l'autogen de FSX avec des données ouvertes |
+| Effets | Fichiers `.fx` en INI : contrôleurs + émetteurs | Éditeur visuel | Si les effets se multiplient (fumée, poussière, pluie), les décrire en fichiers |
+| Météo | Thèmes, nuages `.cld`, stations en binaire | Météo réelle en ligne | Notre `meteo.rs` peut commencer par des thèmes nommés pour les exercices |
+
+**En résumé :** FSX montre que l'architecture « dossier avion + fichiers texte + scène en tuiles » tient depuis 2006
+et que MSFS l'a gardée en remplaçant le binaire par du texte et le code natif par WASM. Trois idées concrètes pour APV :
+**multiplicateurs de réglage fin** dans `avion.toml`, **fichier de situation** (type `.FLT`) pour l'instructeur, et
+**son allégé** pour le trafic IA.

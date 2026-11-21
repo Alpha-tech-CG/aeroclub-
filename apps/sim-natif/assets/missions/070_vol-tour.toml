@@ -1,0 +1,60 @@
+# Vol encadré « Vol complet avec la Tour : mise en route, roulage, circuit » — format : crates/sim-bevy/src/missions_fichier.rs
+
+id = "vol-tour"
+ordre = 70
+phase = "Circuit"
+titre = "Vol complet avec la Tour : mise en route, roulage, circuit"
+avion_code = "C172"
+avion_nom = "Diam's PI 01"
+briefing = "Cette fois, tu fais tout comme un vrai pilote. Tu pars du parking de l'aéroclub, avion froid :                  mets en route (master, pompe, mixture, magnétos, démarreur). Appelle le Sol sur 121.9 pour                  demander le roulage (Tab), roule jusqu'au point d'arrêt de la 05, passe sur la Tour 118.7 (F2)                  et annonce-toi prêt au départ. Ne décolle qu'après « autorisé décollage ». En l'air, annonce                  ta vent arrière, puis ta finale, et pose-toi seulement une fois « autorisé atterrissage » reçu."
+theorie = "Radiotéléphonie"
+cours = [
+    "sys-moteur",
+    "comm-radio",
+    "pil-aerodrome",
+]
+recompense_xp = 520
+recompense_credits = 300
+depart_parking = true
+
+[[objectif]]
+libelle = "Mettre le moteur en route"
+type = "moteur_en_marche"
+
+[[objectif]]
+libelle = "Obtenir le roulage du Sol (121.9)"
+type = "radio"
+clairances = ["roulage"]
+
+[[objectif]]
+libelle = "Rouler jusqu'au point d'arrêt piste 05"
+type = "point_arret"
+
+[[objectif]]
+libelle = "Obtenir l'autorisation de décoller (Tour 118.7)"
+type = "radio"
+clairances = ["decollage"]
+
+[[objectif]]
+libelle = "Décoller"
+type = "decoller"
+
+[[objectif]]
+libelle = "Monter à 2 000 ft (circuit)"
+type = "altitude"
+ft = 2000.0
+
+[[objectif]]
+libelle = "Annoncer la vent arrière à la Tour"
+type = "radio"
+clairances = ["vent_arriere"]
+
+[[objectif]]
+libelle = "Obtenir l'autorisation d'atterrir (en finale)"
+type = "radio"
+clairances = ["atterrissage"]
+
+[[objectif]]
+libelle = "Se poser (< 400 ft/min)"
+type = "poser"
+taux_max = 400.0

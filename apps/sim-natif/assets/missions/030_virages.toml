@@ -1,0 +1,51 @@
+# Vol encadré « Virages en palier » — format : crates/sim-bevy/src/missions_fichier.rs
+
+id = "virages"
+ordre = 30
+phase = "Maniabilité"
+titre = "Virages en palier"
+avion_code = "C172"
+avion_nom = "Diam's PI 01"
+briefing = "Le virage se fait aux ailerons et se coordonne au palonnier ; en palier, il faut tirer un peu sur le manche pour compenser la perte de portance verticale. Fais un tour complet à 30° d'inclinaison, puis un grand virage à 45°."
+theorie = "Le virage"
+cours = [
+    "pil-virage",
+    "pil-effets",
+]
+recompense_xp = 380
+recompense_credits = 230
+
+[[objectif]]
+libelle = "Décoller"
+type = "decoller"
+
+[[objectif]]
+libelle = "Monter à 3 000 ft"
+type = "altitude"
+ft = 3000.0
+
+[[objectif]]
+libelle = "Virage de 360° à 30° d'inclinaison (± 5°)"
+type = "virage"
+incl = 30.0
+tol = 5.0
+tour = 360.0
+
+[[objectif]]
+libelle = "Grand virage de 360° à 45° (± 7°)"
+type = "virage"
+incl = 45.0
+tol = 7.0
+tour = 360.0
+
+[[objectif]]
+libelle = "Revenir en palier à 3 000 ft (± 150 ft) pendant 20 s"
+type = "palier"
+alt = 3000.0
+tol = 150.0
+s = 20.0
+
+[[objectif]]
+libelle = "Se poser (< 450 ft/min)"
+type = "poser"
+taux_max = 450.0

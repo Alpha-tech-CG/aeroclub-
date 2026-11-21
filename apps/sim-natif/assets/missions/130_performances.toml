@@ -1,0 +1,51 @@
+# Vol encadré « Performances : pente max, vitesse max de montée, croisière » — format : crates/sim-bevy/src/missions_fichier.rs
+
+id = "performances"
+ordre = 130
+phase = "Situations anormales"
+titre = "Performances : pente max, vitesse max de montée, croisière"
+avion_code = "C172"
+avion_nom = "Diam's PI 01"
+briefing = "Deux montées à connaître par cœur. À Vx, 62 kt, l'avion monte le plus RAIDE : c'est la vitesse              pour passer un obstacle. À Vy, 74 kt, il monte le plus VITE : c'est la montée normale. Compare              le vario des deux. Puis mets-toi en croisière : palier, puissance réduite, avion compensé."
+theorie = "Les performances"
+cours = [
+    "av-performances",
+    "av-centrage",
+]
+recompense_xp = 600
+recompense_credits = 350
+
+[[objectif]]
+libelle = "Décoller"
+type = "decoller"
+
+[[objectif]]
+libelle = "Montée à Vx 62 kt (± 4 kt) pendant 20 s"
+type = "montee"
+kt = 62.0
+tol = 4.0
+s = 20.0
+
+[[objectif]]
+libelle = "Montée à Vy 74 kt (± 4 kt) pendant 20 s"
+type = "montee"
+kt = 74.0
+tol = 4.0
+s = 20.0
+
+[[objectif]]
+libelle = "Monter à 4 500 ft"
+type = "altitude"
+ft = 4500.0
+
+[[objectif]]
+libelle = "Croisière en palier à 4 500 ft (± 100 ft) pendant 40 s"
+type = "palier"
+alt = 4500.0
+tol = 100.0
+s = 40.0
+
+[[objectif]]
+libelle = "Se poser (< 450 ft/min)"
+type = "poser"
+taux_max = 450.0

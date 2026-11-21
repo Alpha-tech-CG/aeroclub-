@@ -1,0 +1,31 @@
+# Vol encadré « Approche ILS piste 05 » — format : crates/sim-bevy/src/missions_fichier.rs
+
+id = "approche"
+ordre = 110
+phase = "Navigation"
+titre = "Approche ILS piste 05"
+avion_code = "C172"
+avion_nom = "Diam's PI 01"
+briefing = "Tu démarres en finale, à 9 km du seuil, sur l'axe. Garde les deux aiguilles de l'ILS centrées : le localizer pour l'axe, le glide pour le plan de 3°. Corrige par petites touches, réduis pour descendre à 500 ft/min et pose-toi avec précision."
+theorie = "Approche ILS"
+cours = [
+    "nav-radio",
+    "proc-ils",
+]
+recompense_xp = 540
+recompense_credits = 320
+
+[depart_finale]
+distance_m = 9000.0
+hauteur_m = 470.0
+kt = 90.0
+
+[[objectif]]
+libelle = "Rester établi sur l'ILS pendant 40 s"
+type = "ils"
+s = 40.0
+
+[[objectif]]
+libelle = "Poser de précision (< 300 ft/min)"
+type = "poser"
+taux_max = 300.0

@@ -162,6 +162,7 @@ fn condition_auto(sim: &Sim) -> bool {
 fn maj(
     carte: Res<CarteApproche>,
     sim: Res<Sim>,
+    piste: Res<crate::aerodrome::Piste>,
     mut racine: Query<&mut Visibility, (With<Racine>, Without<Avion>)>,
     mut titre: Query<&mut Text, (With<Titre>, Without<Guidage>, Without<Avion>)>,
     mut guidage: Query<(&mut Text, &mut TextColor), (With<Guidage>, Without<Titre>, Without<Avion>)>,
@@ -170,7 +171,9 @@ fn maj(
     let visible = match carte.mode {
         Mode::Eteinte => false,
         Mode::Forcee => true,
-        Mode::Auto => condition_auto(&sim),
+        // La plaque est celle de l'ILS 05 : en service 23 (approche à vue),
+        // elle ne s'ouvre plus d'elle-même (touche A pour la forcer).
+        Mode::Auto => *piste == crate::aerodrome::Piste::P05 && condition_auto(&sim),
     };
     for mut v in &mut racine {
         v.set_if_neq(if visible { Visibility::Inherited } else { Visibility::Hidden });

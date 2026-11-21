@@ -1,0 +1,43 @@
+# Vol encadré « Panne moteur en vol » — format : crates/sim-bevy/src/missions_fichier.rs
+
+id = "panne-moteur"
+ordre = 140
+phase = "Situations anormales"
+titre = "Panne moteur en vol"
+avion_code = "C172"
+avion_nom = "Diam's PI 01"
+briefing = "À 1 500 ft sol, l'instructeur coupe le moteur. Réflexe : tenir la vitesse de meilleure finesse, 68 kt, choisir un terrain dans le vent, faire la check-list de panne, lancer le MAYDAY (Tab), puis se poser, sur la piste si elle est à portée, sinon dans un champ dégagé."
+theorie = "Pannes et atterrissages d'urgence"
+cours = [
+    "av-moteur-reduit",
+    "av-urgences",
+]
+recompense_xp = 650
+recompense_credits = 380
+panne_a = 2
+
+[[objectif]]
+libelle = "Décoller"
+type = "decoller"
+
+[[objectif]]
+libelle = "Monter à 2 600 ft (≈ 1 500 ft sol)"
+type = "altitude"
+ft = 2600.0
+
+[[objectif]]
+libelle = "Plané à 68 kt (± 5 kt) pendant 20 s"
+type = "plane"
+kt = 68.0
+tol = 5.0
+s = 20.0
+
+[[objectif]]
+libelle = "Lancer le MAYDAY à la Tour (Tab)"
+type = "radio"
+clairances = ["mayday"]
+
+[[objectif]]
+libelle = "Atterrissage forcé (< 600 ft/min)"
+type = "poser"
+taux_max = 600.0

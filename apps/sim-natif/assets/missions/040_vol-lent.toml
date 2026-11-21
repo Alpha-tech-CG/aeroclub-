@@ -1,0 +1,42 @@
+# Vol encadré « Vol lent et décrochage » — format : crates/sim-bevy/src/missions_fichier.rs
+
+id = "vol-lent"
+ordre = 40
+phase = "Maniabilité"
+titre = "Vol lent et décrochage"
+avion_code = "C172"
+avion_nom = "Diam's PI 01"
+briefing = "À bonne hauteur (4 000 ft, soit 3 000 ft sol), réduis et vole lentement à 60 kt en tenant l'altitude : les commandes deviennent molles. Puis provoque le décrochage, gaz réduits : l'avion vibre, le nez tombe. Récupère : rends la main, pleine puissance, ailes à plat, sans perdre plus de 300 ft."
+theorie = "Comment l'avion vole"
+cours = [
+    "aero-portance",
+    "pil-trajectoires",
+]
+recompense_xp = 420
+recompense_credits = 250
+
+[[objectif]]
+libelle = "Décoller"
+type = "decoller"
+
+[[objectif]]
+libelle = "Monter à 4 000 ft (sécurité)"
+type = "altitude"
+ft = 4000.0
+
+[[objectif]]
+libelle = "Vol lent à 60 kt (± 5 kt) pendant 30 s"
+type = "vol_lent"
+kt = 60.0
+tol = 5.0
+s = 30.0
+
+[[objectif]]
+libelle = "Décrocher puis récupérer (perte < 300 ft)"
+type = "decrochage"
+perte = 300.0
+
+[[objectif]]
+libelle = "Se poser (< 450 ft/min)"
+type = "poser"
+taux_max = 450.0

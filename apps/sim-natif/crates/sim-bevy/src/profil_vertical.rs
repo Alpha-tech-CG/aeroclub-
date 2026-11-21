@@ -9,7 +9,6 @@
 
 use bevy::prelude::*;
 
-use crate::aerodrome::approach05;
 use crate::carte_nav::{image, Toile, Vue};
 use crate::flight::Sim;
 use crate::input::SimCommand;
@@ -178,8 +177,11 @@ fn maj(
     let v = st.velocity;
     let gs = v.x.hypot(v.y);
     let look = (gs * 75.0).clamp(2000.0, PORTEE_M);
-    let app = approach05(pos[0], pos[1], st.altitude());
-    let en_approche = app.to_td < 9000.0 && app.to_td > -2000.0 && app.lat.abs() < 2000.0;
+    // Approche de l'une ou l'autre piste : pas d'alerte relief.
+    let en_approche = [crate::aerodrome::Piste::P05, crate::aerodrome::Piste::P23].into_iter().any(|p| {
+        let app = crate::aerodrome::approche(p, pos[0], pos[1], st.altitude());
+        app.to_td < 9000.0 && app.to_td > -2000.0 && app.lat.abs() < 2000.0
+    });
     let garde = garde_min(&sim, look);
     pv.alerte = if sim.0.telemetry.on_ground || en_approche {
         Alerte::Aucune

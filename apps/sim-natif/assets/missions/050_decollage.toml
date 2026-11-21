@@ -1,0 +1,40 @@
+# Vol encadré « Décollage et montée initiale » — format : crates/sim-bevy/src/missions_fichier.rs
+
+id = "decollage"
+ordre = 50
+phase = "Circuit"
+titre = "Décollage et montée initiale"
+avion_code = "C172"
+avion_nom = "Diam's PI 01"
+briefing = "Aligné sur la 05, pleine puissance, garde l'axe au palonnier. Rotation à 55 kt, puis tiens 74 kt dans l'axe de piste ; à 500 ft sol, rentre les volets. Monte jusqu'à l'altitude du circuit (2 000 ft), puis reviens te poser."
+theorie = "Le décollage"
+cours = ["pil-decollage"]
+recompense_xp = 400
+recompense_credits = 240
+
+[[objectif]]
+libelle = "Décoller"
+type = "decoller"
+
+[[objectif]]
+libelle = "Tenir l'axe de piste 050° (± 10°)"
+type = "cap"
+deg = 50.0
+tol = 10.0
+
+[[objectif]]
+libelle = "Montée initiale à 74 kt (± 5 kt) pendant 30 s"
+type = "montee"
+kt = 74.0
+tol = 5.0
+s = 30.0
+
+[[objectif]]
+libelle = "Monter à 2 000 ft (circuit)"
+type = "altitude"
+ft = 2000.0
+
+[[objectif]]
+libelle = "Se poser (< 450 ft/min)"
+type = "poser"
+taux_max = 450.0

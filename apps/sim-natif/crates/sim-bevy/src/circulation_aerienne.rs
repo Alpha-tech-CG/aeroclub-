@@ -174,6 +174,43 @@ fn roulage_retour_23(place: (f32, f32)) -> Vec<P> {
     ]
 }
 
+/// Nouvelle route quand la piste en service change : en vol, rejoindre la vent
+/// arrière de la nouvelle piste ; au point d'arrêt ou au roulage aller, rouler
+/// (par le taxiway B) vers le point d'arrêt de la nouvelle piste. Les autres
+/// (parking, roulage retour, sortie, absents, atterrissage en cours) continuent.
+fn rejoindre(pi: Piste, av: &AvionIA) -> Option<(Vec<P>, Phase)> {
+    let q = av.pos;
+    match av.phase {
+        Phase::Circuit | Phase::Espacement | Phase::Arrivee | Phase::RemiseGaz => {
+            // Entrée à 45° dans la vent arrière, puis le reste du circuit.
+            let c = pour(pi, &CIRCUIT[4..]);
+            let (a, l) = pi.local(q.a, q.l);
+            let mut r = vec![q];
+            if l > -600.0 {
+                // Du mauvais côté : on contourne par le travers du terrain.
+                let (ea, el) = pi.local(a.clamp(-1_500.0, 1_500.0), -2_200.0);
+                r.push(P { a: ea, l: el, h: q.h.max(250.0), kt: 95.0 });
+            }
+            r.extend(c);
+            Some((r, Phase::Circuit))
+        }
+        Phase::Finale if q.h > 30.0 => {
+            let mut r = vec![q];
+            r.extend(pour(pi, &CIRCUIT[4..]));
+            Some((r, Phase::Circuit))
+        }
+        Phase::PointArret | Phase::RoulageAller if q.h < 1.0 => {
+            let cible = if pi == Piste::P23 { (691.0, 92.0) } else { (-1637.0, 92.0) };
+            if (q.a - cible.0).abs() < 1.0 && (q.l - cible.1).abs() < 3.0 {
+                return None;
+            }
+            let r = vec![p(q.a, q.l, 0.0, 3.0), p(q.a, 212.0, 0.0, 12.0), p(cible.0, 212.0, 0.0, 15.0), p(cible.0, 167.0, 0.0, 10.0), p(cible.0, cible.1, 0.0, 3.0)];
+            Some((r, Phase::RoulageAller))
+        }
+        _ => None,
+    }
+}
+
 /// 360° par la droite (rayon 700 m) depuis le point `c` de la vent arrière,
 /// du côté extérieur du circuit (lat plus négatif), puis retour au même point.
 fn orbite(c: P) -> Vec<P> {
@@ -451,7 +488,6 @@ fn nouvelle(av: &mut AvionIA, route: Vec<P>, phase: Phase) {
 }
 
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 fn avancer_trafic(
     time: Res<Time>,
     sim: Res<Sim>,
@@ -461,10 +497,21 @@ fn avancer_trafic(
     mut etat: ResMut<EtatTrafic>,
     mut radio: ResMut<crate::radio::Radio>,
     mut avions: Query<(Entity, &mut AvionIA, &mut Transform, &mut Visibility)>,
+    mut piste_avant: Local<Option<Piste>>,
 ) {
     let dt = time.delta_secs().min(0.1);
     let pi = *piste;
     let num = pi.numero();
+    // Changement de piste en service : chacun rejoint le circuit (ou le point
+    // d'arrêt) de la nouvelle piste depuis là où il est.
+    if piste_avant.is_some_and(|p| p != pi) || piste_avant.is_none() && pi != Piste::P05 {
+        for (_, mut av, _, _) in &mut avions {
+            if let Some((route, phase)) = rejoindre(pi, &av) {
+                nouvelle(&mut av, route, phase);
+            }
+        }
+    }
+    *piste_avant = Some(pi);
     // L'élève : sur la piste au sol, en finale, et sa position au sol.
     let s = &sim.0.state;
     let (n, e) = (s.position.x, s.position.y);
@@ -519,8 +566,13 @@ fn avancer_trafic(
         }
     }
 
+    // `ACADEMIE_TRAFIC_JOURNAL=1` : positions du trafic toutes les 10 s (essais).
+    let journal = std::env::var("ACADEMIE_TRAFIC_JOURNAL").is_ok() && (time.elapsed_secs() / 10.0).floor() != ((time.elapsed_secs() - dt) / 10.0).floor();
     for (ent, mut av, mut t, mut vis) in &mut avions {
         let ind = av.indicatif;
+        if journal && av.phase != Phase::Absent {
+            info!("trafic {ind} : {:?} along {:.0} lat {:.0} h {:.0} cap {:.0}", av.phase, av.pos.a, av.pos.l, av.pos.h, av.cap);
+        }
         // --- Phases d'attente. ---
         match av.phase {
             Phase::Absent => {
@@ -784,6 +836,29 @@ mod tests {
             espacement_vu: false,
             fin_alignement: ALIGNEMENT.len() - 1,
         }
+    }
+
+    #[test]
+    fn changement_de_piste_reoriente_le_trafic() {
+        // En vent arrière 05 quand la 23 devient en service : passage par le
+        // travers côté 23 (lat > 0), puis vent arrière 23.
+        let mut av = avion(CIRCUIT.to_vec());
+        av.phase = Phase::Circuit;
+        av.pos = CIRCUIT[5];
+        let (r, ph) = rejoindre(Piste::P23, &av).unwrap();
+        assert_eq!(ph, Phase::Circuit);
+        assert!(r[1].l > 2000.0, "contournement côté 23 : {:?}", r[1]);
+        assert!((r.last().unwrap().a - 3350.0).abs() < 1.0);
+        // Au point d'arrêt A1 : on roule vers A3.
+        let mut av = avion(vec![p(-1637.0, 92.0, 0.0, 0.0)]);
+        av.phase = Phase::PointArret;
+        av.pos = p(-1637.0, 92.0, 0.0, 0.0);
+        let (r, ph) = rejoindre(Piste::P23, &av).unwrap();
+        assert_eq!(ph, Phase::RoulageAller);
+        assert_eq!((r.last().unwrap().a, r.last().unwrap().l), (691.0, 92.0));
+        // Déjà au bon point : rien.
+        av.pos = p(691.0, 92.0, 0.0, 0.0);
+        assert!(rejoindre(Piste::P23, &av).is_none());
     }
 
     #[test]

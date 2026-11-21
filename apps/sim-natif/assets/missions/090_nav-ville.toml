@@ -1,0 +1,52 @@
+# Vol encadré « Navigation à vue au-dessus de Brazzaville » — format : crates/sim-bevy/src/missions_fichier.rs
+
+id = "nav-ville"
+ordre = 90
+phase = "Navigation"
+titre = "Navigation à vue au-dessus de Brazzaville"
+avion_code = "C172"
+avion_nom = "Diam's PI 01"
+briefing = "Première navigation : repère-toi à la carte et au paysage. Survole le stade Massamba-Débat, puis le pont du 15-Août sur la Corniche et la basilique Sainte-Anne, avant de revenir à Maya-Maya. Reste côté Brazzaville : l'autre rive du fleuve, c'est Kinshasa, un autre pays et un autre espace aérien."
+theorie = "Naviguer : cheminement et estime"
+cours = [
+    "nav-cartes",
+    "nav-principes",
+    "nav-methodes",
+]
+recompense_xp = 550
+recompense_credits = 320
+
+[[objectif]]
+libelle = "Décoller"
+type = "decoller"
+
+[[objectif]]
+libelle = "Monter à 2 500 ft"
+type = "altitude"
+ft = 2500.0
+
+[[objectif]]
+libelle = "Survoler le stade Massamba-Débat"
+type = "survol"
+lat = -4.2734
+lon = 15.24872
+r = 700.0
+
+[[objectif]]
+libelle = "Survoler le pont du 15-Août (Corniche)"
+type = "survol"
+lat = -4.285433
+lon = 15.269197
+r = 700.0
+
+[[objectif]]
+libelle = "Survoler la basilique Sainte-Anne"
+type = "survol"
+lat = -4.26837
+lon = 15.28453
+r = 700.0
+
+[[objectif]]
+libelle = "Se poser à Maya-Maya (< 450 ft/min)"
+type = "poser"
+taux_max = 450.0

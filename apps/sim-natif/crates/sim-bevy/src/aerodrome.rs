@@ -241,6 +241,26 @@ pub(crate) fn final_approach_state(dist: f32, height: f32, speed: f32) -> fdm::S
     s
 }
 
+/// Avion en finale de la piste `piste` (même convention que `final_approach_state`).
+pub(crate) fn final_approach_state_piste(piste: Piste, dist: f32, height: f32, speed: f32) -> fdm::State {
+    let mut s = fdm::State::level_flight(FIELD_ELEV_M + height, speed);
+    let (a, l) = piste.local(THR05 - dist, 0.0);
+    let (n, e) = rwy_to_ned(a, l);
+    s.position.x = n;
+    s.position.y = e;
+    s.orientation = yaw(piste.cap());
+    let (un, ue) = rwy_dir_to_ned(piste.signe(), 0.0);
+    s.velocity = Vec3::new(un * speed, ue * speed, 0.0);
+    s
+}
+
+/// Géométrie d'approche vers la piste `piste` (pour la 23 : vue « retournée »
+/// de la 05 ; le localizer reste celui de l'ILS 05, sans signification en 23).
+pub(crate) fn approche(piste: Piste, north: f32, east: f32, alt: f32) -> Approach05 {
+    let (n, e) = piste.vers_05(north, east);
+    approach05(n, e, alt)
+}
+
 /// Géométrie d'approche vers la piste 05 vue depuis un point (nord, est, altitude).
 pub(crate) struct Approach05 {
     /// Distance horizontale à la zone de toucher (m), > 0 avant celle-ci.
@@ -895,6 +915,14 @@ mod tests {
         let (a, l) = ned_to_rwy(n5, e5);
         assert!((a - THR05).abs() < 0.5 && l.abs() < 0.5);
         assert!((Piste::P23.cap() - 230.07).abs() < 0.01);
+        // Finale 23 : 3 km avant le seuil 23, cap 230, l'approche 23 le voit à 3 km + 400 m.
+        let s = final_approach_state_piste(Piste::P23, 3000.0, 160.0, 33.0);
+        assert!(crate::aerodrome::heading_delta(s.heading_deg(), 230.07).abs() < 0.5);
+        let a = approche(Piste::P23, s.position.x, s.position.y, s.altitude());
+        assert!((a.to_td - 3400.0).abs() < 1.0 && a.lat.abs() < 0.5);
+        // Elle vole vers le seuil 23.
+        let (va, _) = ned_dir_to_rwy(s.velocity.x, s.velocity.y);
+        assert!(va < 0.0);
     }
 
     #[test]

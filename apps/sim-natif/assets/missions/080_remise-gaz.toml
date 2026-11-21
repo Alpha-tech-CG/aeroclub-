@@ -1,0 +1,40 @@
+# Vol encadré « Approche interrompue et remise de gaz » — format : crates/sim-bevy/src/missions_fichier.rs
+
+id = "remise-gaz"
+ordre = 80
+phase = "Circuit"
+titre = "Approche interrompue et remise de gaz"
+avion_code = "C172"
+avion_nom = "Diam's PI 01"
+briefing = "Une approche mal engagée se termine toujours par une remise de gaz. Fais un tour de piste, descends en finale sous 200 ft sol, puis remets les gaz : pleine puissance, assiette de montée, volets rentrés par crans. Annonce-le à la tour, refais un circuit et pose-toi."
+theorie = "L'approche et l'atterrissage"
+cours = [
+    "pil-atterrissage",
+    "comm-radio",
+]
+recompense_xp = 480
+recompense_credits = 280
+
+[[objectif]]
+libelle = "Décoller"
+type = "decoller"
+
+[[objectif]]
+libelle = "Monter à 2 000 ft (circuit)"
+type = "altitude"
+ft = 2000.0
+
+[[objectif]]
+libelle = "Remise de gaz sous 200 ft sol, en finale"
+type = "remise_de_gaz"
+h = 200.0
+
+[[objectif]]
+libelle = "Remonter à 2 000 ft"
+type = "altitude"
+ft = 2000.0
+
+[[objectif]]
+libelle = "Se poser (< 350 ft/min)"
+type = "poser"
+taux_max = 350.0

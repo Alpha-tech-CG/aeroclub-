@@ -1,0 +1,70 @@
+# Vol encadré « Test en vol (vérification de progression) » — format : crates/sim-bevy/src/missions_fichier.rs
+
+id = "test-en-vol"
+ordre = 150
+phase = "Situations anormales"
+titre = "Test en vol (vérification de progression)"
+avion_code = "C172"
+avion_nom = "Diam's PI 01"
+briefing = "Le vol de vérification avant le lâcher : l'examinateur enchaîne tout le programme. Montée stabilisée, palier, virage à 30°, vol lent, décrochage, descente et un poser précis. Prends ton temps entre les exercices : c'est la précision qui compte."
+theorie = "Les licences et l'aptitude médicale"
+cours = [
+    "lic-europeennes",
+    "fh-performances",
+]
+recompense_xp = 1200
+recompense_credits = 600
+
+[[objectif]]
+libelle = "Décoller"
+type = "decoller"
+
+[[objectif]]
+libelle = "Montée stabilisée à 74 kt (± 5 kt) pendant 20 s"
+type = "montee"
+kt = 74.0
+tol = 5.0
+s = 20.0
+
+[[objectif]]
+libelle = "Monter à 4 000 ft"
+type = "altitude"
+ft = 4000.0
+
+[[objectif]]
+libelle = "Palier à 4 000 ft (± 100 ft) pendant 30 s"
+type = "palier"
+alt = 4000.0
+tol = 100.0
+s = 30.0
+
+[[objectif]]
+libelle = "Virage de 360° à 30° (± 5°)"
+type = "virage"
+incl = 30.0
+tol = 5.0
+tour = 360.0
+
+[[objectif]]
+libelle = "Vol lent à 60 kt (± 5 kt) pendant 20 s"
+type = "vol_lent"
+kt = 60.0
+tol = 5.0
+s = 20.0
+
+[[objectif]]
+libelle = "Décrocher puis récupérer (perte < 300 ft)"
+type = "decrochage"
+perte = 300.0
+
+[[objectif]]
+libelle = "Descente stabilisée à 80 kt (± 8 kt) pendant 20 s"
+type = "descente"
+kt = 80.0
+tol = 8.0
+s = 20.0
+
+[[objectif]]
+libelle = "Poser de précision (< 300 ft/min)"
+type = "poser"
+taux_max = 300.0

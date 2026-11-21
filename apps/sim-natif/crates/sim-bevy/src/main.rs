@@ -86,6 +86,7 @@ mod ressenti;
 mod demo;
 mod metar;
 mod atis;
+mod missions_fichier;
 mod situation;
 mod alarmes;
 mod voix_radio;

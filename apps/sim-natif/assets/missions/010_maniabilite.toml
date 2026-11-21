@@ -1,0 +1,43 @@
+# Vol encadré « Effets des commandes et vol rectiligne » — format : crates/sim-bevy/src/missions_fichier.rs
+
+id = "maniabilite"
+ordre = 10
+phase = "Maniabilité"
+titre = "Effets des commandes et vol rectiligne"
+avion_code = "C172"
+avion_nom = "Diam's PI 01"
+briefing = "Premier vol avec l'instructeur. Après le décollage, monte à 3 000 ft et découvre l'effet de chaque commande : le manche agit sur l'assiette et l'inclinaison, la manette des gaz sur la puissance. Exercice clé : tenir un palier parfait, ailes à plat, en compensant au trim."
+theorie = "Les commandes de vol"
+cours = [
+    "cell-commandes",
+    "inst-bord",
+]
+recompense_xp = 250
+recompense_credits = 150
+
+[[objectif]]
+libelle = "Décoller"
+type = "decoller"
+
+[[objectif]]
+libelle = "Monter à 3 000 ft"
+type = "altitude"
+ft = 3000.0
+
+[[objectif]]
+libelle = "Palier à 3 000 ft (± 100 ft) pendant 30 s"
+type = "palier"
+alt = 3000.0
+tol = 100.0
+s = 30.0
+
+[[objectif]]
+libelle = "Prendre le cap 050° (± 10°)"
+type = "cap"
+deg = 50.0
+tol = 10.0
+
+[[objectif]]
+libelle = "Se poser (< 500 ft/min)"
+type = "poser"
+taux_max = 500.0

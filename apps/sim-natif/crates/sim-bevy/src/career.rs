@@ -425,365 +425,59 @@ pub(crate) struct Mission {
     pub(crate) depart_parking: bool,
 }
 
-fn obj(label: &str, kind: ObjKind) -> Objective {
-    Objective { label: label.to_string(), kind }
-}
+/// Missions livrées, intégrées au programme (`assets/missions/`).
+const MISSIONS_EMBARQUEES: &[(&str, &str)] = &[
+    ("010_maniabilite.toml", include_str!("../../../assets/missions/010_maniabilite.toml")),
+    ("020_montee.toml", include_str!("../../../assets/missions/020_montee.toml")),
+    ("030_virages.toml", include_str!("../../../assets/missions/030_virages.toml")),
+    ("040_vol-lent.toml", include_str!("../../../assets/missions/040_vol-lent.toml")),
+    ("050_decollage.toml", include_str!("../../../assets/missions/050_decollage.toml")),
+    ("060_circuit.toml", include_str!("../../../assets/missions/060_circuit.toml")),
+    ("070_vol-tour.toml", include_str!("../../../assets/missions/070_vol-tour.toml")),
+    ("080_remise-gaz.toml", include_str!("../../../assets/missions/080_remise-gaz.toml")),
+    ("090_nav-ville.toml", include_str!("../../../assets/missions/090_nav-ville.toml")),
+    ("100_sortie-zone.toml", include_str!("../../../assets/missions/100_sortie-zone.toml")),
+    ("110_approche.toml", include_str!("../../../assets/missions/110_approche.toml")),
+    ("120_vent-travers.toml", include_str!("../../../assets/missions/120_vent-travers.toml")),
+    ("130_performances.toml", include_str!("../../../assets/missions/130_performances.toml")),
+    ("140_panne-moteur.toml", include_str!("../../../assets/missions/140_panne-moteur.toml")),
+    ("150_test-en-vol.toml", include_str!("../../../assets/missions/150_test-en-vol.toml")),
+];
 
-#[allow(clippy::too_many_arguments)]
-fn mission(
-    id: &str,
-    phase: &str,
-    title: &str,
-    brief: &str,
-    theory: &str,
-    cours: &[&str],
-    objectives: Vec<Objective>,
-    reward_xp: u32,
-    reward_credits: u32,
-) -> Mission {
-    Mission {
-        id: id.into(),
-        phase: phase.into(),
-        title: title.into(),
-        aircraft_code: "C172".into(),
-        aircraft_label: "Diam's PI 01".into(),
-        brief: brief.into(),
-        theory: theory.into(),
-        cours: cours.iter().map(|c| c.to_string()).collect(),
-        objectives,
-        reward_xp,
-        reward_credits,
-        vent: None,
-        depart_finale: None,
-        panne_a: None,
-        depart_parking: false,
-    }
-}
-
-/// Programme des vols encadrés, dans l'ordre de la formation : chaque vol met
-/// en pratique les leçons qui le précèdent dans le programme théorique.
-/// Altitudes à l'altimètre (QNH) ; Maya-Maya est à 1 048 ft.
+/// Programme des vols encadrés : fichiers `assets/missions/*.toml` (intégrés
+/// au programme), puis ceux du dossier `assets/missions` à côté du jeu et de
+/// `%APPDATA%/academie-pilotage/missions/` (une mission de même `id` remplace
+/// la livrée). Triées par `ordre`. Lu une fois (relancer le jeu après une
+/// modification). Voir `missions_fichier.rs`.
 pub(crate) fn missions() -> Vec<Mission> {
-    use crate::radio::clairance as rc;
-    use ObjKind::*;
-    let decoller = || obj("Décoller", Takeoff);
-    vec![
-        // ----- Phase 1 : maniabilité -----------------------------------------
-        mission(
-            "maniabilite",
-            "Maniabilité",
-            "Effets des commandes et vol rectiligne",
-            "Premier vol avec l'instructeur. Après le décollage, monte à 3 000 ft et découvre l'effet \
-             de chaque commande : le manche agit sur l'assiette et l'inclinaison, la manette des gaz sur \
-             la puissance. Exercice clé : tenir un palier parfait, ailes à plat, en compensant au trim.",
-            "Les commandes de vol",
-            &["cell-commandes", "inst-bord"],
-            vec![
-                decoller(),
-                obj("Monter à 3 000 ft", Altitude(3000.0)),
-                obj("Palier à 3 000 ft (± 100 ft) pendant 30 s", Palier { alt: 3000.0, tol: 100.0, s: 30.0 }),
-                obj("Prendre le cap 050° (± 10°)", Heading(50.0, 10.0)),
-                obj("Se poser (< 500 ft/min)", Land(500.0)),
-            ],
-            250,
-            150,
-        ),
-        mission(
-            "montee",
-            "Maniabilité",
-            "Montée, palier et descente",
-            "Les trois trajectoires de base. En montée, puissance pleine et 74 kt (Vy) ; en palier, \
-             réduis et compense ; en descente, réduis encore et tiens 80 kt. Chaque changement suit la \
-             même règle : puissance, assiette, compensation.",
-            "Palier, montée et descente",
-            &["pil-trajectoires"],
-            vec![
-                decoller(),
-                obj("Montée stabilisée à 74 kt (± 5 kt) pendant 30 s", Montee { kt: 74.0, tol: 5.0, s: 30.0 }),
-                obj("Monter à 3 500 ft", Altitude(3500.0)),
-                obj("Palier à 3 500 ft (± 100 ft) pendant 30 s", Palier { alt: 3500.0, tol: 100.0, s: 30.0 }),
-                obj("Descente stabilisée à 80 kt (± 8 kt) pendant 30 s", Descente { kt: 80.0, tol: 8.0, s: 30.0 }),
-                obj("Se poser (< 450 ft/min)", Land(450.0)),
-            ],
-            320,
-            200,
-        ),
-        mission(
-            "virages",
-            "Maniabilité",
-            "Virages en palier",
-            "Le virage se fait aux ailerons et se coordonne au palonnier ; en palier, il faut tirer un \
-             peu sur le manche pour compenser la perte de portance verticale. Fais un tour complet à 30° \
-             d'inclinaison, puis un grand virage à 45°.",
-            "Le virage",
-            &["pil-virage", "pil-effets"],
-            vec![
-                decoller(),
-                obj("Monter à 3 000 ft", Altitude(3000.0)),
-                obj("Virage de 360° à 30° d'inclinaison (± 5°)", Virage { incl: 30.0, tol: 5.0, tour: 360.0 }),
-                obj("Grand virage de 360° à 45° (± 7°)", Virage { incl: 45.0, tol: 7.0, tour: 360.0 }),
-                obj("Revenir en palier à 3 000 ft (± 150 ft) pendant 20 s", Palier { alt: 3000.0, tol: 150.0, s: 20.0 }),
-                obj("Se poser (< 450 ft/min)", Land(450.0)),
-            ],
-            380,
-            230,
-        ),
-        mission(
-            "vol-lent",
-            "Maniabilité",
-            "Vol lent et décrochage",
-            "À bonne hauteur (4 000 ft, soit 3 000 ft sol), réduis et vole lentement à 60 kt en tenant \
-             l'altitude : les commandes deviennent molles. Puis provoque le décrochage, gaz réduits : \
-             l'avion vibre, le nez tombe. Récupère : rends la main, pleine puissance, ailes à plat, sans \
-             perdre plus de 300 ft.",
-            "Comment l'avion vole",
-            &["aero-portance", "pil-trajectoires"],
-            vec![
-                decoller(),
-                obj("Monter à 4 000 ft (sécurité)", Altitude(4000.0)),
-                obj("Vol lent à 60 kt (± 5 kt) pendant 30 s", VolLent { kt: 60.0, tol: 5.0, s: 30.0 }),
-                obj("Décrocher puis récupérer (perte < 300 ft)", Decrochage { perte: 300.0 }),
-                obj("Se poser (< 450 ft/min)", Land(450.0)),
-            ],
-            420,
-            250,
-        ),
-        // ----- Phase 2 : décollage, circuit, atterrissage --------------------
-        mission(
-            "decollage",
-            "Circuit",
-            "Décollage et montée initiale",
-            "Aligné sur la 05, pleine puissance, garde l'axe au palonnier. Rotation à 55 kt, puis tiens \
-             74 kt dans l'axe de piste ; à 500 ft sol, rentre les volets. Monte jusqu'à l'altitude du \
-             circuit (2 000 ft), puis reviens te poser.",
-            "Le décollage",
-            &["pil-decollage"],
-            vec![
-                decoller(),
-                obj("Tenir l'axe de piste 050° (± 10°)", Heading(50.0, 10.0)),
-                obj("Montée initiale à 74 kt (± 5 kt) pendant 30 s", Montee { kt: 74.0, tol: 5.0, s: 30.0 }),
-                obj("Monter à 2 000 ft (circuit)", Altitude(2000.0)),
-                obj("Se poser (< 450 ft/min)", Land(450.0)),
-            ],
-            400,
-            240,
-        ),
-        mission(
-            "circuit",
-            "Circuit",
-            "Tour de piste complet",
-            "Le tour de piste de Maya-Maya : montée dans l'axe, virage à gauche en vent traversier, \
-             vent arrière au cap 230° à 2 000 ft, puis étape de base et finale. Descends stabilisé à \
-             70 kt et pose-toi en douceur dans la zone de toucher.",
-            "L'aérodrome et le circuit de piste",
-            &["pil-atterrissage", "pil-aerodrome"],
-            vec![
-                decoller(),
-                obj("Monter à 2 000 ft (circuit)", Altitude(2000.0)),
-                obj("Vent arrière : prendre le cap 230° (± 20°)", Heading(230.0, 20.0)),
-                obj("Vent arrière en palier à 2 000 ft (± 100 ft), 20 s", Palier { alt: 2000.0, tol: 100.0, s: 20.0 }),
-                obj("Finale stabilisée à 70 kt (± 8 kt) pendant 20 s", Descente { kt: 70.0, tol: 8.0, s: 20.0 }),
-                obj("Se poser en douceur (< 350 ft/min)", Land(350.0)),
-            ],
-            450,
-            270,
-        ),
-        {
-            let mut m = mission(
-                "vol-tour",
-                "Circuit",
-                "Vol complet avec la Tour : mise en route, roulage, circuit",
-                "Cette fois, tu fais tout comme un vrai pilote. Tu pars du parking de l'aéroclub, avion froid :                  mets en route (master, pompe, mixture, magnétos, démarreur). Appelle le Sol sur 121.9 pour                  demander le roulage (Tab), roule jusqu'au point d'arrêt de la 05, passe sur la Tour 118.7 (F2)                  et annonce-toi prêt au départ. Ne décolle qu'après « autorisé décollage ». En l'air, annonce                  ta vent arrière, puis ta finale, et pose-toi seulement une fois « autorisé atterrissage » reçu.",
-                "Radiotéléphonie",
-                &["sys-moteur", "comm-radio", "pil-aerodrome"],
-                vec![
-                    obj("Mettre le moteur en route", MoteurEnMarche),
-                    obj("Obtenir le roulage du Sol (121.9)", Radio(rc::ROULAGE)),
-                    obj("Rouler jusqu'au point d'arrêt piste 05", PointArret),
-                    obj("Obtenir l'autorisation de décoller (Tour 118.7)", Radio(rc::DECOLLAGE)),
-                    decoller(),
-                    obj("Monter à 2 000 ft (circuit)", Altitude(2000.0)),
-                    obj("Annoncer la vent arrière à la Tour", Radio(rc::VENT_ARRIERE)),
-                    obj("Obtenir l'autorisation d'atterrir (en finale)", Radio(rc::ATTERRISSAGE)),
-                    obj("Se poser (< 400 ft/min)", Land(400.0)),
-                ],
-                520,
-                300,
-            );
-            m.depart_parking = true;
-            m
-        },
-        mission(
-            "remise-gaz",
-            "Circuit",
-            "Approche interrompue et remise de gaz",
-            "Une approche mal engagée se termine toujours par une remise de gaz. Fais un tour de piste, \
-             descends en finale sous 200 ft sol, puis remets les gaz : pleine puissance, assiette de \
-             montée, volets rentrés par crans. Annonce-le à la tour, refais un circuit et pose-toi.",
-            "L'approche et l'atterrissage",
-            &["pil-atterrissage", "comm-radio"],
-            vec![
-                decoller(),
-                obj("Monter à 2 000 ft (circuit)", Altitude(2000.0)),
-                obj("Remise de gaz sous 200 ft sol, en finale", RemiseDeGaz { h: 200.0 }),
-                obj("Remonter à 2 000 ft", Altitude(2000.0)),
-                obj("Se poser (< 350 ft/min)", Land(350.0)),
-            ],
-            480,
-            280,
-        ),
-        // ----- Phase 3 : navigation -------------------------------------------
-        mission(
-            "nav-ville",
-            "Navigation",
-            "Navigation à vue au-dessus de Brazzaville",
-            "Première navigation : repère-toi à la carte et au paysage. Survole le stade \
-             Massamba-Débat, puis le pont du 15-Août sur la Corniche et la basilique Sainte-Anne, avant \
-             de revenir à Maya-Maya. Reste côté Brazzaville : l'autre rive du fleuve, c'est Kinshasa, \
-             un autre pays et un autre espace aérien.",
-            "Naviguer : cheminement et estime",
-            &["nav-cartes", "nav-principes", "nav-methodes"],
-            vec![
-                decoller(),
-                obj("Monter à 2 500 ft", Altitude(2500.0)),
-                obj("Survoler le stade Massamba-Débat", Survol { lat: -4.2734, lon: 15.24872, r: 700.0 }),
-                obj("Survoler le pont du 15-Août (Corniche)", Survol { lat: -4.285433, lon: 15.269197, r: 700.0 }),
-                obj("Survoler la basilique Sainte-Anne", Survol { lat: -4.26837, lon: 15.28453, r: 700.0 }),
-                obj("Se poser à Maya-Maya (< 450 ft/min)", Land(450.0)),
-            ],
-            550,
-            320,
-        ),
-        mission(
-            "sortie-zone",
-            "Navigation",
-            "Sortie et retour de zone avec la Tour",
-            "Un vrai vol local : tu quittes la zone de Maya-Maya, tu vas te promener, puis tu reviens en              t'annonçant. Demande le départ à la Tour, monte à 2 500 ft, éloigne-toi à plus de 8 km et              annonce ta sortie de zone (Tab). Pour rentrer, rappelle la Tour AVANT d'entrer dans la zone :              position, altitude, intentions. Elle te fera intégrer la vent arrière : annonce-la, puis ta finale.",
-            "L'espace aérien",
-            &["pil-espace", "comm-radio", "nav-methodes"],
-            vec![
-                obj("Obtenir l'autorisation de décoller", Radio(rc::DECOLLAGE)),
-                decoller(),
-                obj("Monter à 2 500 ft", Altitude(2500.0)),
-                obj("S'éloigner à plus de 8 km du terrain", Eloignement(8_000.0)),
-                obj("Annoncer la sortie de zone", Radio(rc::SORTIE_ZONE)),
-                obj("Rappeler la Tour pour rentrer", Radio(rc::RETOUR)),
-                obj("Annoncer la vent arrière", Radio(rc::VENT_ARRIERE)),
-                obj("Obtenir l'autorisation d'atterrir", Radio(rc::ATTERRISSAGE)),
-                obj("Se poser (< 450 ft/min)", Land(450.0)),
-            ],
-            580,
-            340,
-        ),
-        {
-            let mut m = mission(
-                "approche",
-                "Navigation",
-                "Approche ILS piste 05",
-                "Tu démarres en finale, à 9 km du seuil, sur l'axe. Garde les deux aiguilles de l'ILS \
-                 centrées : le localizer pour l'axe, le glide pour le plan de 3°. Corrige par petites \
-                 touches, réduis pour descendre à 500 ft/min et pose-toi avec précision.",
-                "Approche ILS",
-                &["nav-radio", "proc-ils"],
-                vec![
-                    obj("Rester établi sur l'ILS pendant 40 s", Ils { s: 40.0 }),
-                    obj("Poser de précision (< 300 ft/min)", Land(300.0)),
-                ],
-                540,
-                320,
-            );
-            m.depart_finale = Some((9000.0, 470.0, 90.0));
-            m
-        },
-        {
-            let mut m = mission(
-                "vent-travers",
-                "Navigation",
-                "Atterrissage par vent de travers",
-                "Vent du 140° pour 12 kt : plein travers de la piste 05. En finale, l'avion dérive : \
-                 crabe pour garder l'axe, puis à l'arrondi décrabe au palonnier et incline légèrement \
-                 l'aile au vent. Garde un peu de vitesse en plus.",
-                "Vent, QNH et vitesse-air",
-                &["meteo-atmosphere", "meteo-vent"],
-                vec![
-                    decoller(),
-                    obj("Monter à 2 000 ft (circuit)", Altitude(2000.0)),
-                    obj("Vent arrière : prendre le cap 230° (± 20°)", Heading(230.0, 20.0)),
-                    obj("Finale stabilisée à 75 kt (± 8 kt) pendant 20 s", Descente { kt: 75.0, tol: 8.0, s: 20.0 }),
-                    obj("Se poser malgré le vent (< 400 ft/min)", Land(400.0)),
-                ],
-                560,
-                330,
-            );
-            m.vent = Some((140.0, 12.0));
-            m
-        },
-        // ----- Phase 4 : situations anormales et test --------------------------
-        mission(
-            "performances",
-            "Situations anormales",
-            "Performances : pente max, vitesse max de montée, croisière",
-            "Deux montées à connaître par cœur. À Vx, 62 kt, l'avion monte le plus RAIDE : c'est la vitesse              pour passer un obstacle. À Vy, 74 kt, il monte le plus VITE : c'est la montée normale. Compare              le vario des deux. Puis mets-toi en croisière : palier, puissance réduite, avion compensé.",
-            "Les performances",
-            &["av-performances", "av-centrage"],
-            vec![
-                decoller(),
-                obj("Montée à Vx 62 kt (± 4 kt) pendant 20 s", Montee { kt: 62.0, tol: 4.0, s: 20.0 }),
-                obj("Montée à Vy 74 kt (± 4 kt) pendant 20 s", Montee { kt: 74.0, tol: 4.0, s: 20.0 }),
-                obj("Monter à 4 500 ft", Altitude(4500.0)),
-                obj("Croisière en palier à 4 500 ft (± 100 ft) pendant 40 s", Palier { alt: 4500.0, tol: 100.0, s: 40.0 }),
-                obj("Se poser (< 450 ft/min)", Land(450.0)),
-            ],
-            600,
-            350,
-        ),
-        {
-            let mut m = mission(
-                "panne-moteur",
-                "Situations anormales",
-                "Panne moteur en vol",
-                "À 1 500 ft sol, l'instructeur coupe le moteur. Réflexe : tenir la vitesse de meilleure \
-                 finesse, 68 kt, choisir un terrain dans le vent, faire la check-list de panne, lancer le MAYDAY (Tab), puis se \
-                 poser, sur la piste si elle est à portée, sinon dans un champ dégagé.",
-                "Pannes et atterrissages d'urgence",
-                &["av-moteur-reduit", "av-urgences"],
-                vec![
-                    decoller(),
-                    obj("Monter à 2 600 ft (≈ 1 500 ft sol)", Altitude(2600.0)),
-                    obj("Plané à 68 kt (± 5 kt) pendant 20 s", Plane { kt: 68.0, tol: 5.0, s: 20.0 }),
-                    obj("Lancer le MAYDAY à la Tour (Tab)", Radio(rc::MAYDAY)),
-                    obj("Atterrissage forcé (< 600 ft/min)", Land(600.0)),
-                ],
-                650,
-                380,
-            );
-            m.panne_a = Some(2);
-            m
-        },
-        mission(
-            "test-en-vol",
-            "Situations anormales",
-            "Test en vol (vérification de progression)",
-            "Le vol de vérification avant le lâcher : l'examinateur enchaîne tout le programme. Montée \
-             stabilisée, palier, virage à 30°, vol lent, décrochage, descente et un poser précis. \
-             Prends ton temps entre les exercices : c'est la précision qui compte.",
-            "Les licences et l'aptitude médicale",
-            &["lic-europeennes", "fh-performances"],
-            vec![
-                decoller(),
-                obj("Montée stabilisée à 74 kt (± 5 kt) pendant 20 s", Montee { kt: 74.0, tol: 5.0, s: 20.0 }),
-                obj("Monter à 4 000 ft", Altitude(4000.0)),
-                obj("Palier à 4 000 ft (± 100 ft) pendant 30 s", Palier { alt: 4000.0, tol: 100.0, s: 30.0 }),
-                obj("Virage de 360° à 30° (± 5°)", Virage { incl: 30.0, tol: 5.0, tour: 360.0 }),
-                obj("Vol lent à 60 kt (± 5 kt) pendant 20 s", VolLent { kt: 60.0, tol: 5.0, s: 20.0 }),
-                obj("Décrocher puis récupérer (perte < 300 ft)", Decrochage { perte: 300.0 }),
-                obj("Descente stabilisée à 80 kt (± 8 kt) pendant 20 s", Descente { kt: 80.0, tol: 8.0, s: 20.0 }),
-                obj("Poser de précision (< 300 ft/min)", Land(300.0)),
-            ],
-            1200,
-            600,
-        ),
-    ]
+    static CACHE: std::sync::OnceLock<Vec<Mission>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(charger_missions).clone()
+}
+
+fn charger_missions() -> Vec<Mission> {
+    let mut liste: Vec<(u32, Mission)> = Vec::new();
+    let mut ajouter = |source: &str, texte: &str| match crate::missions_fichier::lire(texte).and_then(|f| f.vers_jeu().map(|m| (f.ordre, m))) {
+        Ok((ordre, m)) => {
+            liste.retain(|(_, x)| x.id != m.id);
+            liste.push((ordre, m));
+        }
+        Err(e) => warn!("mission {source} ignorée : {e}"),
+    };
+    for (nom, texte) in MISSIONS_EMBARQUEES {
+        ajouter(nom, texte);
+    }
+    for dossier in [crate::fleet::asset_root().join("missions"), data_dir().join("missions")] {
+        let Ok(entrees) = std::fs::read_dir(&dossier) else { continue };
+        let mut chemins: Vec<_> = entrees.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|x| x == "toml")).collect();
+        chemins.sort();
+        for c in chemins {
+            if let Ok(t) = std::fs::read_to_string(&c) {
+                ajouter(&c.display().to_string(), &t);
+            }
+        }
+    }
+    liste.sort_by_key(|(o, _)| *o);
+    liste.into_iter().map(|(_, m)| m).collect()
 }
 
 /// Raison pour laquelle la mission `i` n'est pas encore ouverte (`None` = ouverte).
@@ -1547,5 +1241,21 @@ mod tests_programme {
         let mut done = vec![false; m.objectives.len()];
         done[0] = true;
         assert!(noter(m, &mut done, 100.0, false, 0) < 70);
+    }
+}
+
+#[cfg(test)]
+mod tests_missions_fichiers {
+    /// Toutes les missions livrées se lisent, dans l'ordre du programme, et les
+    /// identifiants dont dépendent les sauvegardes existent toujours.
+    #[test]
+    fn missions_livrees_lisibles() {
+        let m = super::missions();
+        assert_eq!(m.len(), super::MISSIONS_EMBARQUEES.len());
+        assert_eq!(m[0].id, "maniabilite");
+        for id in ["montee", "circuit", "approche"] {
+            assert!(m.iter().any(|x| x.id == id), "{id}");
+        }
+        assert!(m.iter().all(|x| matches!(x.objectives.last().map(|o| o.kind), Some(super::ObjKind::Land(_)))));
     }
 }

@@ -1,0 +1,50 @@
+# Vol encadré « Tour de piste complet » — format : crates/sim-bevy/src/missions_fichier.rs
+
+id = "circuit"
+ordre = 60
+phase = "Circuit"
+titre = "Tour de piste complet"
+avion_code = "C172"
+avion_nom = "Diam's PI 01"
+briefing = "Le tour de piste de Maya-Maya : montée dans l'axe, virage à gauche en vent traversier, vent arrière au cap 230° à 2 000 ft, puis étape de base et finale. Descends stabilisé à 70 kt et pose-toi en douceur dans la zone de toucher."
+theorie = "L'aérodrome et le circuit de piste"
+cours = [
+    "pil-atterrissage",
+    "pil-aerodrome",
+]
+recompense_xp = 450
+recompense_credits = 270
+
+[[objectif]]
+libelle = "Décoller"
+type = "decoller"
+
+[[objectif]]
+libelle = "Monter à 2 000 ft (circuit)"
+type = "altitude"
+ft = 2000.0
+
+[[objectif]]
+libelle = "Vent arrière : prendre le cap 230° (± 20°)"
+type = "cap"
+deg = 230.0
+tol = 20.0
+
+[[objectif]]
+libelle = "Vent arrière en palier à 2 000 ft (± 100 ft), 20 s"
+type = "palier"
+alt = 2000.0
+tol = 100.0
+s = 20.0
+
+[[objectif]]
+libelle = "Finale stabilisée à 70 kt (± 8 kt) pendant 20 s"
+type = "descente"
+kt = 70.0
+tol = 8.0
+s = 20.0
+
+[[objectif]]
+libelle = "Se poser en douceur (< 350 ft/min)"
+type = "poser"
+taux_max = 350.0

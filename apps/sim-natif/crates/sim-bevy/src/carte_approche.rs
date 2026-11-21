@@ -21,6 +21,8 @@ const M_PAR_NM: f32 = 1852.0;
 /// Taille d'affichage de la plaque (px). La plaque ILS fait 1000 × 1560.
 const H_PLAQUE: f32 = 624.0;
 const W_PLAQUE: f32 = H_PLAQUE * crate::ils::W as f32 / crate::ils::H as f32;
+/// Largeur du panneau (px), pour ranger le HUD à côté.
+pub(crate) const LARGEUR: f32 = W_PLAQUE + 20.0;
 
 pub(crate) struct CarteApprochePlugin;
 
@@ -66,8 +68,9 @@ struct CarteApproche {
     mode: Mode,
 }
 
+/// Panneau de la carte d'approche (sa visibilité guide la place du HUD).
 #[derive(Component)]
-struct Racine;
+pub(crate) struct Racine;
 #[derive(Component)]
 struct Titre;
 #[derive(Component)]

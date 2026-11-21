@@ -28,6 +28,7 @@ pub(crate) fn setup_hud(mut commands: Commands) {
             BackgroundColor(Color::srgba(0.02, 0.04, 0.08, 0.62)),
             BorderRadius::all(Val::Px(10.0)),
             StateScoped(AppState::Flight),
+            HudPanneau,
         ))
         .with_children(|p| {
             p.spawn((
@@ -41,7 +42,29 @@ pub(crate) fn setup_hud(mut commands: Commands) {
 
 /// Texte du HUD, entièrement lu dans le bus de variables (`SimVars`) : plus
 /// aucune conversion d'unités ici.
+/// Panneau du HUD (déplacé quand la carte d'approche occupe son coin).
+#[derive(Component)]
+pub(crate) struct HudPanneau;
+
+/// Le HUD se replie (6 lignes) et se range à droite de la carte d'approche
+/// quand elle est affichée : sinon les deux panneaux s'écrivent l'un sur l'autre.
+pub(crate) fn placer_hud(
+    carte: Query<&Visibility, With<crate::carte_approche::Racine>>,
+    mut panneau: Query<&mut Node, With<HudPanneau>>,
+) {
+    let carte_visible = carte.iter().any(|v| *v != Visibility::Hidden);
+    for mut n in &mut panneau {
+        let (gauche, haut) = if carte_visible { (crate::carte_approche::LARGEUR + 28.0, 52.0) } else { (12.0, 12.0) };
+        if n.left != Val::Px(gauche) {
+            n.left = Val::Px(gauche);
+            n.top = Val::Px(haut);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn update_hud(
+    carte: Query<&Visibility, With<crate::carte_approche::Racine>>,
     vars: Res<SimVars>,
     clock: Res<GameClock>,
     ils: Res<Ils>,
@@ -188,6 +211,25 @@ Poser     {}
         trim_line,
         ge_line,
     );
+    // Carte d'approche affichée : version repliée (l'essentiel du pilotage).
+    let txt = if carte.iter().any(|v| *v != Visibility::Hidden) {
+        format!(
+            "Vitesse   {:>5.0} kt
+Altitude  {:>5.0} ft
+Vario     {:>5.0} ft/min
+Cap       {:>5.0} °
+Inclin.   {:>5.1} °
+{}",
+            v("avion.vitesse_air"),
+            v("avion.altitude_indiquee"),
+            v("avion.vario"),
+            v("avion.cap"),
+            v("avion.inclinaison"),
+            etat
+        )
+    } else {
+        txt
+    };
     for mut text in &mut q {
         if text.0 != txt {
             text.0 = txt.clone();

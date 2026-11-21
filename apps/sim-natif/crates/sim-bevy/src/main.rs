@@ -83,6 +83,7 @@ mod eau;
 mod herbe;
 mod citerne;
 mod ressenti;
+mod demo;
 mod situation;
 mod alarmes;
 mod voix_radio;
@@ -209,6 +210,7 @@ fn main() {
         .add_plugins(herbe::HerbePlugin)
         .add_plugins(citerne::CiternePlugin)
         .add_plugins(ressenti::RessentiPlugin)
+        .add_plugins(demo::DemoPlugin)
         .add_plugins(commandes::CommandesPlugin)
         .add_plugins(prevol::PrevolPlugin)
         .add_plugins(carburant::CarburantPlugin)
@@ -264,6 +266,7 @@ fn main() {
                     update_papi,
                     plan_vol::suivre_route,
                     update_hud,
+                    hud::placer_hud,
                 )
                     .chain(),
             )

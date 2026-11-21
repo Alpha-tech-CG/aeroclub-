@@ -92,6 +92,23 @@ pub(crate) fn ned_to_bevy(v: [f32; 3]) -> Vec3 {
     Vec3::new(v[1], -v[2], -v[0])
 }
 
+/// Commandes du pilote → commandes du modèle de vol.
+///
+/// Le jeu compte le palonnier « à droite = + » (clavier, manette, instructeur),
+/// alors que `fdm` suit la convention aéronautique (déflexion positive de la
+/// direction = nez à GAUCHE, `cn_dr < 0`) : on inverse ici, sinon le palonnier
+/// droit fait partir le nez à gauche.
+pub(crate) fn vers_controles(input: &FlightInput) -> Controls {
+    Controls {
+        elevator: input.elevator,
+        aileron: input.aileron,
+        rudder: -input.rudder,
+        throttle: input.throttle,
+        flaps: input.flaps,
+        brake: if input.parking { 1.0 } else { 0.0 },
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Ressources & composants.
 // ---------------------------------------------------------------------------
@@ -268,14 +285,7 @@ pub(crate) fn step_flight(time: Res<Time>, input: Res<FlightInput>, mut sim: Res
     if sim.0.magnetos == fdm::Magnetos::Start && !(input.demarreur || input.demarreur_souris) {
         sim.0.magnetos = fdm::Magnetos::Both;
     }
-    let controls = Controls {
-        elevator: input.elevator,
-        aileron: input.aileron,
-        rudder: input.rudder,
-        throttle: input.throttle,
-        flaps: input.flaps,
-        brake: if input.parking { 1.0 } else { 0.0 },
-    };
+    let controls = vers_controles(&input);
     pose.prev = Some(pose.curr.unwrap_or_else(|| pose_of(&sim)));
     // Outil de capture : `ACADEMIE_FIGER=1` laisse l'avion immobile là où
     // `ACADEMIE_DEPART` l'a posé (vues d'un lieu précis).
@@ -401,7 +411,11 @@ pub(crate) fn detect_landing(
     if now && !landing.prev_ground {
         // vertical_speed() est positif vers le haut ; au poser il est négatif.
         let sink = (-sim.0.state.vertical_speed() * 196.850_4).max(0.0);
-        landing.last_sink_fpm = Some(sink);
+        // Un rebond pendant la course au décollage (roues en l'air un instant)
+        // n'est pas un atterrissage : on ne l'affiche pas.
+        if landing.air_secs > 3.0 {
+            landing.last_sink_fpm = Some(sink);
+        }
         // On n'enregistre qu'un vrai vol (pas un rebond au roulage).
         if landing.air_secs > 10.0 {
             let code = if sel.chosen_aircraft_code.is_empty() {
@@ -456,5 +470,30 @@ pub(crate) fn dev_hold_controls(mut input: ResMut<FlightInput>) {
         input.aileron = a;
         input.elevator = e;
         input.rudder = r;
+    }
+}
+
+#[cfg(test)]
+mod tests_commandes {
+    use super::*;
+
+    /// Cap après 1 s de vol avec ces commandes du pilote.
+    fn cap_apres(input: FlightInput) -> f32 {
+        let mut sim = Simulation::new(fdm::Aircraft::cessna_172(), State::level_flight(1000.0, 55.0));
+        let c = vers_controles(&input);
+        for _ in 0..60 {
+            sim.step(1.0 / 60.0, c);
+        }
+        sim.state.heading_deg()
+    }
+
+    #[test]
+    fn palonnier_droit_nez_a_droite() {
+        let avec = |rudder: f32| FlightInput { throttle: 0.6, parking: false, rudder, ..FlightInput::default() };
+        let droite = cap_apres(avec(0.5));
+        let gauche = cap_apres(avec(-0.5));
+        // Cap 0 au départ : à droite il augmente (0..180), à gauche il passe sous 360.
+        assert!(droite > 1.0 && droite < 180.0, "palonnier droit : cap {droite}");
+        assert!(gauche > 180.0 && gauche < 359.0, "palonnier gauche : cap {gauche}");
     }
 }

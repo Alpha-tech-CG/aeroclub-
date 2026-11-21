@@ -260,7 +260,7 @@ fn texture_soleil() -> Image {
     image_rgba(128, |u, v| {
         let r = ((u - 0.5).powi(2) + (v - 0.5).powi(2)).sqrt() * 2.0;
         let coeur = (1.0 - r * 9.0).clamp(0.0, 1.0);
-        let halo = (1.0 - r).max(0.0).powf(3.0) * 0.55;
+        let halo = (1.0 - r).max(0.0).powf(3.0) * 0.12; // ×14 en HDR : halo doux, cœur éblouissant
         let a = (coeur + halo).min(1.0);
         [1.0, 0.97 - halo * 0.1, 0.90 - halo * 0.2, a]
     })
@@ -338,6 +338,9 @@ fn setup_meteo(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mat
         alpha_mode: AlphaMode::Add,
         unlit: true,
         fog_enabled: false,
+        // `look_at` tourne le quad face arrière vers la caméra : sans ceci il
+        // était éliminé et le soleil n'apparaissait jamais.
+        cull_mode: None,
         ..default()
     });
     commands.spawn((Mesh3d(quad.clone()), MeshMaterial3d(soleil.clone()), Transform::default(), NotShadowCaster, NotShadowReceiver, Soleil));
@@ -503,8 +506,12 @@ fn soleil(
         let a = (1.0 - r.voile * 1.6).clamp(0.0, 1.0) * if r.visibilite_m < 8_000.0 { 0.6 } else { 1.0 };
         // Teinte de la lumière du soleil (atmosphère) : blanc doré le jour,
         // orange puis rouge quand il se couche.
+        // Le disque est des milliers de fois plus lumineux que le ciel : en
+        // HDR il doit dépasser nettement le ciel autour (sinon, avec
+        // l'exposition réglée sur le couchant, il disparaît dans la lueur).
         let l = lumiere.color.to_linear();
-        let c = Color::LinearRgba(LinearRgba::new(l.red, l.green * 0.97, l.blue * 0.9, a));
+        let k = 14.0 * a;
+        let c = Color::LinearRgba(LinearRgba::new(l.red * k, l.green * 0.97 * k, l.blue * 0.9 * k, 1.0));
         if m.base_color != c {
             m.base_color = c;
         }
@@ -580,31 +587,43 @@ fn orienter_bouffees(cams: Query<&GlobalTransform, With<ChaseCam>>, mut q: Query
 fn teinter_nuages(
     clock: Res<crate::world::GameClock>,
     meteo: Res<Meteo>,
+    sky: Res<crate::render::SkyColors>,
     mats: Option<Res<MateriauxMeteo>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut prec: Local<(f32, f32)>,
 ) {
     let Some(mats) = mats else { return };
-    let h = clock.hours;
-    let jour = ((h - 6.0) / 12.0).clamp(0.0, 1.0);
-    let elev = if (6.0..=18.0).contains(&h) { (jour * std::f32::consts::PI).sin() } else { 0.0 };
+    let soleil = crate::atmosphere::soleil_vrai(clock.hours);
     let voile = meteo.ciel.reglages().voile;
-    if (elev - prec.0).abs() < 0.01 && (voile - prec.1).abs() < 0.01 && prec.0 != 0.0 {
+    if (soleil.y - prec.0).abs() < 0.004 && (voile - prec.1).abs() < 0.01 && prec.0 != 0.0 {
         return;
     }
-    *prec = (elev.max(1e-4), voile);
-    let l = 0.08 + 0.92 * elev.powf(0.6);
-    let chaud = (1.0 - elev * 3.0).clamp(0.0, 1.0);
-    let gris = 1.0 - 0.45 * voile;
-    let blanc = Color::srgb(l * gris, l * gris * (1.0 - 0.15 * chaud), l * gris * (1.0 - 0.3 * chaud));
+    *prec = (soleil.y + 1e-4, voile);
+    let c = nuage_eclaire(soleil, sky.horizon.to_linear(), voile);
+    let blanc = Color::LinearRgba(LinearRgba::new(c.x, c.y, c.z, 1.0));
     for h in &mats.nuage {
         if let Some(m) = materials.get_mut(h) {
             m.base_color = blanc;
         }
     }
     if let Some(m) = materials.get_mut(&mats.sombre) {
-        m.base_color = Color::srgb(0.42 * l * gris, 0.44 * l * gris, 0.48 * l * gris);
+        // Cumulonimbus : masse sombre, à peine touchée par le soleil.
+        m.base_color = Color::LinearRgba(LinearRgba::new(c.x * 0.4, c.y * 0.42, c.z * 0.48, 1.0));
     }
+}
+
+/// Couleur d'un nuage (linéaire) : la lumière du soleil qui traverse
+/// l'atmosphère jusqu'à lui (blanche à midi, dorée puis orange au couchant),
+/// plus la lumière diffuse du ciel ; la nuit, à peine visibles. Sous un voile,
+/// gris de même clarté.
+pub(crate) fn nuage_eclaire(soleil: Vec3, horizon: LinearRgba, voile: f32) -> Vec3 {
+    let tr = crate::atmosphere::transmission_soleil(soleil, FIELD_ELEV_M + 1_500.0);
+    let tr = tr / tr.max_element().max(1e-3);
+    let jour = ((soleil.y + 0.03) / 0.12).clamp(0.0, 1.0);
+    let ciel = Vec3::new(horizon.red, horizon.green, horizon.blue);
+    let c = tr * (0.95 * jour) + ciel * 0.45 + Vec3::splat(0.02);
+    let l = c.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+    c.lerp(Vec3::splat(l * 0.8), voile.clamp(0.0, 1.0)).min(Vec3::splat(1.3))
 }
 
 fn suivre_plafond(meteo: Res<Meteo>, cams: Query<&GlobalTransform, With<ChaseCam>>, mut q: Query<&mut Transform, With<Plafond>>) {
@@ -742,6 +761,17 @@ mod tests {
         // Au-dessus de la base des cumulus (1 500 m) : air calme.
         assert_eq!(thermiques(14.0, Ciel::Beau, 1800.0), 0.0);
         assert!(humidite(6.0, Ciel::Beau) > humidite(14.0, Ciel::Beau) + 0.25);
+    }
+
+    #[test]
+    fn nuages_blancs_a_midi_dores_au_couchant() {
+        let ciel = LinearRgba::new(0.4, 0.5, 0.65, 1.0);
+        let midi = nuage_eclaire(Vec3::new(0.1, 0.99, -0.1).normalize(), ciel, 0.0);
+        assert!(midi.min_element() > 0.8, "midi : nuage blanc lumineux {midi}");
+        let couchant = nuage_eclaire(Vec3::new(-0.98, 0.05, -0.2).normalize(), LinearRgba::new(0.5, 0.35, 0.2, 1.0), 0.0);
+        assert!(couchant.x > couchant.z * 1.5, "couchant : doré {couchant}");
+        let nuit = nuage_eclaire(Vec3::new(0.0, -0.5, -0.2).normalize(), LinearRgba::new(0.01, 0.012, 0.02, 1.0), 0.0);
+        assert!(nuit.max_element() < 0.05, "nuit : sombre {nuit}");
     }
 
     #[test]

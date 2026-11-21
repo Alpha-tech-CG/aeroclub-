@@ -932,12 +932,30 @@ mod tests {
     fn on_tourne_aux_carrefours() {
         let r = Reseau::default();
         assert!(r.carrefours.len() > 1000, "{}", r.carrefours.len());
-        // Une voie traversée par une autre en son milieu : en la parcourant
-        // plusieurs fois, on finit par tourner.
-        let (cle, liste) = r.carrefours.iter().find(|(_, l)| l.iter().any(|&(i, k)| k > 0 && (k as usize) + 1 < r.voies[i as usize].pts.len() && r.voies[i as usize].classe < DESSERTE && !r.voies[i as usize].sens_unique)).unwrap();
-        let &(i, k) = liste.iter().find(|&&(i, k)| k > 0 && (k as usize) + 1 < r.voies[i as usize].pts.len()).unwrap();
-        let v = &r.voies[i as usize];
-        let s = v.cum[k as usize];
+        // Une rue à double sens traversée en son milieu par une autre rue où
+        // l'on peut tourner (pas une desserte, qui n'est jamais prise) : en la
+        // parcourant plusieurs fois, on tourne parfois, pas toujours.
+        // Clés triées : le carrefour choisi est le même à chaque exécution
+        // (l'ordre d'une HashMap change d'un lancement à l'autre).
+        let mut cles: Vec<_> = r.carrefours.keys().copied().collect();
+        cles.sort();
+        let traversee = |&(i, k): &(u32, u32)| {
+            let v = &r.voies[i as usize];
+            k > 0 && (k as usize) + 1 < v.pts.len() && v.classe < DESSERTE && !v.sens_unique
+        };
+        let (cle, i, k) = cles
+            .iter()
+            .find_map(|c| {
+                let liste = &r.carrefours[c];
+                let &(i, k) = liste.iter().find(|e| traversee(e))?;
+                let autre = liste.iter().any(|&(j, kj)| {
+                    let w = &r.voies[j as usize];
+                    j != i && w.classe < DESSERTE && w.pts.len() >= 2 && ((kj as usize) + 1 < w.pts.len() || !w.sens_unique)
+                });
+                autre.then_some((*c, i, k))
+            })
+            .unwrap();
+        let s = r.voies[i as usize].cum[k as usize];
         let mut alea = Alea::default();
         let tours = (0..50).filter(|_| carrefour_franchi(&r, i, s - 1.0, s + 1.0, 1.0, &mut alea).is_some()).count();
         assert!(tours > 5 && tours < 45, "{tours} / 50 à {cle:?}");

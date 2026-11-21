@@ -172,6 +172,13 @@ pub(crate) struct AvionIA {
     espacement_vu: bool,
 }
 
+impl AvionIA {
+    /// Place de parking (along, lat) de cet avion.
+    pub(crate) fn place(&self) -> (f32, f32) {
+        self.place
+    }
+}
+
 /// Racine de la scène 3D d'un avion du trafic (pour `marque.rs` : logo).
 #[derive(Component)]
 pub(crate) struct SceneIA;

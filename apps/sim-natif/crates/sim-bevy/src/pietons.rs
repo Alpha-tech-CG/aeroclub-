@@ -256,7 +256,14 @@ pub(crate) fn setup_pietons(
     let (tn, te) = geo_to_local(-4.258667, 15.2515); // aérogare (OSM)
     let terminal = Vec2::new(te, tn);
     let parvis = Zone::Disque { centre: terminal + (terminal - ac).normalize_or_zero() * 90.0, rayon: 45.0 };
-    for (zone, n, agent, nom) in [(parvis, 60, false, "Passagers"), (aire_trafic.clone(), 30, true, "Agents de piste")] {
+    // Parking de l'aéroclub : mécaniciens et agents autour des avions école.
+    let (pn, pe) = crate::aerodrome::rwy_to_ned(-545.0, 612.0);
+    let parking_club = Zone::Disque { centre: Vec2::new(pe, pn), rayon: 95.0 };
+    for (zone, n, agent, nom) in [
+        (parvis, 60, false, "Passagers"),
+        (aire_trafic.clone(), 30, true, "Agents de piste"),
+        (parking_club, 8, true, "Mécaniciens de l'aéroclub"),
+    ] {
         let (c, r) = zone.centre_rayon();
         let g = commands
             .spawn((Groupe { centre: c, rayon: r }, Transform::default(), Visibility::Hidden, Name::new(nom)))

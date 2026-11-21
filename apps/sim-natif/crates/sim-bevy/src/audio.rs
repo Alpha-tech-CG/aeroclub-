@@ -160,6 +160,60 @@ pub(crate) fn update_engine_audio(
     sink.set_volume(vol.max(0.0));
 }
 
+// ---------------------------------------------------------------------------
+// Avions du trafic : un second son moteur, plus léger, réglé sur l'avion qui
+// s'entend le plus (régime selon sa phase de vol, volume selon sa distance).
+// ---------------------------------------------------------------------------
+#[derive(Component)]
+pub(crate) struct TraficSound;
+
+pub(crate) fn setup_trafic_audio(mut commands: Commands, mut sources: ResMut<Assets<EngineAudio>>) {
+    let handle = sources.add(EngineAudio);
+    commands.spawn((AudioPlayer(handle), PlaybackSettings { mode: PlaybackMode::Once, volume: Volume::new(0.0), ..default() }, TraficSound));
+}
+
+/// Régime (0..1) d'un avion du trafic selon ce qu'il fait.
+pub(crate) fn regime_trafic(phase: crate::circulation_aerienne::Phase) -> f32 {
+    use crate::circulation_aerienne::Phase::*;
+    match phase {
+        Parking | Absent => 0.0,
+        PointArret => 0.25,
+        RoulageAller | RoulageRetour | Alignement | Degagement => 0.35,
+        Decollage | RemiseGaz => 1.0,
+        Toucher => 0.8,
+        Finale | Espacement => 0.45,
+        Circuit | Arrivee | SortieZone => 0.7,
+    }
+}
+
+/// Affaiblissement pour le trafic : net jusqu'à 60 m, muet au-delà de ~3 km.
+pub(crate) fn attenuation_trafic(d: f32) -> f32 {
+    ((60.0 / d.max(1.0)) - 0.02).clamp(0.0, 1.0)
+}
+
+pub(crate) fn update_trafic_audio(
+    avions: Query<(&crate::circulation_aerienne::AvionIA, &GlobalTransform)>,
+    camera: Query<&GlobalTransform, With<crate::camera::ChaseCam>>,
+    in_flight: Res<pages::InFlight>,
+    opts: Res<pages::GameOptions>,
+    q: Query<&AudioSink, With<TraficSound>>,
+) {
+    let Ok(sink) = q.get_single() else { return };
+    let Ok(cam) = camera.get_single() else { return };
+    // L'avion le plus audible.
+    let (niveau, regime) = avions
+        .iter()
+        .map(|(a, t)| {
+            let r = regime_trafic(a.phase);
+            (r * attenuation_trafic(t.translation().distance(cam.translation())), r)
+        })
+        .fold((0.0f32, 0.0f32), |acc, x| if x.0 > acc.0 { x } else { acc });
+    let vol = if in_flight.0 && opts.sound_on { 0.45 * niveau } else { 0.0 };
+    let speed = 0.7 + 1.0 * regime;
+    sink.set_speed(sink.speed() + (speed - sink.speed()) * 0.05);
+    sink.set_volume((sink.volume() + (vol - sink.volume()) * 0.05).max(0.0));
+}
+
 /// Affaiblissement avec la distance (m) : plein jusqu'à 25 m, puis en 1/d,
 /// jamais tout à fait muet (un avion qui décolle s'entend de loin).
 pub(crate) fn attenuation(d: f32) -> f32 {
@@ -169,6 +223,15 @@ pub(crate) fn attenuation(d: f32) -> f32 {
 #[cfg(test)]
 mod tests_son {
     use super::*;
+
+    #[test]
+    fn trafic_s_entend_de_pres_seulement() {
+        assert!(attenuation_trafic(30.0) > 0.9);
+        assert_eq!(attenuation_trafic(5000.0), 0.0);
+        use crate::circulation_aerienne::Phase;
+        assert!(regime_trafic(Phase::Decollage) > regime_trafic(Phase::RoulageAller));
+        assert_eq!(regime_trafic(Phase::Parking), 0.0);
+    }
 
     #[test]
     fn moteur_s_eloigne() {

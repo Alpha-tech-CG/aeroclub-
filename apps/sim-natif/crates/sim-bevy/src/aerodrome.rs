@@ -357,6 +357,59 @@ pub(crate) fn pente_papi(north: f32, east: f32, alt: f32, piste23: bool) -> (f32
     ((alt - FIELD_ELEV_M).atan2(d.max(1.0)).to_degrees(), d > 0.0)
 }
 
+/// Revêtements de l'aérodrome (matériau, couleur, rugosité et réflectance
+/// d'origine) et leur humidité actuelle.
+#[derive(Resource)]
+pub(crate) struct Revetements {
+    liste: Vec<(Handle<StandardMaterial>, Color, f32, f32)>,
+    /// 0 sec .. 1 détrempé.
+    pub(crate) humidite: f32,
+    appliquee: f32,
+}
+
+/// Humidité visée et vitesse (par seconde) : sous la pluie la piste se mouille
+/// en une minute ; après l'averse elle sèche en quelques minutes (plus vite
+/// en plein soleil l'après-midi).
+pub(crate) fn evolution_humidite(h: f32, pluie: bool, soleil: f32, dt: f32) -> f32 {
+    if pluie {
+        (h + dt / 60.0).min(1.0)
+    } else {
+        (h - dt * (1.0 + 2.0 * soleil.clamp(0.0, 1.0)) / 600.0).max(0.0)
+    }
+}
+
+/// Asphalte mouillé : plus sombre, presque lisse et réfléchissant (le ciel et
+/// les feux s'y reflètent), comme une vraie piste après l'averse.
+pub(crate) fn mouiller_pistes(
+    time: Res<Time>,
+    meteo: Res<crate::meteo::Meteo>,
+    clock: Res<crate::world::GameClock>,
+    rev: Option<ResMut<Revetements>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let Some(mut rev) = rev else { return };
+    let pluie = meteo.ciel.reglages().pluie || std::env::var("ACADEMIE_PISTE_MOUILLEE").is_ok();
+    let (_, elev) = crate::world::soleil(clock.hours);
+    rev.humidite = evolution_humidite(rev.humidite, pluie, elev, time.delta_secs());
+    if std::env::var("ACADEMIE_PISTE_MOUILLEE").is_ok() {
+        rev.humidite = 1.0;
+    }
+    let w = rev.humidite;
+    if (w - rev.appliquee).abs() < 0.01 {
+        return;
+    }
+    rev.appliquee = w;
+    for (h, couleur, rugosite, reflectance) in &rev.liste {
+        if let Some(m) = materials.get_mut(h) {
+            let c = couleur.to_linear();
+            let f = 1.0 - 0.45 * w;
+            m.base_color = Color::LinearRgba(LinearRgba::new(c.red * f, c.green * f, c.blue * f, c.alpha));
+            m.perceptual_roughness = rugosite + (0.10 - rugosite) * w;
+            m.reflectance = reflectance + (0.6 - reflectance) * w;
+        }
+    }
+}
+
 /// Construit l'aérodrome : chaussées, marquages, feux, PAPI, bâtiments.
 pub(crate) fn setup_aerodrome(
     mut commands: Commands,
@@ -379,6 +432,12 @@ pub(crate) fn setup_aerodrome(
     let concrete = mat(&mut materials, Color::srgb(0.78, 0.79, 0.80), Some(tex.concrete.clone()), 0.9);
     let paint_white = mat(&mut materials, Color::srgb(0.93, 0.93, 0.92), None, 0.8);
     let paint_yellow = mat(&mut materials, Color::srgb(0.95, 0.75, 0.12), None, 0.8);
+    // Revêtements qui se mouillent sous la pluie (`mouiller_pistes`).
+    let revetements = [&asphalt, &asphalt_old, &concrete, &paint_white, &paint_yellow]
+        .into_iter()
+        .filter_map(|h| materials.get(h).map(|m| (h.clone(), m.base_color, m.perceptual_roughness, m.reflectance)))
+        .collect();
+    commands.insert_resource(Revetements { liste: revetements, humidite: 0.0, appliquee: -1.0 });
 
     let root = commands
         .spawn((
@@ -734,6 +793,19 @@ pub(crate) fn update_papi(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn piste_se_mouille_vite_et_seche_lentement() {
+        let mut h = 0.0;
+        for _ in 0..600 {
+            h = evolution_humidite(h, true, 0.5, 0.1);
+        }
+        assert!(h > 0.99, "mouillée en une minute : {h}");
+        for _ in 0..600 {
+            h = evolution_humidite(h, false, 0.5, 0.1);
+        }
+        assert!(h > 0.7, "encore humide une minute après l'averse : {h}");
+    }
 
     #[test]
     fn repere_piste_aller_retour() {

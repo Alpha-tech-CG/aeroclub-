@@ -1,0 +1,25 @@
+# Apparence du Diam's PI 02 « Mamba » : modèle de l'Académie, généré par
+# tools/blender/pi02/pi02.py (dessin original : aile en W inversé, cabine
+# quatre places, empennage en T). Livrée bleu marine, filets or et blanc,
+# immatriculé TN-2743. Distribuable : aucun maillage, plan ni texture tiers.
+fichier = "aircraft/PI02/exterieur.glb"
+echelle = 1.0
+rotation_deg = [0.0, 0.0, 0.0]    # déjà nez vers −Z
+decalage_m = [0.0, 0.0, 0.0]      # origine au centre de gravité, roues à 1.45 m dessous
+distribuable = true
+credit = "Diam's PI 02 : modèle maison (tools/blender/pi02/)"
+
+[feux]                            # positions dans le repère avion du jeu (m)
+gauche = [-5.57, -0.245, 0.115]
+droite = [5.57, -0.245, 0.115]
+queue = [0.0, 0.375, 5.11]
+balise = [0.0, 2.06, 4.25]
+
+[animation]                       # noms des nœuds du glTF (origine sur la charnière)
+aileron_gauche = "aileron_g"
+aileron_droit = "aileron_d"
+profondeur = ["profondeur_g", "profondeur_d"]
+direction = "direction"
+helice = "helice"
+helice_lente = "helice_lente"
+helice_rapide = "helice_rapide"

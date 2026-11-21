@@ -1,0 +1,13 @@
+# Cabine du Diam's PI 02 : la planche d'instruments commune (cadrans, radios,
+# GPS, manches, manette des gaz) posée dans l'habitacle du PI 02.
+# Repère de l'avion du jeu (x droite, y haut, z arrière ; m) : auvent juste
+# sous le bord du capot, œil ≈ 1,10 m au-dessus du centre de gravité.
+decalage = [0.0, 0.03, -0.597]
+echelle = 0.90
+habitacle = "aircraft/PI02/habitacle.glb"
+tableau = "aircraft/C172/cockpit.glb"
+# Sièges, plancher et consoles : dans l'habitacle du PI 02.
+meubles = ""
+# Œil plus haut au-dessus de la planche que dans le PI 01 (repère du tableau) : le long capot
+# reste visible au-dessus de l'auvent.
+oeil = [-0.28, 1.19, -0.55]

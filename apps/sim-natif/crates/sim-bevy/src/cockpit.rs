@@ -30,9 +30,119 @@ pub(crate) const DECALAGE: Vec3 = Vec3::new(0.0, -0.806, 0.534);
 /// repère de l'avion, généré avec le modèle extérieur.
 const HABITACLE: &str = "aircraft/C172/habitacle.glb";
 
+/// Placement du tableau (décalage, échelle) de l'avion en cours : celui du
+/// PI 01 par défaut, ou celui de `aircraft/<code>/cabine.toml`.
+static PLACE: std::sync::Mutex<(Vec3, f32, Vec3)> = std::sync::Mutex::new((DECALAGE, ECHELLE, EYE));
+
+fn place() -> (Vec3, f32, Vec3) {
+    PLACE.lock().map(|p| *p).unwrap_or((DECALAGE, ECHELLE, EYE))
+}
+
 /// Œil du pilote dans le repère de l'avion.
 pub(crate) fn oeil() -> Vec3 {
-    DECALAGE + EYE * ECHELLE
+    let (d, e, o) = place();
+    d + o * e
+}
+
+/// Cabine propre à un avion (`aircraft/<code>/cabine.toml`) : la planche
+/// d'instruments commune (cadrans, radios, GPS, manches) est posée dans son
+/// habitacle par `decalage` et `echelle` ; chaque modèle est facultatif
+/// (chaîne vide = aucun).
+#[derive(serde::Deserialize, Clone, Debug, PartialEq)]
+pub(crate) struct ConfigCabine {
+    pub(crate) decalage: [f32; 3],
+    pub(crate) echelle: f32,
+    /// Parois vues de l'intérieur, repère de l'avion.
+    #[serde(default)]
+    pub(crate) habitacle: String,
+    /// Planche de bord (boîtier, commandes), repère du tableau.
+    #[serde(default)]
+    pub(crate) tableau: String,
+    /// Meubles de cabine (sièges, plancher…), repère du tableau.
+    #[serde(default)]
+    pub(crate) meubles: String,
+    /// Œil du pilote dans le repère du tableau (défaut : celui du PI 01).
+    #[serde(default = "oeil_pi01")]
+    pub(crate) oeil: [f32; 3],
+}
+
+fn oeil_pi01() -> [f32; 3] {
+    EYE.to_array()
+}
+
+impl ConfigCabine {
+    /// Cabine du PI 01 (défaut de tout avion sans `cabine.toml`).
+    fn pi01() -> Self {
+        let present = |f: &str| if crate::fleet::asset_root().join(f).is_file() { f.to_string() } else { String::new() };
+        Self {
+            decalage: DECALAGE.to_array(),
+            echelle: ECHELLE,
+            habitacle: present(HABITACLE),
+            tableau: present("aircraft/C172/cockpit.glb"),
+            meubles: present("aircraft/C172/cabine.glb"),
+            oeil: oeil_pi01(),
+        }
+    }
+
+    pub(crate) fn pour(code: &str) -> Self {
+        let chemin = crate::fleet::asset_root().join(format!("aircraft/{code}/cabine.toml"));
+        match std::fs::read_to_string(&chemin).map(|t| toml::from_str::<Self>(&t)) {
+            Ok(Ok(c)) => c,
+            Ok(Err(e)) => {
+                warn!("cabine de {code} illisible ({e}) : cabine du PI 01");
+                Self::pi01()
+            }
+            Err(_) => Self::pi01(),
+        }
+    }
+}
+
+/// Modèles de cabine remplaçables selon l'avion.
+#[derive(Component, Clone, Copy, PartialEq)]
+pub(crate) enum PartieCabine {
+    Habitacle,
+    Tableau,
+    Meubles,
+}
+
+/// Nœud « Tableau » (planche commune), placé selon la cabine de l'avion.
+#[derive(Component)]
+pub(crate) struct NoeudTableau;
+
+/// Change de cabine quand l'avion change : place la planche, recharge
+/// l'habitacle, la planche de bord et les meubles de cet avion.
+#[allow(clippy::type_complexity)]
+pub(crate) fn adapter_cabine(
+    mut commands: Commands,
+    assets: Res<AssetServer>,
+    courant: Res<crate::aircraft_view::ModeleCourant>,
+    mut fait: Local<String>,
+    racine: Query<Entity, With<CockpitRoot>>,
+    mut tableau: Query<(Entity, &mut Transform), With<NoeudTableau>>,
+    parties: Query<(Entity, &PartieCabine)>,
+) {
+    if courant.code.is_empty() || *fait == courant.code {
+        return;
+    }
+    let (Ok(r), Ok((t_ent, mut t))) = (racine.get_single(), tableau.get_single_mut()) else { return };
+    *fait = courant.code.clone();
+    let c = ConfigCabine::pour(&courant.code);
+    let d = Vec3::from_array(c.decalage);
+    if let Ok(mut p) = PLACE.lock() {
+        *p = (d, c.echelle, Vec3::from_array(c.oeil));
+    }
+    *t = Transform::from_translation(d).with_scale(Vec3::splat(c.echelle));
+    for (e, _) in &parties {
+        commands.entity(e).despawn_recursive();
+    }
+    for (partie, fichier, parent) in [(PartieCabine::Habitacle, &c.habitacle, r), (PartieCabine::Tableau, &c.tableau, t_ent), (PartieCabine::Meubles, &c.meubles, t_ent)] {
+        if fichier.is_empty() {
+            continue;
+        }
+        let e = commands.spawn((SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(fichier.clone()))), Transform::default(), partie)).id();
+        commands.entity(parent).add_child(e);
+    }
+    info!("cabine de {} : tableau à {:?} × {}", courant.code, c.decalage, c.echelle);
 }
 
 /// Formes simples de l'extérieur vues du cockpit (capot, montants, ailes,
@@ -202,27 +312,23 @@ pub(crate) fn setup_cockpit(
     commands
         .spawn((CockpitRoot, Transform::default(), Visibility::Hidden, Name::new("Cockpit")))
         .with_children(|racine| {
-            if modele_habitacle {
-                racine.spawn((SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(HABITACLE))), Transform::default()));
-            }
+            // Habitacle, planche et meubles : posés par `adapter_cabine`
+            // selon l'avion (PI 01 par défaut).
+            let _ = modele_habitacle;
             racine
-                .spawn((Transform::from_translation(DECALAGE).with_scale(Vec3::splat(ECHELLE)), Visibility::default(), Name::new("Tableau")))
+                .spawn((Transform::from_translation(DECALAGE).with_scale(Vec3::splat(ECHELLE)), Visibility::default(), Name::new("Tableau"), NoeudTableau))
                 .with_children(|p| {
             let part = |p: &mut ChildBuilder, m: &Handle<StandardMaterial>, t: Transform| {
                 p.spawn((Mesh3d(cube.clone()), MeshMaterial3d(m.clone()), t));
             };
             // Tableau de bord C172 modélisé (tools/blender/cockpit_c172.py) ;
             // à défaut, formes simples.
-            if modele_cockpit {
-                p.spawn((SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset("aircraft/C172/cockpit.glb"))), Transform::default()));
-            } else {
+            if !modele_cockpit {
                 part(p, &plastic, boxed(Vec3::new(0.0, 0.50, -1.27), Vec3::new(1.18, 0.42, 0.06)));
                 part(p, &dark, boxed(Vec3::new(0.0, 0.735, -1.36), Vec3::new(1.22, 0.05, 0.26)));
                 part(p, &plastic, boxed(Vec3::new(0.05, 0.18, -1.15), Vec3::new(0.22, 0.10, 0.18)));
             }
-            if modele_cabine {
-                p.spawn((SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset("aircraft/C172/cabine.glb"))), Transform::default()));
-            } else {
+            if !modele_cabine {
                 // Plancher.
                 p.spawn((Mesh3d(cube_t.clone()), MeshMaterial3d(moquette.clone()), boxed(Vec3::new(0.0, 0.05, -0.6), Vec3::new(1.2, 0.04, 1.6))));
             }
@@ -631,7 +737,8 @@ pub(crate) fn place_camera(
 pub(crate) fn vitres_sans_ombre(mut commands: Commands, q: Query<(Entity, &bevy::gltf::GltfMaterialName), Added<bevy::gltf::GltfMaterialName>>) {
     for (e, nom) in &q {
         if matches!(nom.0.as_str(), "vitre" | "lentille" | "flou_lent" | "flou_rapide" | "flou_bout") {
-            commands.entity(e).insert(NotShadowCaster);
+            // `try_insert` : le modèle a pu être remplacé entre-temps (changement d'avion).
+            commands.entity(e).try_insert(NotShadowCaster);
         }
     }
 }
@@ -672,6 +779,20 @@ mod tests {
         assert!((t.translation - (pos + Vec3::Y * 700.0)).length() < 1e-3);
         assert!((t.rotation * Vec3::NEG_Z - Vec3::NEG_Y).length() < 1e-4);
         assert!((t.rotation * Vec3::Y - Vec3::NEG_Z).length() < 1e-4);
+    }
+
+    #[test]
+    fn cabine_du_pi02_lue_et_pi01_par_defaut() {
+        let c = ConfigCabine::pour("PI02");
+        assert!(c.habitacle.ends_with("PI02/habitacle.glb"), "{c:?}");
+        assert!(c.meubles.is_empty() && c.echelle > 0.5);
+        // Œil du PI 02 dans sa cabine : devant le centre de gravité, plus haut que l'auvent.
+        let oeil = Vec3::from_array(c.decalage) + Vec3::from_array(c.oeil) * c.echelle;
+        assert!(oeil.y > 1.0 && oeil.z < -0.9, "{oeil:?}");
+        // Un avion sans cabine.toml garde celle du PI 01.
+        let d = ConfigCabine::pour("C172");
+        assert_eq!(d.decalage, DECALAGE.to_array());
+        assert_eq!(d.oeil, EYE.to_array());
     }
 
     #[test]

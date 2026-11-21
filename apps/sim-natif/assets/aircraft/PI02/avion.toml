@@ -1,0 +1,77 @@
+# Diam's PI 02 « Mamba » — monomoteur rapide quatre places de la marque Diam's :
+# aile en W inversé, long capot, hélice tripale à vitesse constante, train
+# tricycle, empennage en T. Avion de perfectionnement après le PI 01.
+# Format : voir crates/fdm/src/fichier.rs. Unités SI (kg, m, m², N, m/s, rad).
+# Valeurs approchées, réglées pour un vol crédible (dessin original, pas de
+# données constructeur).
+
+[identite]
+code = "PI02"
+nom = "Diam's PI 02 Mamba"
+
+[masse]
+masse_kg = 1380.0          # à vide + équipage, sans carburant (+ pleins ≈ 1 600 kg)
+ixx = 2150.0
+iyy = 2900.0
+izz = 4600.0
+
+[geometrie]
+surface_alaire_m2 = 18.0
+envergure_m = 11.2
+corde_m = 1.66
+
+[portance]
+cl0 = 0.29
+cl_alpha = 5.0
+cl_q = 4.2
+cl_de = 0.40
+incidence_decrochage_rad = 0.27   # ≈ 15,5°
+
+[trainee]
+cd0 = 0.024
+k = 0.050
+
+[lateral]
+cy_beta = -0.34
+cy_dr = 0.17
+
+[tangage]
+cm0 = 0.03
+cm_alpha = -0.95
+cm_q = -14.0
+cm_de = -1.20
+
+[roulis]
+clb = -0.075             # aile en W : dièdre effectif modeste
+clp = -0.48
+cl_da = 0.19
+
+[lacet]
+cnb = 0.070
+cnr = -0.11
+cn_dr = -0.068
+cn_da = -0.04
+
+[moteur]                    # 300 ch, hélice tripale Ø 2,10 m à vitesse constante
+poussee_max_n = 4300.0
+vitesse_poussee_nulle_ms = 118.0
+exposant_poussee = 2.2
+surface_disque_helice_m2 = 3.46
+trainee_moulinet = 0.07          # hélice à vitesse constante : grand pas au ralenti
+
+[volets]
+gain_cl = 0.85
+gain_cd = 0.075
+
+[train]
+# [x avant, y droite, z bas] : roulette de nez, principal gauche, principal droit (au coude de l'aile)
+points = [[2.95, 0.0, 1.45], [-0.35, -2.02, 1.45], [-0.35, 2.02, 1.45]]
+raideur_n_m = 220000.0
+amortissement_ns_m = 18000.0
+frottement_roulement = 0.04
+frottement_freinage = 0.25
+frottement_lateral = 0.8
+
+[carburant]
+capacite_l = 300.0
+consommation_plein_gaz_lph = 62.0

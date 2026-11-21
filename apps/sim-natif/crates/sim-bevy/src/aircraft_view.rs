@@ -338,7 +338,7 @@ struct Piece {
 /// Modèle affiché et ses pièces animées.
 #[derive(Resource, Default)]
 pub(crate) struct ModeleCourant {
-    code: String,
+    pub(crate) code: String,
     a_lier: Option<crate::fleet::Animation>,
     pieces: Vec<Piece>,
     angle_helice: f32,
@@ -455,14 +455,18 @@ const MASQUEES_EN_COCKPIT: &[&str] = &[
     "conduit_entree_0", "conduit_entree_1", "levre_entree_0", "levre_entree_1", "prise_filtre",
 ];
 
+/// Débuts de noms masqués aussi (pièces du PI 02 posées sur le fuselage,
+/// qui flotteraient dans la cabine sans lui).
+const PREFIXES_MASQUES_EN_COCKPIT: &[&str] = &["capot_", "echappement", "filet_", "joint_porte"];
+
 #[derive(Component)]
 pub(crate) struct MasqueeEnCockpit;
 
 /// Marque les pièces de `MASQUEES_EN_COCKPIT` à leur apparition.
 pub(crate) fn marquer_pieces_cockpit(mut commands: Commands, q: Query<(Entity, &Name), Added<Name>>) {
     for (e, n) in &q {
-        if MASQUEES_EN_COCKPIT.contains(&n.as_str()) {
-            commands.entity(e).insert(MasqueeEnCockpit);
+        if MASQUEES_EN_COCKPIT.contains(&n.as_str()) || PREFIXES_MASQUES_EN_COCKPIT.iter().any(|p| n.as_str().starts_with(p)) {
+            commands.entity(e).try_insert(MasqueeEnCockpit);
         }
     }
 }

@@ -61,9 +61,9 @@ impl Plugin for PeinturePlugin {
     }
 }
 
-/// Vernis d'avion : blanc cassé brillant sous une couche transparente.
+/// Vernis d'avion : la couleur de la livrée (celle du glTF : blanc cassé du
+/// PI 01, bleu marine du PI 02…) brillante sous une couche transparente.
 pub(crate) fn vernis(mut base: StandardMaterial) -> StandardMaterial {
-    base.base_color = Color::srgb(0.93, 0.93, 0.91);
     base.perceptual_roughness = 0.32;
     base.reflectance = 0.5;
     base.clearcoat = 1.0;
@@ -112,7 +112,7 @@ fn habiller_avions(
                 h
             }
         };
-        commands.entity(e).remove::<MeshMaterial3d<StandardMaterial>>().insert(MeshMaterial3d(h));
+        commands.entity(e).remove::<MeshMaterial3d<StandardMaterial>>().try_insert(MeshMaterial3d(h));
     }
 }
 

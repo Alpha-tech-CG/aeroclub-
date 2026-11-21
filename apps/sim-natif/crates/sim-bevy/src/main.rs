@@ -263,6 +263,7 @@ fn main() {
                     update_aircraft,
                     update_head_look,
                     cockpit::zoom_satellite,
+                    cockpit::adapter_cabine,
                     update_cockpit,
                     cockpit::vitres_sans_ombre,
                     materiaux::habiller_cockpit,

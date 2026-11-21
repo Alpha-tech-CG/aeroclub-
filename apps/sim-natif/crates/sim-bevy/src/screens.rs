@@ -78,6 +78,13 @@ pub(crate) enum Act {
     ChoisirScenario(usize),
     Decoller,
     BasculerSon,
+    /// Espace instructeur : voler dans la situation n, modifier la mission n,
+    /// nouvelle mission, recharger les missions, ouvrir un dossier (0 situations, 1 missions).
+    VolerSituation(usize),
+    ModifierMission(usize),
+    NouvelleMission,
+    RechargerMissions,
+    OuvrirDossier(u8),
     BasculerMeteoReelle,
     BasculerPilote,
     ChangerGraphismes,
@@ -214,7 +221,7 @@ struct Donnees<'w> {
     graphe: Res<'w, crate::graphe_modules::GrapheModules>,
 }
 
-const ETATS: [AppState; 7] = [
+const ETATS: [AppState; 8] = [
     AppState::Formation,
     AppState::Mission,
     AppState::Debrief,
@@ -222,6 +229,7 @@ const ETATS: [AppState; 7] = [
     AppState::Carnet,
     AppState::Options,
     AppState::Selection,
+    AppState::Instructeur,
 ];
 
 pub(crate) struct ScreensPlugin;
@@ -398,6 +406,7 @@ fn traiter_actes(
     mut sel: ResMut<Selection>,
     mut launch: ResMut<LaunchRequest>,
     mut cours: ResMut<CoursOuvert>,
+    mut demandee: ResMut<crate::espace_instructeur::SituationDemandee>,
 ) {
     for a in events.read() {
         let lessons = pages::formation_lessons(&backend);
@@ -561,6 +570,51 @@ fn traiter_actes(
                 });
             }
             Act::BasculerSon => opts.sound_on = !opts.sound_on,
+            Act::VolerSituation(i) => {
+                if let Some(s) = crate::espace_instructeur::situations().into_iter().nth(i) {
+                    demandee.0 = Some(s.chemin);
+                    launch.0 = Some(PlannedFlight {
+                        day: today_epoch_day(),
+                        hour: 9,
+                        kind: FlightKind::Free { aircraft_code: "C172".into(), aircraft_label: "Diam's PI 01".into(), scenario: s.titre },
+                        plan: None,
+                    });
+                }
+            }
+            Act::ModifierMission(i) => {
+                ecrans.message = Some(match crate::espace_instructeur::copier_pour_modifier(i) {
+                    Ok(c) => {
+                        let _ = crate::espace_instructeur::ouvrir(&c);
+                        format!("Ouvert dans l'éditeur : {}. Enregistre, puis « Recharger les missions ».", c.display())
+                    }
+                    Err(e) => format!("Impossible de copier la mission : {e}"),
+                });
+                ecrans.rev += 1;
+            }
+            Act::NouvelleMission => {
+                ecrans.message = Some(match crate::espace_instructeur::nouvelle_mission() {
+                    Ok(c) => {
+                        let _ = crate::espace_instructeur::ouvrir(&c);
+                        format!("Modèle créé et ouvert : {}. Enregistre, puis « Recharger les missions ».", c.display())
+                    }
+                    Err(e) => format!("Impossible de créer la mission : {e}"),
+                });
+                ecrans.rev += 1;
+            }
+            Act::RechargerMissions => {
+                let erreurs = crate::career::recharger_missions();
+                ecrans.message = Some(if erreurs.is_empty() {
+                    format!("{} missions chargées, aucune erreur.", crate::career::missions().len())
+                } else {
+                    format!("{} missions chargées. Fichiers ignorés :\n{}", crate::career::missions().len(), erreurs.join("\n"))
+                });
+                ecrans.rev += 1;
+            }
+            Act::OuvrirDossier(k) => {
+                let d = if k == 0 { crate::situation::dossier() } else { crate::career::dossier_missions() };
+                let _ = std::fs::create_dir_all(&d);
+                let _ = crate::espace_instructeur::ouvrir(&d);
+            }
             Act::Remapper(i, manette) => {
                 ecrans.remap = Some((i, manette));
                 ecrans.rev += 1;
@@ -628,6 +682,7 @@ fn reconstruire(
         AppState::Carnet => page_carnet(c, &f, &art, &d),
         AppState::Options => page_parametres(c, &f, &d),
         AppState::Selection => page_vol_libre(c, &f, &art, &d),
+        AppState::Instructeur => page_instructeur(c, &f, &art, &d),
         _ => {}
     });
 }
@@ -2073,6 +2128,55 @@ fn page_parametres(c: &mut ChildBuilder, f: &Fonts, d: &Donnees) {
 }
 
 // ---------------------------------------------------------------------------
+// Espace instructeur.
+// ---------------------------------------------------------------------------
+fn page_instructeur(c: &mut ChildBuilder, f: &Fonts, art: &DashArt, d: &Donnees) {
+    entete(c, f, Some((art, "icon_users")),
+        "Espace instructeur",
+        "Prépare des exercices sans toucher au code : situations de vol (F10 en vol pour en enregistrer une) et vols encadrés en fichiers.",
+    );
+    if let Some(m) = &d.ecrans_etat.message {
+        c.spawn(card(UiRect::all(Val::Px(16.0)))).with_children(|k| text(k, m, f.r(14.0), GOLD));
+    }
+    section(c, f, "SITUATIONS DE VOL", |k| {
+        text(k, "Une situation reprend un vol là où il a été enregistré (position, vitesse, carburant, pannes, météo, heure). Ajoute une consigne dans le fichier pour en faire un exercice : elle est lue à l'élève au départ.", f.r(14.0), MUTED);
+        let liste = crate::espace_instructeur::situations();
+        if liste.is_empty() {
+            text(k, "Aucune situation : en vol, appuie sur F10 pour enregistrer celle du moment.", f.r(15.0), SOFT);
+        }
+        for (i, s) in liste.iter().enumerate().take(20) {
+            ligne(k, |r| {
+                r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(2.0), flex_grow: 1.0, flex_shrink: 1.0, ..default() }).with_children(|t| {
+                    text(t, &s.titre, f.b(16.0), WHITE);
+                    let sous = if s.consigne.is_empty() { "sans consigne".to_string() } else { s.consigne.clone() };
+                    text(t, &format!("{}{sous}", if s.livree { "exercice livré · " } else { "" }), f.r(13.0), MUTED);
+                });
+                bouton(r, f, "Voler", act(Act::VolerSituation(i)), true);
+            });
+        }
+        ligne(k, |r| bouton(r, f, "Ouvrir le dossier des situations", act(Act::OuvrirDossier(0)), false));
+    });
+    section(c, f, "VOLS ENCADRÉS (FICHIERS)", |k| {
+        text(k, "« Modifier » copie la mission dans ton dossier et l'ouvre dans le Bloc-notes : ta copie remplace la mission livrée. Enregistre, puis « Recharger les missions ». Le format est décrit dans assets/missions/LISEZMOI.md.", f.r(14.0), MUTED);
+        for (i, m) in crate::career::missions().iter().enumerate() {
+            let perso = crate::espace_instructeur::fichier_instructeur(&m.id).is_some();
+            ligne(k, |r| {
+                r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(2.0), flex_grow: 1.0, flex_shrink: 1.0, ..default() }).with_children(|t| {
+                    text(t, &format!("{} · {}", m.phase, m.title), f.b(16.0), WHITE);
+                    text(t, &format!("{} · {} exercices{}", m.id, m.objectives.len(), if perso { " · modifiée par l'instructeur" } else { "" }), f.r(13.0), MUTED);
+                });
+                bouton(r, f, if perso { "Ouvrir" } else { "Modifier" }, act(Act::ModifierMission(i)), false);
+            });
+        }
+        ligne(k, |r| {
+            bouton(r, f, "Nouvelle mission", act(Act::NouvelleMission), true);
+            bouton(r, f, "Recharger les missions", act(Act::RechargerMissions), false);
+            bouton(r, f, "Ouvrir le dossier des missions", act(Act::OuvrirDossier(1)), false);
+        });
+    });
+}
+
+// ---------------------------------------------------------------------------
 // Vol libre.
 // ---------------------------------------------------------------------------
 fn page_vol_libre(c: &mut ChildBuilder, f: &Fonts, art: &DashArt, d: &Donnees) {
@@ -2163,6 +2267,8 @@ fn dev_actes(mut frame: Local<u32>, mut acts: EventWriter<Act>) {
             "quiz" => Act::OuvrirQuiz(n(1) as usize),
             "rep" => Act::Repondre(n(1) as usize, n(2) as usize),
             "valider" => Act::ValiderQuiz,
+            "situation" => Act::VolerSituation(n(1) as usize),
+            "recharger" => Act::RechargerMissions,
             "recommencer" => Act::RecommencerQuiz,
             "mission" => Act::OuvrirMission(n(1) as usize),
             "demarrer" => Act::DemarrerMission(n(1) as usize),

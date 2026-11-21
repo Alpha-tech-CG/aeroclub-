@@ -43,7 +43,7 @@ impl Plugin for TableauPlugin {
     }
 }
 
-fn mode_cinema(
+pub(crate) fn mode_cinema(
     keys: Res<ButtonInput<KeyCode>>,
     souris: Res<ButtonInput<MouseButton>>,
     mut mode: ResMut<ModeCinema>,

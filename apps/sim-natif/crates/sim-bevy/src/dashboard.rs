@@ -623,6 +623,7 @@ fn nav_index(state: AppState) -> usize {
         AppState::Planner => 3,
         AppState::Selection => 4,
         AppState::Carnet => 5,
+        AppState::Instructeur => 6,
         AppState::Options => 99,
         _ => 0,
     }
@@ -633,13 +634,14 @@ fn nav_index(state: AppState) -> usize {
 fn sidebar(root: &mut ChildBuilder, f: &Fonts, art: &DashArt, state: AppState) {
     use crate::tableau::{ENCRE, GRIS, PUCE};
     const FOND: Color = Color::srgb(0.965, 0.969, 0.978);
-    let items: [(&str, &str, DashAction); 7] = [
+    let items: [(&str, &str, DashAction); 8] = [
         ("icon_house", "Tableau de bord", DashAction::Go(AppState::MainMenu)),
         ("icon_book", "Cours théoriques", DashAction::Go(AppState::Formation)),
         ("icon_route", "Vol encadré", DashAction::Go(AppState::Mission)),
         ("icon_calendar", "Planifier un vol", DashAction::Go(AppState::Planner)),
         ("icon_star", "Vol libre", DashAction::Go(AppState::Selection)),
         ("icon_file", "Carnet de vol", DashAction::Go(AppState::Carnet)),
+        ("icon_users", "Espace instructeur", DashAction::Go(AppState::Instructeur)),
         ("icon_life_buoy", "Aide & commandes", DashAction::Go(AppState::Options)),
     ];
     let actif = nav_index(state);
@@ -1304,13 +1306,14 @@ fn search_results(query: &str, career: &Career, lessons: &[net::LessonDto]) -> V
             out.push(("Mission", title, DashAction::Go(AppState::Mission)));
         }
     }
-    let pages: [(&str, AppState); 6] = [
+    let pages: [(&str, AppState); 7] = [
         ("Cours théoriques", AppState::Formation),
         ("Missions · vol encadré", AppState::Mission),
         ("Planifier un vol", AppState::Planner),
         ("Vol libre", AppState::Selection),
         ("Carnet de vol", AppState::Carnet),
         ("Options et commandes", AppState::Options),
+        ("Espace instructeur", AppState::Instructeur),
     ];
     for (title, state) in pages {
         if fold(title).contains(&q) {

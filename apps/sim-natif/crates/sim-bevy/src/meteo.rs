@@ -569,8 +569,9 @@ fn soleil(
 // ---------------------------------------------------------------------------
 fn brume(
     meteo: Res<Meteo>,
-    sky: Res<crate::render::SkyColors>,
+    mut sky: ResMut<crate::render::SkyColors>,
     cams: Query<&GlobalTransform, With<ChaseCam>>,
+    expos: Query<&bevy::render::camera::Exposure, With<ChaseCam>>,
     suns: Query<&DirectionalLight, With<crate::world::Sun>>,
     mut fogs: Query<&mut DistanceFog>,
     mut clear: ResMut<ClearColor>,
@@ -578,12 +579,15 @@ fn brume(
     let r = meteo.reglages();
     let h = cams.get_single().map(|c| c.translation().y - FIELD_ELEV_M).unwrap_or(500.0);
     let (vis, blanc) = visibilite(meteo.ciel, h, r.visibilite_m);
+    if (sky.blanc - blanc).abs() > 1e-3 {
+        sky.blanc = blanc;
+    }
     let b = sky.brume;
     let horizon = LinearRgba::rgb(b.base.x, b.base.y, b.base.z);
     // Lobe côté soleil : Bevy le multiplie par la lumière du soleil (couleur ×
     // éclairement × exposition de la caméra) ; on divise d'autant pour obtenir
     // exactement le lobe du ciel.
-    let expo = bevy::render::camera::Exposure::default().exposure();
+    let expo = expos.get_single().copied().unwrap_or_default().exposure();
     let lumiere = suns
         .iter()
         .next()
@@ -593,7 +597,7 @@ fn brume(
         })
         .unwrap_or(Vec3::ZERO);
     let lobe = if lumiere.min_element() > 1e-4 { b.lobe / lumiere } else { Vec3::ZERO } * (1.0 - blanc);
-    let laiteux = LinearRgba::rgb(0.78, 0.80, 0.82);
+    let laiteux = LinearRgba::rgb(LAITEUX.x, LAITEUX.y, LAITEUX.z);
     let c = Color::LinearRgba(LinearRgba::rgb(
         horizon.red + (laiteux.red - horizon.red) * blanc,
         horizon.green + (laiteux.green - horizon.green) * blanc,
@@ -612,6 +616,9 @@ fn brume(
 
 /// Visibilité (m) et part de blanc laiteux de la brume, selon la situation et
 /// la hauteur au-dessus du terrain (m). Le brouillard est une couche au sol.
+/// Blanc laiteux de la brume épaisse (linéaire), partagé avec le ciel.
+pub(crate) const LAITEUX: Vec3 = Vec3::new(0.78, 0.80, 0.82);
+
 pub(crate) fn visibilite(ciel: Ciel, hauteur_m: f32, vis_haut: f32) -> (f32, f32) {
     match ciel {
         Ciel::Brouillard => {

@@ -93,11 +93,15 @@ fn setup_personnage(mut commands: Commands, assets: Res<AssetServer>, mut graphs
         DirectionalLight { illuminance: 9000.0, color: Color::srgb(1.0, 0.96, 0.90), shadows_enabled: false, ..default() },
         Transform::from_translation(STUDIO).looking_to(Vec3::new(0.6, -0.5, -0.8), Vec3::Y),
         RenderLayers::layer(COUCHE),
+        LumierePortrait,
+        Visibility::Hidden,
     ));
     commands.spawn((
         DirectionalLight { illuminance: 3500.0, color: Color::srgb(0.75, 0.85, 1.0), shadows_enabled: false, ..default() },
         Transform::from_translation(STUDIO).looking_to(Vec3::new(-0.7, -0.2, 0.9), Vec3::Y),
         RenderLayers::layer(COUCHE),
+        LumierePortrait,
+        Visibility::Hidden,
     ));
     commands.spawn((
         Camera3d::default(),
@@ -164,11 +168,18 @@ fn animer_personnage(
 }
 
 /// Le pilote n'est filmé que sur le tableau de bord.
+/// Lumières du studio du portrait. Bevy les compte dans la diffusion de la
+/// brume de TOUTES les vues (sans regarder les calques) : on les éteint
+/// hors du tableau de bord, sinon l'horizon du vol prend un liseré bleuté.
+#[derive(Component)]
+struct LumierePortrait;
+
+#[allow(clippy::type_complexity)]
 fn filmer_personnage(
     mut commands: Commands,
     state: Res<State<AppState>>,
     ciel: Query<&EnvironmentMapLight, With<crate::camera::ChaseCam>>,
-    mut pilote: Query<&mut Visibility, With<Pilote>>,
+    mut pilote: Query<&mut Visibility, Or<(With<Pilote>, With<LumierePortrait>)>>,
     mut camera: Query<(Entity, &mut Camera, Option<&EnvironmentMapLight>), With<CameraPortrait>>,
 ) {
     let actif = *state.get() == AppState::MainMenu;

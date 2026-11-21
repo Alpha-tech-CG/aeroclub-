@@ -528,7 +528,7 @@ fn avancer_trafic(
     let mut ia_finale: Option<(&'static str, f32)> = None;
     let mut devant = 0;
     let mut au_point = None;
-    let mut au_sol_ia: Vec<(Entity, Vec2)> = Vec::new();
+    let mut au_sol_ia: Vec<(Entity, Vec2, Vec2)> = Vec::new();
     let mut base_finale: Vec<Entity> = Vec::new();
     for (ent, av, _, _) in &avions {
         if av.phase == Phase::Absent {
@@ -551,7 +551,9 @@ fn avancer_trafic(
             au_point = Some(av.indicatif);
         }
         if av.pos.h < 1.0 && !sur_piste(&av.pos) {
-            au_sol_ia.push((ent, Vec2::new(av.pos.a, av.pos.l)));
+            let ici = Vec2::new(av.pos.a, av.pos.l);
+            let dir = av.route.get(av.seg + 1).map(|b| (Vec2::new(b.a, b.l) - ici).normalize_or(Vec2::ZERO)).unwrap_or(Vec2::ZERO);
+            au_sol_ia.push((ent, ici, dir));
         }
     }
     *etat = EtatTrafic { piste_occupee: ia_sur_piste, en_finale: ia_finale, devant, au_point_arret: au_point };
@@ -653,7 +655,10 @@ fn avancer_trafic(
                 let d = autre - ici;
                 d.length() < 45.0 && d.dot(dir) > 5.0
             };
-            if au_sol_ia.iter().any(|&(o, q)| o != ent && gene(q)) || eleve_sol.is_some_and(gene) {
+            // Face à face (chacun voit l'autre devant, après un changement de
+            // piste) : l'un des deux passe, sinon ils s'attendraient sans fin.
+            let face_a_face = |autre: Vec2, sa_dir: Vec2| (ici - autre).dot(sa_dir) > 5.0;
+            if au_sol_ia.iter().any(|&(o, q, d)| o != ent && gene(q) && !(face_a_face(q, d) && ent < o)) || eleve_sol.is_some_and(gene) {
                 pas = 0.0;
             }
         }

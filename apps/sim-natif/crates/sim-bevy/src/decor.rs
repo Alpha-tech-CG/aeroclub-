@@ -7,6 +7,7 @@
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::pbr::NotShadowCaster;
 use bevy::prelude::*;
+use bevy::render::mesh::{Indices, PrimitiveTopology};
 use bevy::render::render_asset::RenderAssetUsages;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
@@ -374,24 +375,106 @@ impl Rng {
 #[derive(Component)]
 pub(crate) struct ArbreDecor;
 
+/// Imposteurs des arbres lointains : par tuile, un seul maillage de plans
+/// croisés (silhouette d'arbre en texture), dessiné au-delà de `PRES_ARBRES`.
+#[derive(Component)]
+pub(crate) struct ImposteursArbres;
+
 /// Distance (m) au-delà de laquelle les arbres du décor ne sont plus dessinés,
 /// multipliée par `Preset::portee` (Bas : 2,5 km).
 const PORTEE_ARBRES: f32 = 5_000.0;
+/// Distance (m) de passage du modèle 3D à l'imposteur (× portée).
+const PRES_ARBRES: f32 = 900.0;
+/// Côté des tuiles d'imposteurs (m).
+const TUILE_ARBRES: f32 = 1_000.0;
 
-/// Règle la portée d'affichage des arbres quand le préréglage change.
+/// Règle la portée d'affichage des arbres quand le préréglage change : 3D de
+/// près, imposteurs ensuite (fondu de 100 m entre les deux).
 pub(crate) fn portee_arbres(
     gfx: Res<crate::render::Graphics>,
-    mut q: Query<&mut bevy::render::view::VisibilityRange, With<ArbreDecor>>,
+    mut pres: Query<&mut bevy::render::view::VisibilityRange, (With<ArbreDecor>, Without<ImposteursArbres>)>,
+    mut loin: Query<&mut bevy::render::view::VisibilityRange, (With<ImposteursArbres>, Without<ArbreDecor>)>,
     mut dernier: Local<Option<crate::render::Preset>>,
 ) {
     if *dernier == Some(gfx.preset) {
         return;
     }
     *dernier = Some(gfx.preset);
-    let fin = PORTEE_ARBRES * gfx.preset.portee();
-    for mut r in &mut q {
-        *r = bevy::render::view::VisibilityRange { start_margin: 0.0..0.0, end_margin: fin..fin + 300.0, use_aabb: false };
+    let k = gfx.preset.portee();
+    let (bascule, fin) = (PRES_ARBRES * k, PORTEE_ARBRES * k);
+    for mut r in &mut pres {
+        *r = bevy::render::view::VisibilityRange { start_margin: 0.0..0.0, end_margin: bascule..bascule + 100.0, use_aabb: false };
     }
+    // Tuiles : distance mesurée au plus proche de la boîte englobante.
+    for mut r in &mut loin {
+        *r = bevy::render::view::VisibilityRange { start_margin: (bascule - 700.0).max(0.0)..(bascule - 600.0).max(1.0), end_margin: fin..fin + 300.0, use_aabb: true };
+    }
+}
+
+/// Silhouette d'arbre (houppier irrégulier sur un tronc) pour les imposteurs :
+/// blanche, teintée par la couleur des sommets ; alpha découpé.
+fn texture_silhouette() -> Image {
+    const L: u32 = 64;
+    const H: u32 = 64;
+    let mut data = Vec::with_capacity((L * H * 4) as usize);
+    for j in 0..H {
+        for i in 0..L {
+            let (u, v) = ((i as f32 + 0.5) / L as f32, (j as f32 + 0.5) / H as f32); // v : 0 haut
+            let n = fbm(u * 3.0, v * 3.0, 4, 3, 77);
+            // Houppier : ellipse bosselée dans le haut ; tronc fin en bas.
+            let (dx, dy) = ((u - 0.5) / 0.47, (v - 0.40) / 0.36);
+            let houppier = dx * dx + dy * dy < 0.75 + (n - 0.5) * 0.7;
+            let tronc = (u - 0.5).abs() < 0.04 && v > 0.6;
+            let a = if houppier || tronc { 255 } else { 0 };
+            // Ombrage : haut éclairé, bas et intérieur plus sombres ; tronc brun.
+            let (r, g, b) = if houppier {
+                let l = (0.65 + 0.45 * (1.0 - v) + (n - 0.5) * 0.3).clamp(0.3, 1.0);
+                (l, l, l)
+            } else {
+                (0.55, 0.45, 0.38)
+            };
+            data.extend_from_slice(&[(r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8, a]);
+        }
+    }
+    let mut img = Image::new(
+        Extent3d { width: L, height: H, depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor { mag_filter: ImageFilterMode::Linear, min_filter: ImageFilterMode::Linear, ..default() });
+    img
+}
+
+/// Arbre lointain : pied, hauteur, rotation, couleur.
+type ArbreLoin = (Vec3, f32, f32, [f32; 4]);
+
+/// Maillage d'imposteurs : deux plans croisés par arbre (pied, taille, couleur).
+fn maillage_imposteurs(arbres: &[ArbreLoin]) -> Mesh {
+    let (mut pos, mut nor, mut uv, mut col, mut idx) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::<u32>::new());
+    for &(pied, haut, rot, c) in arbres {
+        let large = haut * 0.95;
+        for k in 0..2 {
+            let a = rot + k as f32 * std::f32::consts::FRAC_PI_2;
+            let d = Vec3::new(a.cos(), 0.0, a.sin()) * (large / 2.0);
+            let i0 = pos.len() as u32;
+            for (o, h, u, v) in [(-1.0, 0.0, 0.0, 1.0), (1.0, 0.0, 1.0, 1.0), (1.0, 1.0, 1.0, 0.0), (-1.0, 1.0, 0.0, 0.0)] {
+                let q = pied + d * o + Vec3::Y * (haut * h);
+                pos.push(q.to_array());
+                nor.push([0.0, 1.0, 0.0]);
+                uv.push([u, v]);
+                col.push(c);
+            }
+            idx.extend_from_slice(&[i0, i0 + 1, i0 + 2, i0, i0 + 2, i0 + 3]);
+        }
+    }
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nor)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col)
+        .with_inserted_indices(Indices::U32(idx))
 }
 
 /// Rayon (m) jusqu'où l'on plante des arbres.
@@ -402,6 +485,7 @@ pub(crate) fn setup_decor(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
 ) {
     let trunk = meshes.add(Cylinder::new(0.3, 1.0));
     let crown = meshes.add(Sphere::new(1.0).mesh().ico(2).expect("icosphère"));
@@ -439,6 +523,9 @@ pub(crate) fn setup_decor(
     }
 
     let mut planted = 0;
+    // Imposteurs par tuile : (pied, hauteur, rotation, couleur).
+    let mut tuiles: std::collections::HashMap<(i32, i32), Vec<ArbreLoin>> = std::collections::HashMap::new();
+    let teintes = [[0.16, 0.30, 0.10], [0.22, 0.34, 0.12], [0.28, 0.36, 0.14], [0.13, 0.25, 0.10]];
     for (n, e) in spots {
         if (n * n + e * e).sqrt() > TREE_RADIUS
             || airfield_distance(n, e) < 120.0
@@ -452,7 +539,8 @@ pub(crate) fn setup_decor(
         let size = rng.range(3.5, 8.0);
         let trunk_h = size * rng.range(0.45, 0.8);
         let flat = rng.range(0.5, 0.75); // houppier aplati (manguier, acacia)
-        let leaf = leaves[(rng.next() * leaves.len() as f32) as usize % leaves.len()].clone();
+        let i_feuille = (rng.next() * leaves.len() as f32) as usize % leaves.len();
+        let leaf = leaves[i_feuille].clone();
         commands.spawn((
             Mesh3d(trunk.clone()),
             MeshMaterial3d(bark.clone()),
@@ -472,9 +560,38 @@ pub(crate) fn setup_decor(
             Name::new("Arbre (houppier)"),
             bevy::render::view::VisibilityRange::abrupt(0.0, PORTEE_ARBRES),
         ));
+        // Même arbre en imposteur (couleur du feuillage, un peu éclaircie par
+        // la texture), pour le lointain.
+        let t = teintes[i_feuille];
+        let haut = trunk_h + size * flat * 1.2;
+        tuiles
+            .entry(((e / TUILE_ARBRES).floor() as i32, (n / TUILE_ARBRES).floor() as i32))
+            .or_default()
+            .push((Vec3::new(e, h, -n), haut, rng.range(0.0, std::f32::consts::PI), [t[0] * 1.6, t[1] * 1.6, t[2] * 1.6, 1.0]));
         planted += 1;
     }
-    info!("décor : {planted} arbres");
+    let mat_loin = materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        base_color_texture: Some(images.add(texture_silhouette())),
+        alpha_mode: AlphaMode::Mask(0.5),
+        double_sided: true,
+        cull_mode: None,
+        perceptual_roughness: 0.95,
+        reflectance: 0.2,
+        ..default()
+    });
+    let n_tuiles = tuiles.len();
+    for (_, arbres) in tuiles {
+        commands.spawn((
+            Mesh3d(meshes.add(maillage_imposteurs(&arbres))),
+            MeshMaterial3d(mat_loin.clone()),
+            NotShadowCaster,
+            ImposteursArbres,
+            Name::new("Arbres lointains"),
+            bevy::render::view::VisibilityRange { start_margin: 200.0..300.0, end_margin: PORTEE_ARBRES..PORTEE_ARBRES + 300.0, use_aabb: true },
+        ));
+    }
+    info!("décor : {planted} arbres ({n_tuiles} tuiles d'imposteurs)");
 
     // (Les nuages sont gérés par `meteo.rs` : billboards selon la météo.)
 }

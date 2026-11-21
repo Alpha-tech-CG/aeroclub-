@@ -423,6 +423,8 @@ pub(crate) struct Mission {
     /// Départ au parking de l'aéroclub (roulage jusqu'à la piste) au lieu
     /// d'être aligné sur la piste.
     pub(crate) depart_parking: bool,
+    /// Piste en service pendant ce vol (05 par défaut).
+    pub(crate) piste: crate::aerodrome::Piste,
 }
 
 /// Missions livrées, intégrées au programme (`assets/missions/`).
@@ -442,6 +444,7 @@ const MISSIONS_EMBARQUEES: &[(&str, &str)] = &[
     ("130_performances.toml", include_str!("../../../assets/missions/130_performances.toml")),
     ("140_panne-moteur.toml", include_str!("../../../assets/missions/140_panne-moteur.toml")),
     ("150_test-en-vol.toml", include_str!("../../../assets/missions/150_test-en-vol.toml")),
+    ("160_circuit-23.toml", include_str!("../../../assets/missions/160_circuit-23.toml")),
 ];
 
 /// Programme des vols encadrés : fichiers `assets/missions/*.toml` (intégrés
@@ -450,18 +453,33 @@ const MISSIONS_EMBARQUEES: &[(&str, &str)] = &[
 /// la livrée). Triées par `ordre`. Lu une fois (relancer le jeu après une
 /// modification). Voir `missions_fichier.rs`.
 pub(crate) fn missions() -> Vec<Mission> {
-    static CACHE: std::sync::OnceLock<Vec<Mission>> = std::sync::OnceLock::new();
-    CACHE.get_or_init(charger_missions).clone()
+    let mut c = CACHE_MISSIONS.lock().unwrap_or_else(|e| e.into_inner());
+    c.get_or_insert_with(|| charger_missions().0).clone()
 }
 
-fn charger_missions() -> Vec<Mission> {
+static CACHE_MISSIONS: std::sync::Mutex<Option<Vec<Mission>>> = std::sync::Mutex::new(None);
+
+/// Relit tous les fichiers de missions (espace instructeur) ; renvoie les
+/// erreurs (fichier : message) des missions ignorées.
+pub(crate) fn recharger_missions() -> Vec<String> {
+    let (liste, erreurs) = charger_missions();
+    *CACHE_MISSIONS.lock().unwrap_or_else(|e| e.into_inner()) = Some(liste);
+    erreurs
+}
+
+/// Missions et erreurs de lecture.
+pub(crate) fn charger_missions() -> (Vec<Mission>, Vec<String>) {
     let mut liste: Vec<(u32, Mission)> = Vec::new();
+    let mut erreurs = Vec::new();
     let mut ajouter = |source: &str, texte: &str| match crate::missions_fichier::lire(texte).and_then(|f| f.vers_jeu().map(|m| (f.ordre, m))) {
         Ok((ordre, m)) => {
             liste.retain(|(_, x)| x.id != m.id);
             liste.push((ordre, m));
         }
-        Err(e) => warn!("mission {source} ignorée : {e}"),
+        Err(e) => {
+            warn!("mission {source} ignorée : {e}");
+            erreurs.push(format!("{source} : {e}"));
+        }
     };
     for (nom, texte) in MISSIONS_EMBARQUEES {
         ajouter(nom, texte);
@@ -477,7 +495,12 @@ fn charger_missions() -> Vec<Mission> {
         }
     }
     liste.sort_by_key(|(o, _)| *o);
-    liste.into_iter().map(|(_, m)| m).collect()
+    (liste.into_iter().map(|(_, m)| m).collect(), erreurs)
+}
+
+/// Fichiers de missions du joueur / de l'instructeur (dossier de sauvegarde).
+pub(crate) fn dossier_missions() -> std::path::PathBuf {
+    data_dir().join("missions")
 }
 
 /// Raison pour laquelle la mission `i` n'est pas encore ouverte (`None` = ouverte).
@@ -821,7 +844,7 @@ fn launch_requested_flight(
     if let Some((dist, h, kt)) = mission_lancee.as_ref().and_then(|m| m.depart_finale) {
         sim.0 = Simulation::new(
             crate::fleet::aircraft(&code),
-            crate::aerodrome::final_approach_state(dist, h, kt / MS_TO_KT),
+            crate::aerodrome::final_approach_state_piste(mission_lancee.as_ref().map(|m| m.piste).unwrap_or_default(), dist, h, kt / MS_TO_KT),
         )
         .with_weather(meteo);
         *route = crate::plan_vol::RouteActive::default();
@@ -838,8 +861,8 @@ fn launch_requested_flight(
     // Départ aligné sur la piste, ou au parking de l'aéroclub (vols « roulage et radio »).
     let depart = if mission_lancee.as_ref().is_some_and(|m| m.depart_parking) {
         crate::aerodrome::parking_aeroclub_state()
-    } else if mission_lancee.is_some() {
-        crate::aerodrome::runway_start_state()
+    } else if let Some(m) = &mission_lancee {
+        crate::aerodrome::runway_start_state_piste(m.piste)
     } else {
         // Vol libre : aligné sur la piste en service (face au vent).
         crate::aerodrome::runway_start_state_piste(*piste)
@@ -1257,5 +1280,7 @@ mod tests_missions_fichiers {
             assert!(m.iter().any(|x| x.id == id), "{id}");
         }
         assert!(m.iter().all(|x| matches!(x.objectives.last().map(|o| o.kind), Some(super::ObjKind::Land(_)))));
+        let c23 = m.iter().find(|x| x.id == "circuit-23").expect("circuit-23");
+        assert_eq!(c23.piste, crate::aerodrome::Piste::P23);
     }
 }

@@ -157,12 +157,21 @@ pub(crate) fn piste_selon_vent(depuis_deg: f32, kt: f32, actuelle: Piste) -> Pis
 
 /// Choisit la piste en service d'après le vent de la météo (réelle ou
 /// simulée). `ACADEMIE_PISTE=05|23` l'impose (essais).
-pub(crate) fn choisir_piste(meteo: Res<crate::meteo::Meteo>, am: Res<crate::career::ActiveMission>, mut piste: ResMut<Piste>) {
+pub(crate) fn choisir_piste(time: Res<Time>, meteo: Res<crate::meteo::Meteo>, am: Res<crate::career::ActiveMission>, mut piste: ResMut<Piste>) {
+    // Essai : `ACADEMIE_PISTE_BASCULE=t` passe de la 05 à la 23 au bout de t secondes.
+    if let Some(t) = std::env::var("ACADEMIE_PISTE_BASCULE").ok().and_then(|v| v.parse::<f32>().ok()) {
+        let voulue = if time.elapsed_secs() > t { Piste::P23 } else { Piste::P05 };
+        if *piste != voulue {
+            info!("piste en service : {}", voulue.numero());
+            *piste = voulue;
+        }
+        return;
+    }
     let voulue = match std::env::var("ACADEMIE_PISTE").as_deref() {
         Ok("23") => Piste::P23,
         Ok("05") => Piste::P05,
-        // Les vols encadrés sont construits sur la 05 (approche ILS, objectifs).
-        _ if am.active && !am.finished => Piste::P05,
+        // Vol encadré : la piste prévue par la mission (05 par défaut).
+        _ if am.active && !am.finished => am.idx.and_then(|i| crate::career::missions().get(i).map(|m| m.piste)).unwrap_or_default(),
         _ => {
             let (d, kt) = meteo.reglages().vent;
             piste_selon_vent(d, kt, *piste)

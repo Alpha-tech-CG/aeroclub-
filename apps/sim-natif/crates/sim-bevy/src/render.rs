@@ -100,6 +100,9 @@ pub(crate) struct SkyColors {
     pub(crate) ground_haze: Color,
     /// Horizon selon la direction (brume), déjà exposé et grisé.
     pub(crate) brume: crate::atmosphere::Horizon,
+    /// Part de blanc laiteux de la brume (brume, brouillard, orage), posée
+    /// par `meteo::brume` : le bas du ciel prend la même teinte que le relief.
+    pub(crate) blanc: f32,
 }
 
 impl Default for SkyColors {
@@ -109,6 +112,7 @@ impl Default for SkyColors {
             horizon: Color::srgb(0.70, 0.80, 0.92),
             ground_haze: Color::srgb(0.62, 0.70, 0.78),
             brume: crate::atmosphere::Horizon::default(),
+            blanc: 0.0,
         }
     }
 }
@@ -126,6 +130,7 @@ impl Plugin for RenderPlugin {
             .add_systems(PostStartup, (preset_selon_gpu, setup_render).chain())
             .add_systems(Update, (update_sky, follow_sky, crate::ciel_env::ambiance, ombres_selon_vue, apply_graphics, fps_toggle, fps_update, mesure_perf))
             .add_systems(Update, qualite_auto.run_if(in_state(AppState::Flight)))
+            .add_systems(Update, adaptation_oeil)
             .add_systems(OnEnter(AppState::Flight), spawn_fps);
     }
 }
@@ -241,6 +246,44 @@ fn setup_render(
 }
 
 /// Couleurs de sommet du dôme : dégradé horizon → zénith (sous l'horizon : brume).
+/// Écart d'exposition (EV) en cabine : l'œil s'ouvre pour voir le tableau de
+/// bord, à l'ombre du toit (le dehors paraît alors plus lumineux par les vitres).
+pub(crate) const EV_CABINE: f32 = 0.6;
+
+/// Exposition cible de la caméra (EV100 ; plus bas = image plus claire).
+pub(crate) fn ev_cible(cockpit: bool, nuit: f32) -> f32 {
+    let base = bevy::render::camera::Exposure::EV100_BLENDER;
+    // La nuit, l'œil s'adapte aussi un peu (ville, balisage, instruments éclairés).
+    base - if cockpit { EV_CABINE } else { 0.0 } - 0.8 * nuit.clamp(0.0, 1.0)
+}
+
+/// Adaptation de l'œil : l'exposition suit la vue (cabine ou dehors) et la
+/// nuit, en douceur (≈ 1,5 s), comme un œil qui s'habitue.
+fn adaptation_oeil(
+    time: Res<Time>,
+    input: Res<crate::flight::FlightInput>,
+    clock: Res<GameClock>,
+    mut cams: Query<(Entity, Option<&mut bevy::render::camera::Exposure>), With<ChaseCam>>,
+    mut commands: Commands,
+) {
+    let nuit = crate::atmosphere::nuit(crate::atmosphere::soleil_vrai(clock.hours));
+    let cible = ev_cible(input.cockpit_view && !input.satellite_view, nuit);
+    let k = 1.0 - (-time.delta_secs() * 2.0).exp();
+    for (e, expo) in &mut cams {
+        match expo {
+            Some(mut x) => {
+                let ev = x.ev100 + (cible - x.ev100) * k;
+                if (ev - x.ev100).abs() > 1e-4 {
+                    x.ev100 = ev;
+                }
+            }
+            None => {
+                commands.entity(e).insert(bevy::render::camera::Exposure { ev100: cible });
+            }
+        }
+    }
+}
+
 /// Luminance visée de l'horizon (radiance relative) : au-delà, l'exposition baisse.
 const EXPO_CIBLE: f32 = 0.6;
 
@@ -286,14 +329,16 @@ fn update_sky(
 
     // Dôme : chaque image (quelques nombres), pour les étoiles qui scintillent.
     let b = sky.brume;
+    let blanc = sky.blanc.clamp(0.0, 1.0);
+    let base = b.base.lerp(crate::meteo::LAITEUX, blanc);
     for m in &domes {
         if let Some(mat) = ciel_mats.get_mut(&m.0) {
             mat.u = atmo::CielUniforme {
                 soleil: soleil.extend(0.0),
                 params: Vec4::new(voile, nuit, time.elapsed_secs(), atmo::ECLAT * k),
                 teinte: teinte.extend(1.0),
-                brume_base: b.base.extend(b.exposant),
-                brume_lobe: b.lobe.extend(0.0),
+                brume_base: base.extend(b.exposant),
+                brume_lobe: (b.lobe * (1.0 - blanc)).extend(0.0),
             };
         }
     }
@@ -308,7 +353,7 @@ fn update_sky(
     let mut brume = atmo::horizon(soleil, alt);
     brume.base = (brume.base * k).max(plancher_h);
     brume.lobe *= k;
-    *sky = SkyColors { zenith: lin(z), horizon: lin(h), ground_haze: lin(h * 0.85), brume };
+    *sky = SkyColors { zenith: lin(z), horizon: lin(h), ground_haze: lin(h * 0.85), brume, blanc: sky.blanc };
     // Ciel couvert : le bleu tourne au gris, plus sombre au zénith qu'à l'horizon.
     if voile > 0.0 {
         let gris = |v: Vec3, f: f32| {
@@ -580,6 +625,12 @@ fn fps_update(diag: Res<DiagnosticsStore>, gfx: Res<Graphics>, mut q: Query<(&mu
 #[cfg(test)]
 mod tests_qualite {
     use super::*;
+
+    #[test]
+    fn oeil_plus_ouvert_en_cabine_et_la_nuit() {
+        assert!(ev_cible(true, 0.0) < ev_cible(false, 0.0));
+        assert!(ev_cible(false, 1.0) < ev_cible(false, 0.0));
+    }
 
     #[test]
     fn baisse_d_un_cran_sous_25_images() {

@@ -48,6 +48,8 @@ pub enum AppState {
     Planner,
     Carnet,
     Options,
+    /// Espace instructeur : situations et missions en fichiers — voir `espace_instructeur.rs`.
+    Instructeur,
     /// Cours en salle de classe (scène 3D : élèves assis, instructeur au
     /// tableau, narration) — voir `salle_cours.rs`.
     Cours,
@@ -144,6 +146,7 @@ impl Plugin for PagesPlugin {
             Ok("salle") => AppState::Cours,
             Ok("missions") => AppState::Mission,
             Ok("carnet") => AppState::Carnet,
+            Ok("instructeur") => AppState::Instructeur,
             Ok("parametres") => AppState::Options,
             Ok("libre") => AppState::Selection,
             Ok("debrief") => AppState::Debrief,

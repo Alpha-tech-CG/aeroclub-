@@ -87,6 +87,8 @@ mod demo;
 mod metar;
 mod atis;
 mod missions_fichier;
+mod espace_instructeur;
+mod reveil;
 mod situation;
 mod alarmes;
 mod voix_radio;
@@ -215,6 +217,8 @@ fn main() {
         .add_plugins(ressenti::RessentiPlugin)
         .add_plugins(demo::DemoPlugin)
         .add_plugins(metar::MetarPlugin)
+        .add_plugins(espace_instructeur::EspaceInstructeurPlugin)
+        .add_plugins(reveil::ReveilPlugin)
         .add_plugins(commandes::CommandesPlugin)
         .add_plugins(prevol::PrevolPlugin)
         .add_plugins(carburant::CarburantPlugin)

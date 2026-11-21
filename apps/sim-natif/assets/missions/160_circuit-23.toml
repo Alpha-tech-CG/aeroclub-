@@ -1,0 +1,52 @@
+# Vol encadré « Tour de piste en 23 » — format : assets/missions/LISEZMOI.md
+
+id = "circuit-23"
+ordre = 160
+phase = "Circuit"
+titre = "Tour de piste en 23 (vent de sud-ouest)"
+avion_code = "C172"
+avion_nom = "Diam's PI 01"
+briefing = "Le vent souffle du sud-ouest : la Tour a mis la piste 23 en service. Tout le circuit est retourné : décollage au cap 230°, virage à gauche, vent arrière au cap 050° à 2 000 ft, de l'autre côté de la piste, puis base et finale face au vent. Écoute l'ATIS, annonce l'information au premier contact, et pose-toi en douceur dans la zone de toucher de la 23. Pas d'ILS sur cette piste : l'approche se fait à vue, aidé du PAPI à gauche de la piste."
+theorie = "L'aérodrome et le circuit de piste"
+cours = [
+    "pil-atterrissage",
+    "pil-aerodrome",
+]
+recompense_xp = 500
+recompense_credits = 300
+vent = { depuis = 230.0, kt = 10.0 }
+piste = "23"
+
+[[objectif]]
+libelle = "Décoller face au vent (piste 23)"
+type = "decoller"
+
+[[objectif]]
+libelle = "Monter à 2 000 ft (circuit)"
+type = "altitude"
+ft = 2000.0
+
+[[objectif]]
+libelle = "Vent arrière : prendre le cap 050° (± 20°)"
+type = "cap"
+deg = 50.0
+tol = 20.0
+
+[[objectif]]
+libelle = "Vent arrière en palier à 2 000 ft (± 100 ft), 20 s"
+type = "palier"
+alt = 2000.0
+tol = 100.0
+s = 20.0
+
+[[objectif]]
+libelle = "Finale 23 stabilisée à 70 kt (± 8 kt) pendant 20 s"
+type = "descente"
+kt = 70.0
+tol = 8.0
+s = 20.0
+
+[[objectif]]
+libelle = "Se poser en douceur (< 350 ft/min)"
+type = "poser"
+taux_max = 350.0

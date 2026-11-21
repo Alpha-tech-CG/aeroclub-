@@ -25,6 +25,7 @@ signalée dans le journal du jeu, et la mission est ignorée.
 | `depart_finale = { distance_m = 9000, hauteur_m = 470, kt = 90 }` | facultatif : départ en finale 05 |
 | `depart_parking = true` | facultatif : départ au parking de l'aéroclub |
 | `panne_a = 2` | facultatif : panne moteur au début de l'exercice n° 2 (0 = le premier) |
+| `piste = "23"` | facultatif : piste en service pendant le vol ("05" par défaut ; pas d'exercice `ils` en 23) |
 
 ## Exercices (`[[objectif]]`, dans l'ordre)
 

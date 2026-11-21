@@ -105,6 +105,10 @@ impl Situation {
             sim.avionics_on = true;
         }
         sim.ice = self.givre.clamp(0.0, 1.0);
+        // La batterie et l'avionique restent sous tension (même moteur arrêté :
+        // une panne moteur ne coupe pas la radio).
+        sim.master_on = true;
+        sim.avionics_on = true;
         sim.qnh_actual = self.qnh_reel;
         sim.qnh_set = self.qnh_affiche;
         input.throttle = self.gaz.clamp(0.0, 1.0);
@@ -188,9 +192,17 @@ fn au_demarrage(
     mut ins: ResMut<Instructeur>,
     mut annonce: ResMut<Annonce>,
     mut prevol: ResMut<crate::prevol::Prevol>,
+    mut demandee: ResMut<crate::espace_instructeur::SituationDemandee>,
 ) {
-    let Ok(chemin) = std::env::var("ACADEMIE_SITUATION") else { return };
-    match Situation::lire(Path::new(&chemin)) {
+    // Situation choisie dans l'espace instructeur, sinon `ACADEMIE_SITUATION`.
+    let chemin = match demandee.0.take() {
+        Some(c) => c,
+        None => match std::env::var("ACADEMIE_SITUATION") {
+            Ok(c) => PathBuf::from(c),
+            Err(_) => return,
+        },
+    };
+    match Situation::lire(&chemin) {
         Ok(s) => charger(&s, &mut sim, &mut input, &mut clock, &mut meteo, &mut ins, &mut annonce, &mut prevol),
         Err(e) => {
             warn!("situation illisible : {e}");

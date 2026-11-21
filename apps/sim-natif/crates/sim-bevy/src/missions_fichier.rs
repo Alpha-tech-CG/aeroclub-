@@ -134,6 +134,9 @@ pub(crate) struct MissionFichier {
     pub(crate) panne_a: Option<usize>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) depart_parking: bool,
+    /// Piste en service pendant le vol : "05" (défaut) ou "23".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) piste: Option<String>,
     #[serde(rename = "objectif")]
     pub(crate) objectifs: Vec<ObjectifFichier>,
 }
@@ -216,6 +219,14 @@ impl MissionFichier {
         if !matches!(self.objectifs.last().map(|o| &o.exercice), Some(ExerciceFichier::Poser { .. })) {
             return Err("le dernier objectif doit être un poser (type = \"poser\")".into());
         }
+        let piste = match self.piste.as_deref() {
+            None | Some("05") => crate::aerodrome::Piste::P05,
+            Some("23") => crate::aerodrome::Piste::P23,
+            Some(p) => return Err(format!("piste « {p} » inconnue (\"05\" ou \"23\")")),
+        };
+        if piste == crate::aerodrome::Piste::P23 && self.objectifs.iter().any(|o| matches!(o.exercice, ExerciceFichier::Ils { .. })) {
+            return Err("l'exercice ILS n'existe que sur la piste 05".into());
+        }
         if self.panne_a.is_some_and(|i| i >= self.objectifs.len()) {
             return Err(format!("panne_a = {} : il n'y a que {} objectifs", self.panne_a.unwrap_or(0), self.objectifs.len()));
         }
@@ -240,6 +251,7 @@ impl MissionFichier {
             depart_finale: self.depart_finale.map(|f| (f.distance_m, f.hauteur_m, f.kt)),
             panne_a: self.panne_a,
             depart_parking: self.depart_parking,
+            piste,
         })
     }
 
@@ -262,6 +274,7 @@ impl MissionFichier {
             depart_finale: m.depart_finale.map(|(distance_m, hauteur_m, kt)| FinaleFichier { distance_m, hauteur_m, kt }),
             panne_a: m.panne_a,
             depart_parking: m.depart_parking,
+            piste: (m.piste != crate::aerodrome::Piste::P05).then(|| m.piste.numero().to_string()),
             objectifs: m.objectives.iter().map(|o| ObjectifFichier { libelle: o.label.clone(), exercice: ExerciceFichier::depuis_jeu(o.kind) }).collect(),
         }
     }
@@ -306,6 +319,16 @@ taux_max = 400
         // Clairance mal écrite, faute de frappe dans une clé, mission sans poser.
         assert!(lire(&base.replace("\"decollage\"", "\"decolage\"")).unwrap().vers_jeu().err().unwrap().contains("decolage"));
         assert!(lire(&base.replace("recompense_xp", "recompence_xp")).is_err());
+        // Piste : 23 acceptée, ILS refusé en 23, piste inconnue refusée.
+        let p23 = base.replace("recompense_xp = 10", "recompense_xp = 10
+piste = \"23\"");
+        assert_eq!(lire(&p23).unwrap().vers_jeu().unwrap().piste, crate::aerodrome::Piste::P23);
+        let ils = p23.replace("type = \"radio\"
+clairances = [\"roulage\", \"decollage\"]", "type = \"ils\"
+s = 10");
+        assert!(lire(&ils).unwrap().vers_jeu().err().unwrap().contains("ILS"));
+        assert!(lire(&base.replace("recompense_xp = 10", "recompense_xp = 10
+piste = \"18\"")).unwrap().vers_jeu().is_err());
         assert!(lire(&base.replace("type = \"poser\"
 taux_max = 400", "type = \"decoller\"")).unwrap().vers_jeu().is_err());
     }

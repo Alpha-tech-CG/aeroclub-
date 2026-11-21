@@ -278,13 +278,21 @@ pub(crate) fn setup_pietons(
         .spawn((Groupe { centre: ac, rayon: ar }, Transform::default(), Visibility::Hidden, Name::new("Véhicules de piste")))
         .id();
     commands.entity(racine).add_child(g);
+    let pieces = PiecesVehicule {
+        cube: cube.clone(),
+        roue: meshes.add(Cylinder::new(0.5, 1.0)),
+        cuve: meshes.add(Capsule3d::new(0.5, 1.0).mesh().longitudes(16).latitudes(8)),
+        jaune: jaune.clone(),
+        blanc: blanc.clone(),
+        pneu: pneu.clone(),
+        alu: alu.clone(),
+        vitre: materials.add(StandardMaterial { base_color: Color::srgb(0.05, 0.08, 0.10), perceptual_roughness: 0.1, reflectance: 0.6, ..default() }),
+        rouge: mat(&mut materials, [0.75, 0.08, 0.06], 0.5),
+        noir: mat(&mut materials, [0.06, 0.06, 0.07], 0.6),
+        gyro: materials.add(StandardMaterial { base_color: Color::srgb(1.0, 0.55, 0.05), emissive: LinearRgba::rgb(6.0, 2.5, 0.2), ..default() }),
+        baches: baches.clone(),
+    };
     for k in 0..10 {
-        let (corps, taille) = match k % 4 {
-            0 => (jaune.clone(), Vec3::new(1.6, 1.2, 2.8)),   // tracteur à bagages
-            1 => (blanc.clone(), Vec3::new(2.4, 2.6, 7.5)),   // citerne
-            2 => (jaune.clone(), Vec3::new(1.8, 1.4, 4.2)),   // follow-me
-            _ => (alu.clone(), Vec3::new(1.4, 0.6, 3.0)),     // chariot
-        };
         let pos = al.dans(&aire_trafic);
         let cible = al.dans(&aire_trafic);
         let e = commands
@@ -293,14 +301,125 @@ pub(crate) fn setup_pietons(
                 Transform::from_translation(sol(pos)),
                 Visibility::Inherited,
             ))
-            .with_children(|p| {
-                p.spawn((Mesh3d(cube.clone()), MeshMaterial3d(pneu.clone()), b(Vec3::new(0.0, 0.25, 0.0), Vec3::new(taille.x - 0.1, 0.5, taille.z - 0.4)), NotShadowCaster));
-                p.spawn((Mesh3d(cube.clone()), MeshMaterial3d(corps), b(Vec3::new(0.0, 0.4 + taille.y / 2.0, 0.0), taille), NotShadowCaster));
-            })
+            .with_children(|p| vehicule(p, k % 4, &pieces))
             .id();
         commands.entity(g).add_child(e);
     }
     info!("piétons : {} marchés, aérogare et aire de trafic", marches.marches.len());
+}
+
+/// Maillages et matériaux partagés des véhicules de piste.
+struct PiecesVehicule {
+    cube: Handle<Mesh>,
+    roue: Handle<Mesh>,
+    cuve: Handle<Mesh>,
+    jaune: Handle<StandardMaterial>,
+    blanc: Handle<StandardMaterial>,
+    pneu: Handle<StandardMaterial>,
+    alu: Handle<StandardMaterial>,
+    vitre: Handle<StandardMaterial>,
+    rouge: Handle<StandardMaterial>,
+    noir: Handle<StandardMaterial>,
+    gyro: Handle<StandardMaterial>,
+    baches: Vec<Handle<StandardMaterial>>,
+}
+
+/// Véhicule de piste assemblé (avant vers -Z, comme `look_to`) :
+/// 0 tracteur à bagages, 1 camion-citerne, 2 voiture « follow-me », 3 chariot.
+fn vehicule(p: &mut ChildBuilder, genre: usize, v: &PiecesVehicule) {
+    let boite = |p: &mut ChildBuilder, m: &Handle<StandardMaterial>, c: [f32; 3], s: [f32; 3]| {
+        p.spawn((Mesh3d(v.cube.clone()), MeshMaterial3d(m.clone()), Transform::from_translation(Vec3::from(c)).with_scale(Vec3::from(s)), NotShadowCaster));
+    };
+    // Roue : cylindre couché (axe X), rayon r, largeur w.
+    let roue = |p: &mut ChildBuilder, x: f32, z: f32, r: f32, w: f32| {
+        p.spawn((
+            Mesh3d(v.roue.clone()),
+            MeshMaterial3d(v.pneu.clone()),
+            Transform::from_xyz(x, r, z).with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)).with_scale(Vec3::new(2.0 * r, w, 2.0 * r)),
+            NotShadowCaster,
+        ));
+    };
+    let gyro = |p: &mut ChildBuilder, c: [f32; 3]| {
+        p.spawn((Mesh3d(v.cube.clone()), MeshMaterial3d(v.gyro.clone()), Transform::from_translation(Vec3::from(c)).with_scale(Vec3::splat(0.18)), NotShadowCaster));
+    };
+    match genre {
+        0 => {
+            // Tracteur à bagages : châssis bas, capot avant, siège ouvert,
+            // arceau et toit, crochet d'attelage.
+            boite(p, &v.noir, [0.0, 0.45, 0.0], [1.3, 0.25, 2.6]);
+            boite(p, &v.jaune, [0.0, 0.85, -0.75], [1.3, 0.55, 1.0]);
+            boite(p, &v.noir, [0.0, 0.75, 0.45], [0.6, 0.1, 0.5]); // siège
+            boite(p, &v.noir, [0.0, 1.0, 0.68], [0.6, 0.5, 0.1]); // dossier
+            boite(p, &v.noir, [0.0, 1.2, -0.15], [0.05, 0.4, 0.05]); // colonne de direction
+            for x in [-0.6, 0.6] {
+                boite(p, &v.jaune, [x, 1.45, 0.2], [0.07, 1.4, 0.07]);
+            }
+            boite(p, &v.jaune, [0.0, 2.15, 0.2], [1.27, 0.06, 1.3]); // toit
+            boite(p, &v.alu, [0.0, 0.45, 1.45], [0.2, 0.12, 0.4]); // attelage
+            gyro(p, [0.0, 2.27, 0.2]);
+            for (x, z) in [(-0.62, -0.85), (0.62, -0.85), (-0.62, 0.85), (0.62, 0.85)] {
+                roue(p, x, z, 0.32, 0.25);
+            }
+        }
+        1 => {
+            // Camion-citerne : cabine avancée, cuve cylindrique, enrouleur.
+            boite(p, &v.noir, [0.0, 0.7, 0.0], [2.0, 0.3, 7.2]);
+            boite(p, &v.blanc, [0.0, 1.65, -2.9], [2.3, 1.7, 1.6]); // cabine
+            boite(p, &v.vitre, [0.0, 2.0, -3.71], [2.1, 0.8, 0.04]); // pare-brise
+            for x in [-1.16, 1.16] {
+                boite(p, &v.vitre, [x, 2.0, -3.0], [0.04, 0.7, 1.0]);
+            }
+            boite(p, &v.rouge, [0.0, 1.0, -3.72], [2.3, 0.25, 0.05]); // pare-chocs
+            // Capsule : axe Y couché le long de Z ; longueur = 2,6 × (1 + 2 × 0,5).
+            p.spawn((
+                Mesh3d(v.cuve.clone()),
+                MeshMaterial3d(v.blanc.clone()),
+                Transform::from_xyz(0.0, 1.95, 0.75).with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)).with_scale(Vec3::new(2.1, 2.3, 2.0)),
+                NotShadowCaster,
+            ));
+            boite(p, &v.rouge, [0.0, 1.95, 0.75], [2.14, 0.25, 4.0]); // bande
+            boite(p, &v.alu, [0.0, 3.0, 0.75], [0.5, 0.15, 3.6]); // passerelle
+            boite(p, &v.alu, [0.0, 1.3, 3.4], [1.6, 0.9, 0.3]); // enrouleur arrière
+            gyro(p, [0.0, 2.6, -2.9]);
+            for z in [-2.6, 1.6, 2.8] {
+                for x in [-1.0, 1.0] {
+                    roue(p, x, z, 0.5, 0.4);
+                }
+            }
+        }
+        2 => {
+            // Voiture « follow-me » : caisse, habitacle vitré, panneau en
+            // damier sur le toit et rampe de gyrophares.
+            boite(p, &v.jaune, [0.0, 0.7, 0.0], [1.8, 0.65, 4.2]);
+            boite(p, &v.vitre, [0.0, 1.3, 0.25], [1.65, 0.55, 2.2]);
+            boite(p, &v.jaune, [0.0, 1.6, 0.3], [1.66, 0.06, 1.9]); // pavillon
+            for k in 0..4 {
+                let m = if k % 2 == 0 { &v.noir } else { &v.jaune };
+                boite(p, m, [0.0, 1.95, -0.45 + k as f32 * 0.3], [1.4, 0.55, 0.3]);
+            }
+            for x in [-0.5, 0.0, 0.5] {
+                gyro(p, [x, 1.72, 0.9]);
+            }
+            for (x, z) in [(-0.85, -1.35), (0.85, -1.35), (-0.85, 1.35), (0.85, 1.35)] {
+                roue(p, x, z, 0.33, 0.22);
+            }
+        }
+        _ => {
+            // Chariot à bagages : plateau, ridelles, timon, bagages bâchés.
+            boite(p, &v.alu, [0.0, 0.55, 0.0], [1.4, 0.08, 2.8]);
+            for x in [-0.68, 0.68] {
+                boite(p, &v.alu, [x, 0.8, 0.0], [0.04, 0.45, 2.8]);
+            }
+            boite(p, &v.alu, [0.0, 0.45, -1.8], [0.08, 0.06, 0.9]); // timon
+            for (i, z) in [-0.9f32, 0.0, 0.9].into_iter().enumerate() {
+                let m = &v.baches[i % v.baches.len()];
+                boite(p, m, [0.0, 0.9, z], [1.2, 0.6 - 0.12 * i as f32, 0.8]);
+            }
+            for (x, z) in [(-0.55, -1.05), (0.55, -1.05), (-0.55, 1.05), (0.55, 1.05)] {
+                roue(p, x, z, 0.22, 0.15);
+            }
+        }
+    }
 }
 
 /// Déplace piétons et véhicules de service (marche, pauses, nouvelle cible).

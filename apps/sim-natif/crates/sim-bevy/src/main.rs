@@ -77,6 +77,8 @@ mod gps;
 mod marque;
 mod meteo;
 mod atmosphere;
+mod peinture;
+mod pluie_vitre;
 mod situation;
 mod alarmes;
 mod voix_radio;
@@ -197,6 +199,8 @@ fn main() {
         // Ciel, brume, HDR, ombres, préréglages graphiques, compteur F3.
         .add_plugins(sol_detail::SolDetailPlugin)
         .add_plugins(atmosphere::AtmospherePlugin)
+        .add_plugins(peinture::PeinturePlugin)
+        .add_plugins(pluie_vitre::PluieVitrePlugin)
         .add_plugins(commandes::CommandesPlugin)
         .add_plugins(prevol::PrevolPlugin)
         .add_plugins(carburant::CarburantPlugin)

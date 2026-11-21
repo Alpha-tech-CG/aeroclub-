@@ -199,6 +199,114 @@ pub(crate) fn corrections(e: &Etat) -> Vec<Correction> {
     v
 }
 
+// ---------------------------------------------------------------------------
+// Bravos : ce qui est bien fait se dit aussi (pédagogie positive).
+// ---------------------------------------------------------------------------
+/// Bonne pratique tenue assez longtemps pour être saluée (une fois par vol).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum Bravo {
+    /// Montée à 70–80 kt, ailes à plat, 20 s.
+    MonteeStable,
+    /// Palier tenu à ±60 ft, 30 s.
+    PalierTenu,
+    /// Virage propre : 15–30° d'inclinaison sans perdre d'altitude, 10 s.
+    ViragePropre,
+    /// Finale stabilisée sous 800 ft : 60–75 kt, 300–900 ft/min, ailes à plat, 15 s.
+    FinaleStabilisee,
+}
+
+impl Bravo {
+    const TOUS: [Bravo; 4] = [Bravo::MonteeStable, Bravo::PalierTenu, Bravo::ViragePropre, Bravo::FinaleStabilisee];
+
+    /// Durée (s) pendant laquelle la condition doit tenir.
+    fn duree(self) -> f32 {
+        match self {
+            Bravo::MonteeStable => 20.0,
+            Bravo::PalierTenu => 30.0,
+            Bravo::ViragePropre => 10.0,
+            Bravo::FinaleStabilisee => 15.0,
+        }
+    }
+
+    /// Condition tenue à cet instant (`palier_ft` : altitude de référence du palier).
+    fn tenu(self, e: &Etat, palier_ft: f32) -> bool {
+        if e.au_sol {
+            return false;
+        }
+        match self {
+            Bravo::MonteeStable => e.hauteur_ft > 200.0 && e.vario_fpm > 200.0 && (70.0..=80.0).contains(&e.kt) && e.inclinaison.abs() < 6.0,
+            Bravo::PalierTenu => e.hauteur_ft > 700.0 && (e.hauteur_ft - palier_ft).abs() < 60.0 && e.vario_fpm.abs() < 250.0,
+            Bravo::ViragePropre => e.hauteur_ft > 500.0 && (15.0..=30.0).contains(&e.inclinaison.abs()) && e.vario_fpm.abs() < 250.0,
+            Bravo::FinaleStabilisee => {
+                e.hauteur_ft < 800.0 && e.hauteur_ft > 100.0 && (60.0..=75.0).contains(&e.kt) && (-900.0..=-300.0).contains(&e.vario_fpm) && e.inclinaison.abs() < 8.0
+            }
+        }
+    }
+
+    /// Ce que dit l'instructeur sur le moment.
+    pub(crate) fn texte(self) -> &'static str {
+        match self {
+            Bravo::MonteeStable => "Belle montée, bien stable. Continue comme ça.",
+            Bravo::PalierTenu => "Ton palier est impeccable, l'altitude ne bouge pas. Bravo.",
+            Bravo::ViragePropre => "Joli virage : inclinaison constante, altitude tenue.",
+            Bravo::FinaleStabilisee => "Finale stabilisée, c'est exactement ce qu'on cherche. Garde ce plan.",
+        }
+    }
+
+    /// Point fort affiché au débriefing.
+    pub(crate) fn point_fort(self) -> &'static str {
+        match self {
+            Bravo::MonteeStable => "montée stable à la bonne vitesse",
+            Bravo::PalierTenu => "palier tenu à moins de 60 ft",
+            Bravo::ViragePropre => "virage coordonné à altitude constante",
+            Bravo::FinaleStabilisee => "finale stabilisée (vitesse et plan)",
+        }
+    }
+}
+
+/// Phrases pour rassurer quand les erreurs s'enchaînent : un élève stressé
+/// pilote moins bien, on l'aide à souffler plutôt que d'en rajouter.
+const APAISEMENTS: [&str; 3] = [
+    "On respire. Tu n'es pas seul, je suis là. Une chose à la fois : d'abord la vitesse.",
+    "Pas de panique, ça arrive à tout le monde. Relâche les épaules, ailes à plat, et on reprend.",
+    "C'est en se trompant qu'on apprend. Lâche un peu le manche, l'avion vole tout seul.",
+];
+
+/// Le mot de l'instructeur au débriefing : d'abord ce qui va, puis UNE chose
+/// à travailler (la plus fréquente), puis un encouragement adapté à la note.
+/// `prenom` vide : on ne nomme pas l'élève.
+pub(crate) fn mot_instructeur(prenom: &str, note: u32, sink_fpm: f32, points_forts: &[String], observations: &[(String, u32)]) -> String {
+    let salut = if prenom.is_empty() { String::new() } else { format!("{prenom}, ") };
+    let mut mot = match note {
+        90.. => format!("{salut}c'était un très beau vol."),
+        75..=89 => format!("{salut}bon vol, sérieux et propre."),
+        60..=74 => format!("{salut}vol correct : les bases sont là."),
+        40..=59 => format!("{salut}ce vol n'était pas facile, et tu l'as mené jusqu'au bout."),
+        _ => format!("{salut}vol difficile aujourd'hui. Ce n'est pas grave : c'est pour ça qu'on s'entraîne."),
+    };
+    match points_forts.first() {
+        Some(p) if points_forts.len() > 1 => mot += &format!(" J'ai beaucoup aimé : {p}, et pas seulement."),
+        Some(p) => mot += &format!(" Ce que je retiens de bien : {p}. Garde cette sensation."),
+        None => {}
+    }
+    if sink_fpm < 150.0 {
+        mot += " Et ce poser, tout en douceur : bravo.";
+    } else if sink_fpm > 500.0 {
+        mot += " Le toucher était dur : la prochaine fois, réduis plus tôt et prends le temps de l'arrondi.";
+    }
+    match observations.first() {
+        Some((o, n)) if *n > 1 => mot += &format!(" Une seule chose à travailler : {o}, revenu {n} fois. On s'y attaque au prochain vol."),
+        Some((o, _)) => mot += &format!(" À surveiller : {o}."),
+        None => mot += " Aucune correction de ma part : tu as été autonome.",
+    }
+    mot += match note {
+        75.. => " Tu progresses vite, continue.",
+        40..=74 => " Refais-le à tête reposée, tu vas voir la différence.",
+        _ => " Prends une pause, relis la leçon, et on recommence ensemble.",
+    };
+    mot
+}
+
 /// Note par lettre (§6.3) à partir de la note sur 100.
 pub(crate) fn lettre(note: u32) -> (&'static str, &'static str) {
     match note {
@@ -239,6 +347,16 @@ pub(crate) struct Instructeur {
     actif_avant: bool,
     voix: Option<Mutex<std::process::ChildStdin>>,
     voix_essayee: bool,
+    /// Bonnes pratiques saluées pendant le vol (lues par le débriefing).
+    pub(crate) bravos: Vec<Bravo>,
+    /// Depuis combien de temps (s) chaque bravo est tenu.
+    tenue: HashMap<Bravo, f32>,
+    /// Altitude de référence du palier en cours (ft).
+    palier_ft: f32,
+    /// Heures des dernières corrections (pour sentir le stress).
+    corrections_recentes: Vec<f32>,
+    dernier_apaisement: f32,
+    n_apaisements: usize,
 }
 
 impl Instructeur {
@@ -251,6 +369,13 @@ impl Instructeur {
     /// Annonce d'un vol encadré (exercice suivant, panne simulée…).
     pub(crate) fn annoncer(&mut self, texte: &str) {
         self.dire(texte, false);
+    }
+
+    /// Consigne d'un exercice préparé (situation chargée) : reste affichée
+    /// assez longtemps pour être lue tranquillement, même pendant le chargement.
+    pub(crate) fn consigne_exercice(&mut self, texte: &str) {
+        self.dire(texte, false);
+        self.reste = 25.0;
     }
 
     fn dire(&mut self, texte: &str, alerte: bool) {
@@ -343,11 +468,42 @@ fn suivre_vol(
         if !recente {
             ins.derniere.insert(c, horloge);
             *ins.observations.entry(c).or_insert(0) += 1;
+            ins.corrections_recentes.push(horloge);
             ins.dire(c.texte(), true);
             return;
         }
     }
+    // Trois corrections en moins d'une minute : l'élève est dépassé. Avant
+    // de le corriger encore, on le rassure (sans pénalité).
+    ins.corrections_recentes.retain(|&t| horloge - t < 60.0);
+    if ins.corrections_recentes.len() >= 3 && horloge - ins.dernier_apaisement > 90.0 && ins.depuis_dernier > 2.5 && corrections(&e).is_empty() {
+        let phrase = APAISEMENTS[ins.n_apaisements % APAISEMENTS.len()];
+        ins.n_apaisements += 1;
+        ins.dernier_apaisement = horloge;
+        ins.corrections_recentes.clear();
+        ins.dire(phrase, false);
+        return;
+    }
+    // Bravos : une bonne pratique tenue assez longtemps est saluée une fois.
+    if (e.hauteur_ft - ins.palier_ft).abs() > 60.0 || e.vario_fpm.abs() > 250.0 {
+        ins.palier_ft = e.hauteur_ft;
+    }
+    let palier = ins.palier_ft;
+    let mut a_dire = None;
+    for b in Bravo::TOUS {
+        let deja = ins.bravos.contains(&b);
+        let t = ins.tenue.entry(b).or_insert(0.0);
+        *t = if b.tenu(&e, palier) { *t + dt } else { 0.0 };
+        if *t >= b.duree() && !deja && a_dire.is_none() {
+            a_dire = Some(b);
+        }
+    }
     if ins.depuis_dernier < ENTRE_MESSAGES_S {
+        return;
+    }
+    if let Some(b) = a_dire {
+        ins.bravos.push(b);
+        ins.dire(b.texte(), false);
         return;
     }
     if let Some((id, texte)) = consigne(&e, &ins.dites) {
@@ -460,6 +616,28 @@ mod tests {
         assert_eq!(corrections(&Etat { hauteur_ft: 200.0, vario_fpm: -1200.0, ..base }), vec![Correction::TauxDeChute]);
         // Au sol : jamais de correction de vol.
         assert!(corrections(&Etat { au_sol: true, kt: 20.0, ..base }).is_empty());
+    }
+
+    #[test]
+    fn mot_de_l_instructeur_humain() {
+        let forts = vec!["finale stabilisée (vitesse et plan)".to_string()];
+        let obs = vec![("inclinaison excessive".to_string(), 3)];
+        let m = mot_instructeur("Grâce", 82, 120.0, &forts, &obs);
+        assert!(m.starts_with("Grâce, bon vol"), "{m}");
+        assert!(m.contains("finale stabilisée") && m.contains("douceur") && m.contains("inclinaison excessive, revenu 3 fois"));
+        // Vol raté : jamais humiliant, toujours une suite.
+        let m = mot_instructeur("", 30, 700.0, &[], &[]);
+        assert!(m.starts_with("vol difficile") && m.contains("on recommence ensemble"));
+    }
+
+    #[test]
+    fn bravo_palier_et_finale() {
+        let palier = Etat { hauteur_ft: 1000.0, kt: 95.0, vario_fpm: 50.0, ..Etat::default() };
+        assert!(Bravo::PalierTenu.tenu(&palier, 1020.0));
+        assert!(!Bravo::PalierTenu.tenu(&palier, 1200.0));
+        let finale = Etat { hauteur_ft: 400.0, kt: 66.0, vario_fpm: -550.0, ..Etat::default() };
+        assert!(Bravo::FinaleStabilisee.tenu(&finale, 0.0));
+        assert!(!Bravo::FinaleStabilisee.tenu(&Etat { kt: 85.0, ..finale }, 0.0));
     }
 
     #[test]

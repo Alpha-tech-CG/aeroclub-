@@ -1,0 +1,20 @@
+# Exemple d'exercice préparé par un instructeur (format : crates/sim-bevy/src/situation.rs).
+# Lancer : ACADEMIE_SITUATION=assets/situations/panne_vent_arriere.toml ; en vol, F10 enregistre, F11 reprend.
+
+titre = "Exercice : panne moteur en vent arrière"
+consigne = "Panne moteur ! Garde soixante-cinq nœuds, choisis ton champ, et pose-toi face au vent. Je suis là."
+heure = 15.0
+meteo = "Beau temps"
+position = [-2500.0, -1500.0, -650.0]
+vitesse = [32.14, 38.30, 0.0]
+orientation = [0, 0, 0.42262, 0.90631]
+rotation = [0.0, 0.0, 0.0]
+carburant_l = [60.0, 60.0]
+moteur = 0.0
+moteur_tourne = false
+givre = 0.0
+qnh_reel = 1013.25
+qnh_affiche = 1013.25
+gaz = 0.0
+volets = 0.0
+frein_parking = false

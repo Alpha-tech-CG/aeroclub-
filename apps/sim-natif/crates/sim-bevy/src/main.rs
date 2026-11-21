@@ -76,6 +76,7 @@ mod rejeu;
 mod gps;
 mod marque;
 mod meteo;
+mod situation;
 mod alarmes;
 mod voix_radio;
 mod voix;
@@ -205,6 +206,7 @@ fn main() {
         .add_plugins(gps::GpsPlugin)
         .add_plugins(marque::MarquePlugin)
         .add_plugins(meteo::MeteoPlugin)
+        .add_plugins(situation::SituationPlugin)
         .add_plugins(alarmes::AlarmesPlugin)
         .add_plugins(voix_radio::VoixRadioPlugin)
         .add_plugins(voix::VoixPlugin)

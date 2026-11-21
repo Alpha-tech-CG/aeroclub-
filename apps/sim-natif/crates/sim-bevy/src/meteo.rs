@@ -147,6 +147,40 @@ pub(crate) fn temperature_sol_c(heure: f32, ciel: Ciel) -> f32 {
     moyenne + (x - 0.5) * (t_max - t_min) * amortie
 }
 
+/// Humidité relative (0..1) : air saturé à l'aube (rosée, brumes), plus sec
+/// l'après-midi quand il fait chaud, très humide sous la pluie.
+pub(crate) fn humidite(heure: f32, ciel: Ciel) -> f32 {
+    let t = temperature_sol_c(heure, Ciel::Beau);
+    // ≈ 95 % à 22 °C, ≈ 60 % à 31 °C.
+    let base = 0.95 - (t - 22.0) / 9.0 * 0.35;
+    let plus = match ciel {
+        Ciel::Beau => 0.0,
+        Ciel::Nuageux => 0.08,
+        Ciel::Brume => 0.12,
+        Ciel::Orageux | Ciel::Brouillard => 0.3,
+    };
+    (base + plus).clamp(0.3, 1.0)
+}
+
+/// Intensité des thermiques (0..1) : le soleil chauffe le sol de 9 h à 17 h
+/// (maximum vers 14 h), les bulles d'air chaud montent jusqu'à la base des
+/// cumulus. Rien par ciel couvert, brume épaisse ou la nuit ; rien non plus
+/// au-dessus des nuages (on y vole « dans l'huile »).
+pub(crate) fn thermiques(heure: f32, ciel: Ciel, hauteur_sol_m: f32) -> f32 {
+    let soleil = if (9.0..17.0).contains(&heure) { ((heure - 9.0) / 8.0 * std::f32::consts::PI).sin().powf(0.7) } else { 0.0 };
+    let ciel_f = match ciel {
+        Ciel::Beau => 1.0,
+        Ciel::Nuageux => 0.6,
+        Ciel::Brume => 0.25,
+        Ciel::Orageux | Ciel::Brouillard => 0.0,
+    };
+    let base = ciel.reglages().base_m;
+    // Faible au ras du sol (les bulles se forment), pleine dès 150 m, nulle
+    // 200 m au-dessus de la base.
+    let profil = (hauteur_sol_m / 150.0).clamp(0.2, 1.0) * (1.0 - ((hauteur_sol_m - base) / 200.0).clamp(0.0, 1.0));
+    0.8 * soleil * ciel_f * profil
+}
+
 /// Écart ISA (°C) du jour au terrain.
 pub(crate) fn ecart_isa_c(heure: f32, ciel: Ciel) -> f32 {
     temperature_sol_c(heure, ciel) - fdm::isa_temperature_c(FIELD_ELEV_M)
@@ -640,6 +674,9 @@ fn temperature(clock: Res<crate::world::GameClock>, meteo: Res<Meteo>, sim: Opti
     } else if (actuel - e).abs() > 0.01 {
         sim.0.ecart_isa_c = actuel + (e - actuel).clamp(-0.02, 0.02);
     }
+    sim.0.humidite = humidite(clock.hours, meteo.ciel);
+    let hauteur = sim.0.state.altitude() - FIELD_ELEV_M;
+    sim.0.thermique = if sim.0.telemetry.on_ground { 0.0 } else { thermiques(clock.hours, meteo.ciel, hauteur) };
 }
 
 fn maj_annonce(
@@ -691,6 +728,16 @@ mod tests {
         assert!(temperature_sol_c(14.0, Ciel::Orageux) < t14 - 3.0);
         // Écart ISA positif à Maya-Maya (ISA ≈ 13 °C au terrain).
         assert!(ecart_isa_c(14.0, Ciel::Beau) > 15.0);
+    }
+
+    #[test]
+    fn thermiques_l_apres_midi_sous_les_cumulus() {
+        assert!(thermiques(14.0, Ciel::Beau, 600.0) > 0.6);
+        assert_eq!(thermiques(7.0, Ciel::Beau, 600.0), 0.0);
+        assert_eq!(thermiques(14.0, Ciel::Orageux, 600.0), 0.0);
+        // Au-dessus de la base des cumulus (1 500 m) : air calme.
+        assert_eq!(thermiques(14.0, Ciel::Beau, 1800.0), 0.0);
+        assert!(humidite(6.0, Ciel::Beau) > humidite(14.0, Ciel::Beau) + 0.25);
     }
 
     #[test]

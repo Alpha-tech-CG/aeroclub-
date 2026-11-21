@@ -427,6 +427,31 @@ pub fn air_density_ecart(altitude_m: f32, ecart_isa_c: f32) -> f32 {
     air_density(altitude_m) * t_isa / t_reel
 }
 
+/// Pression ISA (hPa) à une altitude (troposphère).
+pub fn isa_pressure_hpa(altitude_m: f32) -> f32 {
+    QNH_STANDARD * (1.0 - 0.0065 * altitude_m / 288.15).max(0.0).powf(5.2559)
+}
+
+/// Masse volumique de l'air humide : la vapeur d'eau est plus légère que l'air
+/// sec, donc un air moite (Brazzaville, saison des pluies) porte un peu moins.
+/// `humidite` : humidité relative (0..1).
+pub fn air_density_humide(altitude_m: f32, ecart_isa_c: f32, humidite: f32) -> f32 {
+    let t = isa_temperature_c(altitude_m) + ecart_isa_c;
+    // Pression de vapeur saturante (formule de Magnus, hPa).
+    let es = 6.1078 * 10f32.powf(7.5 * t / (t + 237.3));
+    let e = humidite.clamp(0.0, 1.0) * es;
+    let p = isa_pressure_hpa(altitude_m);
+    air_density_ecart(altitude_m, ecart_isa_c) * (1.0 - 0.378 * e / p.max(1.0))
+}
+
+/// Vitesse verticale (m/s, + vers le haut) d'une thermique à l'instant `t` :
+/// ascendances franches et courtes, descendances larges et douces (moyenne
+/// nulle). `intensite` 0..1 (1 ≈ +1,9 m/s au cœur, −0,6 m/s entre deux).
+pub fn thermique(intensite: f32, t: f32) -> f32 {
+    // Moyenne de exp(3(sin x − 1)) ≈ I0(3)·e⁻³ ≈ 0,243.
+    intensite * 2.5 * ((3.0 * ((0.11 * t).sin() + 0.35 * (0.047 * t + 1.3).sin() - 1.0)).exp().min(3.0) - 0.243)
+}
+
 /// Altitude-densité (m) : altitude ISA qui aurait la même masse volumique.
 /// Ce que « ressent » l'avion (performances).
 pub fn density_altitude(altitude_m: f32, ecart_isa_c: f32) -> f32 {
@@ -736,6 +761,11 @@ pub struct Simulation {
     /// Écart de température par rapport à l'atmosphère type (°C) : +15 par
     /// une après-midi de saison chaude à Brazzaville. 0 = atmosphère ISA.
     pub ecart_isa_c: f32,
+    /// Humidité relative de l'air (0..1). 0 = air sec (ISA).
+    pub humidite: f32,
+    /// Intensité des thermiques (0..1) à la position de l'avion : réglée par
+    /// le jeu (heure, soleil, nuages, hauteur sous la base des cumulus).
+    pub thermique: f32,
 }
 
 impl Simulation {
@@ -770,6 +800,8 @@ impl Simulation {
             engine_running: true,
             crank_s: 0.0,
             ecart_isa_c: 0.0,
+            humidite: 0.0,
+            thermique: 0.0,
         }
     }
 
@@ -778,9 +810,10 @@ impl Simulation {
         isa_temperature_c(self.state.altitude()) + self.ecart_isa_c
     }
 
-    /// Altitude-densité (m) à la position de l'avion.
+    /// Altitude-densité (m) à la position de l'avion (température et humidité).
     pub fn density_altitude(&self) -> f32 {
-        density_altitude(self.state.altitude(), self.ecart_isa_c)
+        let rho = air_density_humide(self.state.altitude(), self.ecart_isa_c, self.humidite);
+        (1.0 - (rho / 1.225).powf(1.0 / 4.256)) * 288.15 / 0.0065
     }
 
     /// Règle le calage altimétrique du pilote (hPa, borné à une plage réaliste).
@@ -1105,13 +1138,14 @@ impl Simulation {
         } else {
             Vec3::ZERO
         };
-        let wind = mean_wind + gust;
+        // Thermique : courant vertical (NED : z vers le bas, donc signe −).
+        let wind = mean_wind + gust - Vec3::Z * thermique(self.thermique, t_turb);
 
         // 1) Vitesse-AIR dans le repère avion : (vitesse sol − vent), tournée vers
         //    l'avion. C'est l'air qui crée les forces, pas le déplacement/sol.
         let v_body = st.orientation.inverse() * (st.velocity - wind);
         let v = v_body.length();
-        let rho = air_density_ecart(st.altitude(), self.ecart_isa_c);
+        let rho = air_density_humide(st.altitude(), self.ecart_isa_c, self.humidite);
 
         // 2) Incidence (α) et dérapage (β).
         //    α : angle entre l'axe avant et la vitesse, dans le plan vertical avion.
@@ -1407,6 +1441,28 @@ mod tests {
         let da = density_altitude(320.0, 18.0);
         assert!(da > 850.0 && da < 1050.0, "altitude-densité {da}");
         assert!((density_altitude(500.0, 0.0) - 500.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn air_humide_un_peu_moins_dense() {
+        let sec = air_density_humide(320.0, 18.0, 0.0);
+        let moite = air_density_humide(320.0, 18.0, 0.9);
+        let perte = 1.0 - moite / sec;
+        assert!((0.01..0.03).contains(&perte), "perte {perte}");
+        assert!((isa_pressure_hpa(0.0) - 1013.25).abs() < 0.1);
+        assert!((isa_pressure_hpa(1000.0) - 898.7).abs() < 1.0);
+    }
+
+    #[test]
+    fn thermiques_montent_fort_et_descendent_doux() {
+        let n = 20_000;
+        let v: Vec<f32> = (0..n).map(|i| thermique(1.0, i as f32 * 0.1)).collect();
+        let moy = v.iter().sum::<f32>() / n as f32;
+        let max = v.iter().cloned().fold(f32::MIN, f32::max);
+        let min = v.iter().cloned().fold(f32::MAX, f32::min);
+        assert!(moy.abs() < 0.25, "moyenne {moy}");
+        assert!(max > 1.5 && min > -0.8 && max > -3.0 * min, "max {max} min {min}");
+        assert_eq!(thermique(0.0, 12.0), 0.0);
     }
 
     #[test]

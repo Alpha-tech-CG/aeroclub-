@@ -984,6 +984,8 @@ pub(crate) struct ActiveMission {
     pub(crate) lettre: String,
     pub(crate) observations: Vec<(String, u32)>,
     pub(crate) penalite_instructeur: u32,
+    /// Bonnes pratiques saluées par l'instructeur pendant le vol.
+    pub(crate) points_forts: Vec<String>,
 }
 
 impl ActiveMission {
@@ -1263,6 +1265,7 @@ fn track_mission(
     if on_ground && !am.prev_ground && am.air_secs > 8.0 {
         let sink = (-sim.0.state.vertical_speed() * MS_TO_FPM).max(0.0);
         finalize_mission(&mut am, &mut career, &m, sink, &ins.observations);
+        am.points_forts = ins.bravos.iter().map(|b| b.point_fort().to_string()).collect();
         next.set(AppState::Debrief);
     }
     am.prev_ground = on_ground;

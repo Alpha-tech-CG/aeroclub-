@@ -1607,6 +1607,17 @@ fn page_debrief(c: &mut ChildBuilder, f: &Fonts, d: &Donnees) {
         }
     });
 
+    if !am.points_forts.is_empty() {
+        section(c, f, "POINTS FORTS", |k| {
+            for p in &am.points_forts {
+                ligne(k, |r| {
+                    pill_dot(r, 10.0, GREEN);
+                    text(r, &(p[..1].to_uppercase() + &p[1..]), f.r(16.0), SOFT);
+                });
+            }
+        });
+    }
+
     section(c, f, "OBSERVATIONS DE L'INSTRUCTEUR", |k| {
         if am.observations.is_empty() {
             text(k, "Aucune correction en vol : pilotage propre.", f.r(16.0), GREEN);
@@ -1619,6 +1630,13 @@ fn page_debrief(c: &mut ChildBuilder, f: &Fonts, d: &Donnees) {
             }
             text(k, &format!("Corrections de l'instructeur : −{} points.", am.penalite_instructeur), f.b(15.0), RED);
         }
+    });
+
+    // Le mot de l'instructeur : ce qui va, une chose à travailler, un encouragement.
+    let prenom = if d.session.is_authed() { d.session.username().split_whitespace().next().unwrap_or("").to_string() } else { String::new() };
+    let mot = crate::instructeur::mot_instructeur(&prenom, am.note, am.sink_fpm, &am.points_forts, &am.observations);
+    section(c, f, "LE MOT DE TON INSTRUCTEUR", |k| {
+        text(k, &format!("« {mot} »"), f.r(16.0), WHITE);
     });
 
     section(c, f, "RÉCOMPENSES", |k| {

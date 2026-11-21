@@ -29,12 +29,15 @@ const FAR: f32 = 60_000.0;
 /// Rayon du dôme de ciel (m), sous la distance de vue.
 const SKY_R: f32 = 40_000.0;
 
-/// Préréglage graphique.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// Préréglage graphique (du plus léger au plus beau).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(crate) enum Preset {
     Bas,
     Moyen,
     Haut,
+    /// Carte graphique dédiée : anticrénelage temporel, occlusion haute
+    /// qualité, ombres 4K sur 3 km, détail plus loin.
+    Ultra,
 }
 
 impl Preset {
@@ -43,6 +46,7 @@ impl Preset {
             Preset::Bas => "Bas",
             Preset::Moyen => "Moyen",
             Preset::Haut => "Haut",
+            Preset::Ultra => "Ultra",
         }
     }
     /// Facteur de portée du détail (quartiers 3D, arbres) : sur un GPU intégré,
@@ -54,6 +58,7 @@ impl Preset {
             Preset::Bas => 0.5,
             Preset::Moyen => 0.75,
             Preset::Haut => 1.0,
+            Preset::Ultra => 1.4,
         }
     }
 
@@ -61,7 +66,8 @@ impl Preset {
         match self {
             Preset::Bas => Preset::Moyen,
             Preset::Moyen => Preset::Haut,
-            Preset::Haut => Preset::Bas,
+            Preset::Haut => Preset::Ultra,
+            Preset::Ultra => Preset::Bas,
         }
     }
 }
@@ -111,7 +117,7 @@ pub(crate) struct RenderPlugin;
 
 impl Plugin for RenderPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(FrameTimeDiagnosticsPlugin)
+        app.add_plugins((FrameTimeDiagnosticsPlugin, bevy::core_pipeline::experimental::taa::TemporalAntiAliasPlugin))
             .init_resource::<Graphics>()
             .init_resource::<SkyColors>()
             .add_systems(PostStartup, (preset_selon_gpu, setup_render).chain())
@@ -328,6 +334,16 @@ fn follow_sky(cams: Query<&Transform, (With<ChaseCam>, Without<SkyDome>)>, mut d
     }
 }
 
+/// Préréglage d'après son nom (`bas`, `moyen`, `haut`, `ultra`).
+pub(crate) fn preset_nomme(nom: &str) -> Preset {
+    match nom {
+        "bas" => Preset::Bas,
+        "moyen" => Preset::Moyen,
+        "ultra" => Preset::Ultra,
+        _ => Preset::Haut,
+    }
+}
+
 /// Cadence minimale visée (images/s) : en dessous, le jeu baisse d'un cran.
 const CADENCE_MINI: f32 = 25.0;
 /// Durée de mesure (s) avant de décider, après une chauffe de 8 s (chargements).
@@ -337,6 +353,7 @@ const FENETRE_QUALITE_S: f32 = 10.0;
 pub(crate) fn baisse_qualite(moyenne: f32, preset: Preset) -> Option<Preset> {
     match preset {
         _ if moyenne >= CADENCE_MINI => None,
+        Preset::Ultra => Some(Preset::Haut),
         Preset::Haut => Some(Preset::Moyen),
         Preset::Moyen => Some(Preset::Bas),
         Preset::Bas => None,
@@ -392,16 +409,18 @@ fn qualite_auto(
 /// sur Radeon intégrée, ville de Brazzaville : Bas ≈ 33 i/s, Moyen ≈ 20,
 /// Haut ≈ 18) ; GPU dédié → Haut. Modifiable ensuite dans Options.
 fn preset_selon_gpu(info: Option<Res<bevy::render::renderer::RenderAdapterInfo>>, mut gfx: ResMut<Graphics>) {
-    // `ACADEMIE_GRAPHISMES=bas|moyen|haut` : préréglage de départ imposé (essais).
+    // `ACADEMIE_GRAPHISMES=bas|moyen|haut|ultra` : préréglage de départ imposé (essais).
     if let Ok(p) = std::env::var("ACADEMIE_GRAPHISMES") {
-        gfx.preset = match p.as_str() {
-            "bas" => Preset::Bas,
-            "moyen" => Preset::Moyen,
-            _ => Preset::Haut,
-        };
+        gfx.preset = preset_nomme(&p);
         return;
     }
     let Some(info) = info else { return };
+    // Carte dédiée : Ultra d'emblée (la qualité automatique redescend d'un
+    // cran si la carte ne suit pas).
+    if format!("{:?}", info.device_type) == "DiscreteGpu" {
+        gfx.preset = Preset::Ultra;
+        info!("GPU dédié ({}) : préréglage graphique Ultra par défaut", info.name);
+    }
     if format!("{:?}", info.device_type) == "IntegratedGpu" {
         gfx.preset = Preset::Bas;
         info!("GPU intégré ({}) : préréglage graphique Bas par défaut", info.name);
@@ -417,6 +436,7 @@ fn ombres_selon_vue(
     gfx: Res<Graphics>,
     cockpit: Query<&Visibility, With<crate::cockpit::CockpitRoot>>,
     mut suns: Query<(&mut DirectionalLight, &mut bevy::pbr::CascadeShadowConfig), With<Sun>>,
+    mut carte_ombres: ResMut<bevy::pbr::DirectionalLightShadowMap>,
     mut dernier: Local<Option<(Preset, bool)>>,
 ) {
     let interieur = cockpit.iter().any(|v| *v != Visibility::Hidden);
@@ -428,9 +448,16 @@ fn ombres_selon_vue(
     let (actives, config) = match (gfx.preset, interieur) {
         (Preset::Bas, false) => (false, None),
         (Preset::Bas, true) => (true, Some((1, 6.0, 6.0))),
+        // Ultra, dehors : ombres du décor jusqu'à 3 km (bâti, arbres, relief lointain).
+        (Preset::Ultra, false) => (true, Some((4, 40.0, 3_000.0))),
         (_, true) => (true, Some((4, 3.0, 1_500.0))),
         (_, false) => (true, Some((3, 60.0, 1_500.0))),
     };
+    // Ultra : carte d'ombres 4096 px (bords nets), sinon 2048.
+    let taille = if gfx.preset == Preset::Ultra { 4096 } else { 2048 };
+    if carte_ombres.size != taille {
+        carte_ombres.size = taille;
+    }
     for (mut light, mut cascades) in &mut suns {
         light.shadows_enabled = actives;
         if let Some((n, premier, max)) = config {
@@ -461,8 +488,9 @@ fn apply_graphics(
     let (shadows, msaa, bloom, ssao) = match gfx.preset {
         Preset::Bas => (false, Msaa::Off, false, false),
         Preset::Moyen => (true, Msaa::Sample2, false, false),
-        Preset::Haut => (true, Msaa::Off, true, true),
+        Preset::Haut | Preset::Ultra => (true, Msaa::Off, true, true),
     };
+    let ultra = gfx.preset == Preset::Ultra;
     let _ = shadows; // ombres : voir `ombres_selon_vue`
     for cam in &overlays {
         commands.entity(cam).insert(msaa);
@@ -470,13 +498,28 @@ fn apply_graphics(
     for cam in &cams {
         let mut e = commands.entity(cam);
         e.insert(msaa);
-        if ssao {
+        use bevy::core_pipeline::experimental::taa::TemporalAntiAliasing;
+        use bevy::core_pipeline::prepass::{DepthPrepass, MotionVectorPrepass};
+        if ultra {
+            // Anticrénelage temporel : le plus propre en mouvement (lignes
+            // fines, câbles, bords de toits), et occlusion de haute qualité.
+            e.remove::<bevy::core_pipeline::smaa::Smaa>();
             e.insert((
-                bevy::pbr::ScreenSpaceAmbientOcclusion::default(),
-                bevy::core_pipeline::smaa::Smaa::default(),
+                TemporalAntiAliasing::default(),
+                DepthPrepass,
+                MotionVectorPrepass,
+                bevy::pbr::ScreenSpaceAmbientOcclusion {
+                    quality_level: bevy::pbr::ScreenSpaceAmbientOcclusionQualityLevel::High,
+                    ..default()
+                },
             ));
         } else {
-            e.remove::<(bevy::pbr::ScreenSpaceAmbientOcclusion, bevy::core_pipeline::smaa::Smaa)>();
+            e.remove::<(TemporalAntiAliasing, MotionVectorPrepass)>();
+            if ssao {
+                e.insert((bevy::pbr::ScreenSpaceAmbientOcclusion::default(), bevy::core_pipeline::smaa::Smaa::default()));
+            } else {
+                e.remove::<(bevy::pbr::ScreenSpaceAmbientOcclusion, bevy::core_pipeline::smaa::Smaa)>();
+            }
         }
         if bloom {
             e.insert(Bloom::NATURAL);
@@ -535,7 +578,12 @@ mod tests_qualite {
 
     #[test]
     fn baisse_d_un_cran_sous_25_images() {
+        assert_eq!(baisse_qualite(18.0, Preset::Ultra), Some(Preset::Haut));
         assert_eq!(baisse_qualite(18.0, Preset::Haut), Some(Preset::Moyen));
+        assert_eq!(Preset::Haut.next(), Preset::Ultra);
+        assert_eq!(Preset::Ultra.next(), Preset::Bas);
+        assert!(Preset::Ultra.portee() > Preset::Haut.portee());
+        assert_eq!(preset_nomme("ultra"), Preset::Ultra);
         assert_eq!(baisse_qualite(22.0, Preset::Moyen), Some(Preset::Bas));
         assert_eq!(baisse_qualite(12.0, Preset::Bas), None);
         assert_eq!(baisse_qualite(40.0, Preset::Haut), None);
@@ -560,11 +608,7 @@ fn mesure_perf(
     if !*init {
         *init = true;
         if let Ok(p) = std::env::var("ACADEMIE_GRAPHISMES") {
-            gfx.preset = match p.as_str() {
-                "bas" => Preset::Bas,
-                "moyen" => Preset::Moyen,
-                _ => Preset::Haut,
-            };
+            gfx.preset = preset_nomme(&p);
         }
     }
     let dt = time.delta_secs();

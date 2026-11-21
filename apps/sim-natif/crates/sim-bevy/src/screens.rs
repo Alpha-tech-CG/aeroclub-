@@ -2024,7 +2024,7 @@ fn page_parametres(c: &mut ChildBuilder, f: &Fonts, d: &Donnees) {
     reglage(
         c,
         "Graphismes",
-        "Bas : sans ombres · Moyen : ombres · Haut : ombres, anticrénelage 4×, halo des feux. F3 en vol : images par seconde.",
+        "Bas : sans ombres · Moyen : ombres · Haut : ombres, occlusion, halo des feux · Ultra (carte dédiée) : anticrénelage temporel, ombres 4K sur 3 km, détail plus loin. F3 en vol : images par seconde.",
         d.gfx.preset.label(),
         Act::ChangerGraphismes,
     );

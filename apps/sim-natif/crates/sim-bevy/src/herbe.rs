@@ -29,6 +29,7 @@ fn reglage(p: Preset) -> (f32, usize) {
         Preset::Bas => (48.0, 160),
         Preset::Moyen => (72.0, 240),
         Preset::Haut => (100.0, 320),
+        Preset::Ultra => (140.0, 400),
     }
 }
 

@@ -359,7 +359,7 @@ pub(crate) fn ombres_chunks(
         }
         if let Some(l) = lod {
             commands.entity(e).try_insert((OmbreReglee, ParentLod(l)));
-            if !(l == 0 && gfx.preset == crate::render::Preset::Haut) {
+            if !(l == 0 && gfx.preset >= crate::render::Preset::Haut) {
                 commands.entity(e).try_insert(bevy::pbr::NotShadowCaster);
             }
         }
@@ -367,7 +367,7 @@ pub(crate) fn ombres_chunks(
     // Changement de préréglage : on réapplique aux maillages déjà classés.
     if gfx.is_changed() {
         for (e, l) in &deja {
-            if l.0 == 0 && gfx.preset == crate::render::Preset::Haut {
+            if l.0 == 0 && gfx.preset >= crate::render::Preset::Haut {
                 commands.entity(e).remove::<bevy::pbr::NotShadowCaster>();
             } else {
                 commands.entity(e).try_insert(bevy::pbr::NotShadowCaster);

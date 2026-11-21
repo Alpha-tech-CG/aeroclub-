@@ -1075,6 +1075,7 @@ fn launch_requested_flight(
     mut av: ResMut<crate::instruments::Avionique>,
     mut route: ResMut<crate::plan_vol::RouteActive>,
     mut radio: ResMut<crate::radio::Radio>,
+    piste: Res<crate::aerodrome::Piste>,
 ) {
     let Some(p) = req.0.take() else { return };
     career.cancel_flight(&p);
@@ -1143,8 +1144,11 @@ fn launch_requested_flight(
     // Départ aligné sur la piste, ou au parking de l'aéroclub (vols « roulage et radio »).
     let depart = if mission_lancee.as_ref().is_some_and(|m| m.depart_parking) {
         crate::aerodrome::parking_aeroclub_state()
-    } else {
+    } else if mission_lancee.is_some() {
         crate::aerodrome::runway_start_state()
+    } else {
+        // Vol libre : aligné sur la piste en service (face au vent).
+        crate::aerodrome::runway_start_state_piste(*piste)
     };
     sim.0 = Simulation::new(crate::fleet::aircraft(&code), depart).with_weather(meteo);
     // Plan de vol déposé : carburant embarqué et masse (instructeur à bord en mission).

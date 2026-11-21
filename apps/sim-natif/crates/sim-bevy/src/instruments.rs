@@ -39,6 +39,11 @@ pub(crate) const BANDE_H: f32 = 110.0;
 pub(crate) const TEXTURE_H: f32 = PANEL_H + BANDE_H;
 /// Taille du bandeau en vue extérieure, relative à la texture.
 const OVERLAY_SCALE: f32 = 0.6;
+
+/// Taille (px d'interface) du bandeau d'instruments en bas à droite (vue extérieure).
+pub(crate) fn taille_bandeau() -> Vec2 {
+    Vec2::new(PANEL_W * OVERLAY_SCALE, TEXTURE_H * OVERLAY_SCALE)
+}
 /// Suréchantillonnage de la texture (netteté sur le tableau 3D).
 const PANEL_SCALE: f32 = 2.0;
 

@@ -297,6 +297,8 @@ fn main() {
         // Arbres réels (détectés sur l'imagerie, dev) autour de la caméra.
         .add_systems(Update, decor::portee_arbres)
         .add_systems(Update, aerodrome::mouiller_pistes)
+        .init_resource::<aerodrome::Piste>()
+        .add_systems(Update, aerodrome::choisir_piste.before(radio::RadioMaj))
         .add_systems(Update, arbres::maj_arbres.run_if(generique::scene_3d).run_if(|| !std::env::var("ACADEMIE_SANS").unwrap_or_default().split(',').any(|x| x == "arbres")))
         .run();
 }

@@ -199,9 +199,17 @@ impl Radio {
 
     /// Le contrôleur parle : la phrase part vers la voix radio (`voix_radio.rs`).
     fn parler(&mut self, texte: &str) {
+        // Sur la fréquence ATIS, on n'entend que l'ATIS (la Tour est sur 118.7).
+        if (self.freq - crate::atis::ATIS).abs() < 0.01 && !texte.starts_with("Brazzaville Maya-Maya") {
+            return;
+        }
         self.a_dire.push(texte.to_string());
     }
 }
+
+/// Systèmes de la radio (la piste en service est choisie avant).
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct RadioMaj;
 
 pub(crate) struct RadioPlugin;
 
@@ -209,7 +217,7 @@ impl Plugin for RadioPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Radio>()
             .add_systems(OnEnter(AppState::Flight), spawn_panneau)
-            .add_systems(Update, (maj_atis, maj_radio, maj_panneau).chain().run_if(in_state(AppState::Flight)));
+            .add_systems(Update, (maj_atis, maj_radio, maj_panneau).chain().in_set(RadioMaj).run_if(in_state(AppState::Flight)));
     }
 }
 
@@ -232,6 +240,8 @@ pub(crate) struct Situation {
     /// Vent : provenance (°) et force (kt).
     pub(crate) vent: (f32, f32),
     pub(crate) qnh: f32,
+    /// Piste en service.
+    pub(crate) piste: crate::aerodrome::Piste,
 }
 
 impl Situation {
@@ -256,14 +266,16 @@ impl Situation {
     /// 0,8–3,5 km sur sa gauche, cap opposé (230° ± 40°).
     fn vent_arriere(&self) -> bool {
         let (along, lat) = self.rwy();
+        let (along, lat) = self.piste.local(along, lat);
         !self.au_sol
             && (-3_500.0..=-800.0).contains(&lat)
             && along.abs() < RWY_LEN / 2.0 + 2_500.0
-            && crate::aerodrome::heading_delta(self.cap, 230.0).abs() < 40.0
+            && crate::aerodrome::heading_delta(self.cap, self.piste.cap() + 180.0).abs() < 40.0
     }
     /// En finale 05 : dans l'axe, à moins de 6 km, sous 1 600 ft sol.
     fn en_finale(&self) -> bool {
-        let a = approach05(self.nord, self.est, self.alt_m);
+        let (n, e) = self.piste.vers_05(self.nord, self.est);
+        let a = approach05(n, e, self.alt_m);
         !self.au_sol && (200.0..6_000.0).contains(&a.to_td) && a.lat.abs() < 300.0 && self.hauteur_ft < 1_600.0
     }
     /// Secteur (« nord », « sud-est »…) vu depuis le terrain.
@@ -291,6 +303,7 @@ impl Radio {
     pub(crate) fn appel_possible(&self, s: &Situation, t: &crate::circulation_aerienne::EtatTrafic) -> Option<Appel> {
         let id = INDICATIF;
         let qnh = format!("QNH {:.0}", s.qnh);
+        let p = s.piste.numero();
         // Moteur arrêté en vol : détresse.
         if !s.au_sol && !s.moteur && !self.a(c::MAYDAY) {
             return Some(Appel {
@@ -304,7 +317,7 @@ impl Radio {
                         s.dist() / 1000.0,
                         s.secteur()
                     ),
-                    format!("{id}, Brazzaville Tour, MAYDAY reçu. Piste 05 à votre disposition, {}, {qnh}. Tous les trafics dégagent.", s.vent_txt()),
+                    format!("{id}, Brazzaville Tour, MAYDAY reçu. Piste {p} à votre disposition, {}, {qnh}. Tous les trafics dégagent.", s.vent_txt()),
                     c::MAYDAY | c::ATTERRISSAGE,
                 )
             });
@@ -324,20 +337,20 @@ impl Radio {
                 return None;
             }
             if s.au_point_arret() && !self.a(c::DECOLLAGE) && !self.a(c::ATTENTE_DEPART) {
-                let ou = if s.sur_piste() { "aligné piste 05" } else { "point d'arrêt piste 05" };
+                let ou = if s.sur_piste() { format!("aligné piste {p}") } else { format!("point d'arrêt piste {p}") };
                 // Piste occupée ou avion en courte finale : on attend au point d'arrêt.
                 if let Some(raison) = raison_attente(t) {
                     return Some(appel(
                         Station::Tour,
                         format!("Brazzaville Tour, {id}, {ou}, prêt au départ, vol local"),
-                        format!("{id}, maintenez point d'arrêt piste 05, {raison}."),
+                        format!("{id}, maintenez point d'arrêt piste {p}, {raison}."),
                         c::ATTENTE_DEPART,
                     ));
                 }
                 return Some(appel(
                     Station::Tour,
                     format!("Brazzaville Tour, {id}, {ou}, prêt au départ, vol local"),
-                    format!("{id}, {}, piste 05, autorisé décollage. Rappelez vent arrière ou en sortie de zone.", s.vent_txt()),
+                    format!("{id}, {}, piste {p}, autorisé décollage. Rappelez vent arrière ou en sortie de zone.", s.vent_txt()),
                     c::DECOLLAGE,
                 ));
             }
@@ -348,8 +361,8 @@ impl Radio {
                         Station::Sol,
                         format!("Brazzaville Sol, {id}, {TYPE_AVION}, parking de l'aéroclub, deux personnes à bord, vol local, demande roulage"),
                         match t.au_point_arret {
-                            Some(qui) => format!("{id}, Brazzaville Sol, roulez point d'arrêt piste 05, numéro 2 au départ derrière {qui}, {qnh}. Rappelez la Tour sur 118.7 prêt au départ."),
-                            None => format!("{id}, Brazzaville Sol, roulez point d'arrêt piste 05, {qnh}. Rappelez la Tour sur 118.7 prêt au départ."),
+                            Some(qui) => format!("{id}, Brazzaville Sol, roulez point d'arrêt piste {p}, numéro 2 au départ derrière {qui}, {qnh}. Rappelez la Tour sur 118.7 prêt au départ."),
+                            None => format!("{id}, Brazzaville Sol, roulez point d'arrêt piste {p}, {qnh}. Rappelez la Tour sur 118.7 prêt au départ."),
                         },
                         c::ROULAGE,
                     )
@@ -389,14 +402,14 @@ impl Radio {
                     s.dist() / 1000.0,
                     s.secteur()
                 ),
-                format!("{id}, Brazzaville Tour, intégrez vent arrière main gauche piste 05, {qnh}, rappelez vent arrière."),
+                format!("{id}, Brazzaville Tour, intégrez vent arrière main gauche piste {p}, {qnh}, rappelez vent arrière."),
                 c::RETOUR,
             ));
         }
         if s.vent_arriere() && !self.a(c::VENT_ARRIERE) && !self.a(c::ATTERRISSAGE) {
             return Some(appel(
                 Station::Tour,
-                format!("{id}, vent arrière piste 05, pour un atterrissage complet"),
+                format!("{id}, vent arrière piste {p}, pour un atterrissage complet"),
                 if t.devant == 0 {
                     format!("{id}, numéro 1, rappelez en finale.")
                 } else {
@@ -409,15 +422,15 @@ impl Radio {
             if let Some(qui) = t.piste_occupee {
                 return Some(appel(
                     Station::Tour,
-                    format!("{id}, en finale piste 05"),
+                    format!("{id}, en finale piste {p}"),
                     format!("{id}, continuez l'approche, {qui} sur la piste, je vous rappelle."),
                     c::CONTINUER,
                 ));
             }
             return Some(appel(
                 Station::Tour,
-                format!("{id}, en finale piste 05"),
-                format!("{id}, {}, piste 05, autorisé atterrissage.", s.vent_txt()),
+                format!("{id}, en finale piste {p}"),
+                format!("{id}, {}, piste {p}, autorisé atterrissage.", s.vent_txt()),
                 c::ATTERRISSAGE,
             ));
         }
@@ -437,7 +450,7 @@ fn raison_attente(t: &crate::circulation_aerienne::EtatTrafic) -> Option<String>
 }
 
 /// Lit l'état de l'avion pour la radio.
-pub(crate) fn situation(sim: &fdm::Simulation) -> Situation {
+pub(crate) fn situation(sim: &fdm::Simulation, piste: crate::aerodrome::Piste) -> Situation {
     let s = &sim.state;
     let alt_m = s.altitude();
     let w = sim.wind;
@@ -457,6 +470,7 @@ pub(crate) fn situation(sim: &fdm::Simulation) -> Situation {
         moteur: sim.engine_running,
         vent: (vent_de, vent_kt),
         qnh: sim.qnh_actual,
+        piste,
     }
 }
 
@@ -472,8 +486,9 @@ fn maj_radio(
     career: Res<crate::career::Career>,
     am: Res<crate::career::ActiveMission>,
     trafic: Res<crate::circulation_aerienne::EtatTrafic>,
+    piste: Res<crate::aerodrome::Piste>,
 ) {
-    let s = situation(&sim.0);
+    let s = situation(&sim.0, *piste);
     radio.silence += time.delta_secs();
     // L'oubli d'une autorisation n'est relevé qu'une fois la radio apprise :
     // cours « Radiotéléphonie » validé, ou vol encadré qui travaille la radio.
@@ -548,15 +563,16 @@ fn maj_radio(
     if radio.attente.is_none() && radio.silence > 2.5 {
         let vent = s.vent_txt();
         if radio.a(c::ATTENTE_DEPART) && !radio.a(c::DECOLLAGE) && s.au_sol && raison_attente(&trafic).is_none() {
-            let m = format!("{INDICATIF}, alignez-vous piste 05, {vent}, autorisé décollage.");
+            let m = format!("{INDICATIF}, alignez-vous piste {}, {vent}, autorisé décollage.", s.piste.numero());
             radio.obtenues |= c::DECOLLAGE;
             radio.noter(false, format!("Brazzaville Tour : {m}"));
             radio.parler(&m);
             radio.silence = 0.0;
         } else if radio.a(c::CONTINUER) && !radio.a(c::ATTERRISSAGE) && !s.au_sol {
-            let app = crate::aerodrome::approach05(s.nord, s.est, s.alt_m);
+            let (n5, e5) = s.piste.vers_05(s.nord, s.est);
+            let app = crate::aerodrome::approach05(n5, e5, s.alt_m);
             if trafic.piste_occupee.is_none() {
-                let m = format!("{INDICATIF}, piste 05, {vent}, autorisé atterrissage.");
+                let m = format!("{INDICATIF}, piste {}, {vent}, autorisé atterrissage.", s.piste.numero());
                 radio.obtenues |= c::ATTERRISSAGE;
                 radio.noter(false, format!("Brazzaville Tour : {m}"));
                 radio.parler(&m);
@@ -617,22 +633,26 @@ fn maj_radio(
 /// Met l'ATIS à jour : nouvelle lettre à chaque nouvelle observation (METAR
 /// réel, ou situation simulée), texte refait quand la température ou le QNH
 /// changent.
-fn maj_atis(meteo: Res<crate::meteo::Meteo>, sim: Res<Sim>, mut radio: ResMut<Radio>) {
+fn maj_atis(meteo: Res<crate::meteo::Meteo>, sim: Res<Sim>, piste: Res<crate::aerodrome::Piste>, mut radio: ResMut<Radio>) {
+    // Nouvelle information : nouvelle observation, ou changement de piste.
     let cle = match &meteo.reel {
-        Some(m) => m.brut.clone(),
-        None => format!("{:?}", meteo.ciel),
+        Some(m) => format!("{} {}", m.brut, piste.numero()),
+        None => format!("{:?} {}", meteo.ciel, piste.numero()),
     };
     if cle != radio.atis_cle {
-        if !radio.atis_cle.is_empty() {
+        // Nouvelle information (pas la toute première) : rediffusée dès que
+        // la précédente a fini d'être lue (la voix radio fait la file).
+        if !radio.atis_cle.is_empty() && radio.atis_ecoutee.is_some() {
             radio.atis_n += 1;
-            // Nouvelle information : rediffusée tout de suite à qui l'écoute.
-            radio.atis_reprise = 0.0;
+            radio.atis_reprise = radio.atis_reprise.min(1.0);
+        } else if !radio.atis_cle.is_empty() {
+            radio.atis_n += 1;
         }
         radio.atis_cle = cle;
     }
     // Température au terrain (l'avion peut être en altitude).
     let temp = sim.0.oat_c() + (sim.0.state.altitude() - crate::world::FIELD_ELEV_M) * 0.0065;
-    let t = crate::atis::message(&meteo, radio.atis_n, temp, sim.0.qnh_actual);
+    let t = crate::atis::message(&meteo, radio.atis_n, temp, sim.0.qnh_actual, *piste);
     if t != radio.atis_texte {
         radio.atis_texte = t;
     }
@@ -654,13 +674,12 @@ fn spawn_panneau(mut commands: Commands, fonts: Res<UiFonts>) {
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
-                // En bas au centre : la bulle de l'instructeur est en bas à
-                // gauche, la carte d'approche en haut à gauche, le bandeau
-                // d'instruments (vue extérieure) en bas à droite.
-                bottom: Val::Px(18.0),
-                left: Val::Percent(50.0),
-                margin: UiRect::left(Val::Px(-235.0)),
-                width: Val::Px(470.0),
+                // Au-dessus du bandeau d'instruments (en bas à droite), de la
+                // même largeur : la bulle de l'instructeur est en bas à gauche,
+                // la carte d'approche en haut à gauche. Assez large pour l'ATIS.
+                bottom: Val::Px(crate::instruments::taille_bandeau().y + 26.0),
+                right: Val::Px(16.0),
+                width: Val::Px(crate::instruments::taille_bandeau().x),
                 padding: UiRect::all(Val::Px(10.0)),
                 flex_direction: FlexDirection::Column,
                 row_gap: Val::Px(4.0),
@@ -685,13 +704,14 @@ fn maj_panneau(
     radio: Res<Radio>,
     trafic: Res<crate::circulation_aerienne::EtatTrafic>,
     prevol: Res<crate::prevol::Prevol>,
+    piste: Res<crate::aerodrome::Piste>,
     mut textes: ParamSet<(
         Query<&mut Text, With<TexteFreq>>,
         Query<&mut Text, With<TexteJournal>>,
         Query<&mut Text, With<TexteProposition>>,
     )>,
 ) {
-    let s = situation(&sim.0);
+    let s = situation(&sim.0, *piste);
     let station = if radio.freq == SOL {
         "SOL"
     } else if radio.freq == TOUR {
@@ -783,6 +803,24 @@ mod tests {
         let s = Situation { au_sol: false, nord: n, est: e, alt_m: crate::world::FIELD_ELEV_M + 150.0, hauteur_ft: 490.0, cap: 50.0, moteur: true, qnh: 1013.0, ..Default::default() };
         let a = r.appel_possible(&s, &Default::default()).expect("appel");
         assert_eq!(a.accorde, c::ATTERRISSAGE);
+    }
+
+    #[test]
+    fn piste_23_finale_et_vent_arriere() {
+        use crate::aerodrome::Piste;
+        let r = Radio::default();
+        // Finale 23 : 2,5 km avant le seuil 23, cap 230.
+        let (n, e) = crate::aerodrome::rwy_to_ned(-(crate::aerodrome::THR05 - 2500.0), 0.0);
+        let s = Situation { au_sol: false, nord: n, est: e, alt_m: crate::world::FIELD_ELEV_M + 150.0, hauteur_ft: 490.0, cap: 230.0, moteur: true, qnh: 1013.0, piste: Piste::P23, ..Default::default() };
+        let a = r.appel_possible(&s, &Default::default()).expect("appel");
+        assert_eq!(a.accorde, c::ATTERRISSAGE);
+        assert!(a.pilote.contains("finale piste 23") && a.reponse.contains("piste 23"), "{a:?}");
+        // Vent arrière 23 main gauche : de l'autre côté de la piste, cap 050.
+        let (n, e) = crate::aerodrome::rwy_to_ned(0.0, 1500.0);
+        let s = Situation { au_sol: false, nord: n, est: e, alt_m: crate::world::FIELD_ELEV_M + 305.0, hauteur_ft: 1000.0, cap: 50.0, moteur: true, qnh: 1013.0, piste: Piste::P23, ..Default::default() };
+        let a = r.appel_possible(&s, &Default::default()).expect("appel");
+        assert_eq!(a.accorde, c::VENT_ARRIERE);
+        assert!(a.pilote.contains("vent arrière piste 23"));
     }
 
     #[test]

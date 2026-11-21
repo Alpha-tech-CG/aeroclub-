@@ -108,6 +108,72 @@ fn roulage_retour(place: (f32, f32)) -> Vec<P> {
     ]
 }
 
+// ---------------------------------------------------------------------------
+// Piste 23 : les trajectoires en vol sont celles de la 05 retournées (demi-tour
+// autour du centre de piste) ; au sol, roulage propre (le taxiway parallèle
+// s'arrête à A3 : on remonte la piste jusqu'au seuil 23).
+// ---------------------------------------------------------------------------
+use crate::aerodrome::Piste;
+
+/// Route de la 05 → route équivalente pour la piste `piste`.
+fn pour(piste: Piste, r: &[P]) -> Vec<P> {
+    r.iter()
+        .map(|q| {
+            let (a, l) = piste.local(q.a, q.l);
+            P { a, l, ..*q }
+        })
+        .collect()
+}
+
+/// Roulage du parking au point d'arrêt A3 (aire → B1 → B → A3), pour la 23.
+fn roulage_aller_23(place: (f32, f32)) -> Vec<P> {
+    vec![
+        p(place.0, place.1 - 2.0, 0.0, 3.0),
+        p(place.0, 440.0, 0.0, 12.0),
+        p(-230.0, 435.0, 0.0, 12.0),
+        p(-226.0, 400.0, 0.0, 12.0),
+        p(-226.0, 212.0, 0.0, 14.0),
+        p(691.0, 212.0, 0.0, 15.0),
+        p(691.0, 167.0, 0.0, 10.0),
+        p(691.0, 92.0, 0.0, 3.0),
+    ]
+}
+
+/// A3 → remontée de piste jusqu'au seuil 23, demi-tour, alignement.
+const ALIGNEMENT_23: &[P] = &[
+    p(691.0, 92.0, 0.0, 4.0),
+    p(691.0, 44.0, 0.0, 8.0),
+    p(712.0, 8.0, 0.0, 8.0),
+    p(780.0, 0.0, 0.0, 12.0),
+    p(1520.0, 0.0, 0.0, 12.0),
+    p(1585.0, 12.0, 0.0, 6.0),
+    p(1620.0, 0.0, 0.0, 4.0),
+    p(1600.0, -10.0, 0.0, 4.0),
+    p(1595.0, 0.0, 0.0, 4.0),
+];
+
+/// Atterrissage complet sur la 23, dégagement par la bretelle B2 (−226 m).
+const DEGAGEMENT_23: &[P] = &[
+    p(1246.0, 0.0, 0.0, 58.0),
+    p(400.0, 0.0, 0.0, 30.0),
+    p(-120.0, 0.0, 0.0, 15.0),
+    p(-190.0, 2.0, 0.0, 10.0),
+    p(-226.0, 50.0, 0.0, 10.0),
+    p(-226.0, 92.0, 0.0, 8.0),
+    p(-226.0, 212.0, 0.0, 12.0),
+];
+
+/// Roulage retour de B2 au parking (pour la 23).
+fn roulage_retour_23(place: (f32, f32)) -> Vec<P> {
+    vec![
+        p(-226.0, 212.0, 0.0, 12.0),
+        p(-226.0, 400.0, 0.0, 12.0),
+        p(-230.0, 435.0, 0.0, 10.0),
+        p(place.0, 440.0, 0.0, 8.0),
+        p(place.0, place.1 - 2.0, 0.0, 3.0),
+    ]
+}
+
 /// 360° par la droite (rayon 700 m) depuis le point `c` de la vent arrière,
 /// du côté extérieur du circuit (lat plus négatif), puis retour au même point.
 fn orbite(c: P) -> Vec<P> {
@@ -170,6 +236,8 @@ pub(crate) struct AvionIA {
     pub(crate) pos: P,
     annonce_vent_arriere: bool,
     espacement_vu: bool,
+    /// Indice du dernier point d'alignement (avant la course au décollage).
+    fin_alignement: usize,
 }
 
 impl AvionIA {
@@ -250,6 +318,7 @@ fn creer_trafic(mut commands: Commands, assets: Res<AssetServer>) {
             assiette: 0.0,
             annonce_vent_arriere: false,
             espacement_vu: false,
+            fin_alignement: ALIGNEMENT.len() - 1,
         };
         let vis = if phase == Phase::Absent { Visibility::Hidden } else { Visibility::Inherited };
         commands
@@ -382,9 +451,11 @@ fn nouvelle(av: &mut AvionIA, route: Vec<P>, phase: Phase) {
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 fn avancer_trafic(
     time: Res<Time>,
     sim: Res<Sim>,
+    piste: Res<crate::aerodrome::Piste>,
     in_flight: Res<crate::pages::InFlight>,
     mut res: ResMut<Reservation>,
     mut etat: ResMut<EtatTrafic>,
@@ -392,13 +463,16 @@ fn avancer_trafic(
     mut avions: Query<(Entity, &mut AvionIA, &mut Transform, &mut Visibility)>,
 ) {
     let dt = time.delta_secs().min(0.1);
+    let pi = *piste;
+    let num = pi.numero();
     // L'élève : sur la piste au sol, en finale, et sa position au sol.
     let s = &sim.0.state;
     let (n, e) = (s.position.x, s.position.y);
     let (pa, pl) = ned_to_rwy(n, e);
     let au_sol = sim.0.telemetry.on_ground;
     let eleve_sur_piste = in_flight.0 && au_sol && pl.abs() < 30.0 && pa.abs() < RWY_LEN / 2.0 + 60.0;
-    let app = approach05(n, e, s.altitude());
+    let (n5, e5) = pi.vers_05(n, e);
+    let app = approach05(n5, e5, s.altitude());
     let eleve_en_finale = in_flight.0 && !au_sol && (0.0..4_000.0).contains(&app.to_td) && app.lat.abs() < 300.0 && s.altitude() - FIELD_ELEV_M < 450.0;
     let eleve_sol = (in_flight.0 && au_sol).then_some(Vec2::new(pa, pl));
 
@@ -417,7 +491,7 @@ fn avancer_trafic(
             ia_sur_piste = Some(av.indicatif);
         }
         if av.phase == Phase::Finale {
-            let d = THR05 - av.pos.a;
+            let d = THR05 - pi.local(av.pos.a, av.pos.l).0;
             if ia_finale.is_none_or(|(_, x)| d < x) {
                 ia_finale = Some((av.indicatif, d));
             }
@@ -454,19 +528,24 @@ fn avancer_trafic(
                 if av.attente > 0.0 {
                     continue;
                 }
-                nouvelle(&mut av, ARRIVEE.to_vec(), Phase::Arrivee);
+                nouvelle(&mut av, pour(pi, ARRIVEE), Phase::Arrivee);
                 *vis = Visibility::Inherited;
                 radio.trafic(
-                    Some(format!("Brazzaville Tour, {ind}, Diam's PI 01, à 10 kilomètres au nord-ouest, 2500 pieds, pour un atterrissage")),
-                    format!("{ind}, intégrez vent arrière main gauche piste 05, rappelez vent arrière."),
+                    Some(format!("Brazzaville Tour, {ind}, Diam's PI 01, à 10 kilomètres, 2500 pieds, pour un atterrissage")),
+                    format!("{ind}, intégrez vent arrière main gauche piste {num}, rappelez vent arrière."),
                 );
             }
             Phase::Parking => {
                 av.attente -= dt;
                 if av.attente <= 0.0 {
                     let place = av.place;
-                    nouvelle(&mut av, roulage_aller(place), Phase::RoulageAller);
-                    radio.trafic(None, format!("{ind}, Brazzaville Sol, roulez point d'arrêt A1 piste 05 via B, B1 et A."));
+                    if pi == Piste::P23 {
+                        nouvelle(&mut av, roulage_aller_23(place), Phase::RoulageAller);
+                        radio.trafic(None, format!("{ind}, Brazzaville Sol, roulez point d'arrêt A3 piste 23 via B2 et B, remontée de piste autorisée."));
+                    } else {
+                        nouvelle(&mut av, roulage_aller(place), Phase::RoulageAller);
+                        radio.trafic(None, format!("{ind}, Brazzaville Sol, roulez point d'arrêt A1 piste 05 via B, B1 et A."));
+                    }
                 }
             }
             Phase::PointArret => {
@@ -475,8 +554,10 @@ fn avancer_trafic(
                 av.attente += dt;
                 if piste_libre && finale_libre && av.attente > 8.0 {
                     res.0 = Some(ent);
-                    radio.trafic(Some(format!("{ind}, point d'arrêt A1, prêt au départ")), format!("{ind}, alignez-vous piste 05, autorisé décollage."));
-                    nouvelle(&mut av, [ALIGNEMENT, &DECOLLAGE[1..]].concat(), Phase::Alignement);
+                    let (point, aligne) = if pi == Piste::P23 { ("A3", ALIGNEMENT_23) } else { ("A1", ALIGNEMENT) };
+                    radio.trafic(Some(format!("{ind}, point d'arrêt {point}, prêt au départ")), format!("{ind}, alignez-vous piste {num}, autorisé décollage."));
+                    av.fin_alignement = aligne.len() - 1;
+                    nouvelle(&mut av, [aligne, &pour(pi, DECOLLAGE)[1..]].concat(), Phase::Alignement);
                 }
             }
             _ => {}
@@ -487,12 +568,12 @@ fn avancer_trafic(
         }
         // --- Courte finale : piste occupée → remise de gaz. ---
         if av.phase == Phase::Finale {
-            let dist = THR05 - av.pos.a;
+            let dist = THR05 - pi.local(av.pos.a, av.pos.l).0;
             let occupee = eleve_sur_piste || ia_sur_piste.is_some_and(|i| i != ind) || res.0.is_some_and(|r| r != ent);
             if dist < 1_500.0 && occupee {
                 radio.trafic(Some(format!("{ind}, remise de gaz")), format!("{ind}, reçu, piste occupée, refaites un circuit."));
                 let depuis = av.pos;
-                nouvelle(&mut av, [&[depuis][..], REMISE_GAZ].concat(), Phase::RemiseGaz);
+                nouvelle(&mut av, [&[depuis][..], &pour(pi, REMISE_GAZ)].concat(), Phase::RemiseGaz);
             } else if dist < 1_500.0 && res.0.is_none() {
                 res.0 = Some(ent);
             }
@@ -504,7 +585,9 @@ fn avancer_trafic(
             if occupe {
                 radio.trafic(None, format!("{ind}, effectuez un 360 par la droite en vent arrière, trafic en finale."));
                 let reste: Vec<P> = av.route[av.seg + 1..].to_vec();
-                let mut r = orbite(av.pos);
+                // L'orbite se construit dans le repère de la piste en service.
+                let (a, l) = pi.local(av.pos.a, av.pos.l);
+                let mut r = pour(pi, &orbite(P { a, l, ..av.pos }));
                 r.extend(reste);
                 nouvelle(&mut av, r, Phase::Espacement);
             }
@@ -524,40 +607,45 @@ fn avancer_trafic(
         }
         let (q, dir, fini) = avancer(&mut av, pas);
         av.pos = q;
-        if av.phase == Phase::Alignement && av.seg >= ALIGNEMENT.len() - 1 {
+        if av.phase == Phase::Alignement && av.seg >= av.fin_alignement {
             av.phase = Phase::Decollage;
         }
-        if matches!(av.phase, Phase::Circuit | Phase::Arrivee) && !av.annonce_vent_arriere && q.l < -900.0 && q.a < 200.0 {
+        let (qa, ql) = pi.local(q.a, q.l);
+        if matches!(av.phase, Phase::Circuit | Phase::Arrivee) && !av.annonce_vent_arriere && ql < -900.0 && qa < 200.0 {
             av.annonce_vent_arriere = true;
             let quoi = if av.mode == Mode::Piste { "pour un touché" } else { "pour un complet" };
             let rang = if devant == 0 { "numéro 1".to_string() } else { format!("numéro {}", devant + 1) };
-            radio.trafic(Some(format!("{ind}, vent arrière 05 {quoi}")), format!("{ind}, {rang}, rappelez en finale."));
+            radio.trafic(Some(format!("{ind}, vent arrière {num} {quoi}")), format!("{ind}, {rang}, rappelez en finale."));
         }
         if fini {
             let place = av.place;
             let (route, phase) = match av.phase {
                 Phase::RoulageAller => (vec![q], Phase::PointArret),
                 Phase::Alignement | Phase::Decollage if av.mode == Mode::Voyage => {
-                    radio.trafic(Some(format!("{ind}, quitte la zone par le nord-est, 2500 pieds")), format!("{ind}, reçu, au revoir."));
-                    (SORTIE.to_vec(), Phase::SortieZone)
+                    let ou = if pi == Piste::P23 { "sud-ouest" } else { "nord-est" };
+                    radio.trafic(Some(format!("{ind}, quitte la zone par le {ou}, 2500 pieds")), format!("{ind}, reçu, au revoir."));
+                    (pour(pi, SORTIE), Phase::SortieZone)
                 }
-                Phase::Alignement | Phase::Decollage | Phase::Toucher | Phase::RemiseGaz => (CIRCUIT.to_vec(), Phase::Circuit),
+                Phase::Alignement | Phase::Decollage | Phase::Toucher | Phase::RemiseGaz => (pour(pi, CIRCUIT), Phase::Circuit),
                 Phase::Arrivee => {
-                    let mut r = CIRCUIT[5..].to_vec();
+                    let mut r = pour(pi, &CIRCUIT[5..]);
                     r.insert(0, q);
                     (r, Phase::Circuit)
                 }
                 Phase::Circuit | Phase::Espacement => {
                     let quoi = if av.mode == Mode::Piste { "touché" } else { "atterrissage" };
                     let occupee = eleve_sur_piste || ia_sur_piste.is_some_and(|i| i != ind);
-                    let reponse = if occupee { format!("{ind}, continuez l'approche, piste occupée.") } else { format!("{ind}, piste 05, autorisé {quoi}.") };
-                    radio.trafic(Some(format!("{ind}, en finale 05")), reponse);
+                    let reponse = if occupee { format!("{ind}, continuez l'approche, piste occupée.") } else { format!("{ind}, piste {num}, autorisé {quoi}.") };
+                    radio.trafic(Some(format!("{ind}, en finale {num}")), reponse);
                     av.annonce_vent_arriere = false;
                     av.espacement_vu = false;
-                    (FINALE.to_vec(), Phase::Finale)
+                    (pour(pi, FINALE), Phase::Finale)
                 }
-                Phase::Finale if av.mode == Mode::Piste => (TOUCHE.to_vec(), Phase::Toucher),
+                Phase::Finale if av.mode == Mode::Piste => (pour(pi, TOUCHE), Phase::Toucher),
+                // Le dégagement dépend de la piste où l'avion s'est posé (dernier point de sa finale).
+                Phase::Finale if q.a > 0.0 => (DEGAGEMENT_23.to_vec(), Phase::Degagement),
                 Phase::Finale => (DEGAGEMENT.to_vec(), Phase::Degagement),
+                Phase::Degagement if q.a < 0.0 => (roulage_retour_23(place), Phase::RoulageRetour),
                 Phase::Degagement => (roulage_retour(place), Phase::RoulageRetour),
                 Phase::RoulageRetour => (vec![q], Phase::Parking),
                 Phase::SortieZone => (vec![q], Phase::Absent),
@@ -694,7 +782,27 @@ mod tests {
             assiette: 0.0,
             annonce_vent_arriere: false,
             espacement_vu: false,
+            fin_alignement: ALIGNEMENT.len() - 1,
         }
+    }
+
+    #[test]
+    fn routes_de_la_23() {
+        // Circuit 23 : vent arrière du côté +lat (main gauche en 23), finale vers le seuil 23.
+        let c = pour(Piste::P23, CIRCUIT);
+        assert!(c[5].l > 800.0);
+        let f = pour(Piste::P23, FINALE);
+        assert!((f.last().unwrap().a - 1246.0).abs() < 1.0);
+        // Roulage vers A3, alignement qui finit au seuil 23, décollage vers −along.
+        let r = roulage_aller_23(crate::aerodrome::PLACES_PARKING[1]);
+        assert_eq!((r.last().unwrap().a, r.last().unwrap().l), (ALIGNEMENT_23[0].a, ALIGNEMENT_23[0].l));
+        let d = pour(Piste::P23, DECOLLAGE);
+        assert_eq!((ALIGNEMENT_23.last().unwrap().a, ALIGNEMENT_23.last().unwrap().l), (d[0].a, d[0].l));
+        assert!(d[2].a < d[0].a);
+        // Dégagement 23 → roulage retour : continuité.
+        let rr = roulage_retour_23(crate::aerodrome::PLACES_PARKING[1]);
+        assert_eq!((DEGAGEMENT_23.last().unwrap().a, DEGAGEMENT_23.last().unwrap().l), (rr[0].a, rr[0].l));
+        assert_eq!((pour(Piste::P23, FINALE).last().unwrap().a), DEGAGEMENT_23[0].a);
     }
 
     #[test]

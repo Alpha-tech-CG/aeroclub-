@@ -44,6 +44,8 @@ pub(crate) fn dev_start_state() -> State {
     }
     if std::env::var("ACADEMIE_VOL").as_deref() == Ok("air") {
         crate::aerodrome::final_approach_state(4000.0, 250.0, 50.0)
+    } else if std::env::var("ACADEMIE_PISTE").as_deref() == Ok("23") {
+        crate::aerodrome::runway_start_state_piste(crate::aerodrome::Piste::P23)
     } else {
         crate::aerodrome::runway_start_state()
     }

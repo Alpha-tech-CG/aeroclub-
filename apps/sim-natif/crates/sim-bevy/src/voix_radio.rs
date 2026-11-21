@@ -33,6 +33,10 @@ pub(crate) struct VoixRadio {
     pub(crate) a_dire: Vec<String>,
     synthe: Option<Synthe>,
     essaye: bool,
+    /// Phrases prêtes à jouer, dans l'ordre : une seule voix à la fois sur la
+    /// fréquence (sinon l'ATIS et la Tour se superposaient).
+    file: std::collections::VecDeque<SonRadio>,
+    en_cours: Option<Entity>,
 }
 
 struct Synthe {
@@ -139,9 +143,28 @@ fn envoyer(mut voix: ResMut<VoixRadio>, mut radio: ResMut<crate::radio::Radio>, 
     }
 }
 
-fn jouer(mut commands: Commands, voix: Res<VoixRadio>, opts: Res<crate::pages::GameOptions>, mut sons: ResMut<Assets<SonRadio>>) {
+fn jouer(
+    mut commands: Commands,
+    mut voix: ResMut<VoixRadio>,
+    opts: Res<crate::pages::GameOptions>,
+    mut sons: ResMut<Assets<SonRadio>>,
+    existe: Query<(), With<AudioPlayer<SonRadio>>>,
+) {
+    // Phrase en cours terminée (entité détruite en fin de lecture) ?
+    if voix.en_cours.is_some_and(|e| existe.get(e).is_err()) {
+        voix.en_cours = None;
+    }
+    // Une seule voix sur la fréquence, et on laisse finir l'instructeur.
+    if voix.en_cours.is_none() && !crate::voix::parle(crate::voix::Canal::Instructeur) {
+        if let Some(son) = voix.file.pop_front() {
+            let volume = if opts.sound_on { 1.0 } else { 0.0 };
+            let e = commands.spawn((AudioPlayer(sons.add(son)), PlaybackSettings { mode: PlaybackMode::Despawn, volume: Volume::new(volume), ..default() })).id();
+            voix.en_cours = Some(e);
+        }
+    }
     let Some(s) = &voix.synthe else { return };
     let Ok(rx) = s.sorties.lock() else { return };
+    let mut prets = Vec::new();
     while let Ok(chemin) = rx.try_recv() {
         if chemin.starts_with("ERR") {
             continue;
@@ -152,9 +175,10 @@ fn jouer(mut commands: Commands, voix: Res<VoixRadio>, opts: Res<crate::pages::G
         };
         let son = SonRadio { sr, echantillons: Arc::new(effet_radio(&ech, sr)) };
         info!("voix radio : {:.1} s jouées ({chemin})", son.echantillons.len() as f32 / sr as f32);
-        let volume = if opts.sound_on { 1.0 } else { 0.0 };
-        commands.spawn((AudioPlayer(sons.add(son)), PlaybackSettings { mode: PlaybackMode::Despawn, volume: Volume::new(volume), ..default() }));
+        prets.push(son);
     }
+    drop(rx);
+    voix.file.extend(prets);
 }
 
 // ---------------------------------------------------------------------------

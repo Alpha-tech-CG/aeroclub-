@@ -100,6 +100,92 @@ fn yaw(hdg_deg: f32) -> Quat {
     Quat::from_rotation_z(hdg_deg.to_radians())
 }
 
+// ---------------------------------------------------------------------------
+// Piste en service : 05 ou 23 selon le vent.
+// ---------------------------------------------------------------------------
+/// Sens de piste en service. Les deux sens partagent le même ruban : la 23 est
+/// la 05 vue à l'envers, d'où le repère « local » (along, lat) × signe.
+#[derive(Resource, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(crate) enum Piste {
+    #[default]
+    P05,
+    P23,
+}
+
+impl Piste {
+    pub(crate) fn numero(self) -> &'static str {
+        match self {
+            Piste::P05 => "05",
+            Piste::P23 => "23",
+        }
+    }
+    /// +1 pour la 05, −1 pour la 23 (retournement du repère piste).
+    pub(crate) fn signe(self) -> f32 {
+        match self {
+            Piste::P05 => 1.0,
+            Piste::P23 => -1.0,
+        }
+    }
+    /// Cap de la piste (°).
+    pub(crate) fn cap(self) -> f32 {
+        (RWY_HDG_DEG + if self == Piste::P23 { 180.0 } else { 0.0 }).rem_euclid(360.0)
+    }
+    /// Repère piste absolu (celui de la 05) → repère de cette piste, et retour
+    /// (même opération : un demi-tour).
+    pub(crate) fn local(self, along: f32, lat: f32) -> (f32, f32) {
+        (along * self.signe(), lat * self.signe())
+    }
+    /// Position (nord, est) équivalente pour la géométrie de la 05 : permet
+    /// d'utiliser `approach05` pour la 23.
+    pub(crate) fn vers_05(self, north: f32, east: f32) -> (f32, f32) {
+        let (a, l) = ned_to_rwy(north, east);
+        let (a, l) = self.local(a, l);
+        rwy_to_ned(a, l)
+    }
+}
+
+/// Piste face au vent. Vent arrière toléré sur la 05 (piste équipée ILS)
+/// jusqu'à 3 kt ; hystérésis pour ne pas basculer sans cesse.
+pub(crate) fn piste_selon_vent(depuis_deg: f32, kt: f32, actuelle: Piste) -> Piste {
+    let face_05 = kt * ((depuis_deg - RWY_HDG_DEG).to_radians()).cos();
+    match actuelle {
+        Piste::P05 if face_05 < -3.0 => Piste::P23,
+        Piste::P23 if face_05 > 1.0 => Piste::P05,
+        p => p,
+    }
+}
+
+/// Choisit la piste en service d'après le vent de la météo (réelle ou
+/// simulée). `ACADEMIE_PISTE=05|23` l'impose (essais).
+pub(crate) fn choisir_piste(meteo: Res<crate::meteo::Meteo>, am: Res<crate::career::ActiveMission>, mut piste: ResMut<Piste>) {
+    let voulue = match std::env::var("ACADEMIE_PISTE").as_deref() {
+        Ok("23") => Piste::P23,
+        Ok("05") => Piste::P05,
+        // Les vols encadrés sont construits sur la 05 (approche ILS, objectifs).
+        _ if am.active && !am.finished => Piste::P05,
+        _ => {
+            let (d, kt) = meteo.reglages().vent;
+            piste_selon_vent(d, kt, *piste)
+        }
+    };
+    if *piste != voulue {
+        info!("piste en service : {}", voulue.numero());
+        *piste = voulue;
+    }
+}
+
+/// Avion aligné sur la piste en service, à 40 m du seuil, prêt à décoller.
+pub(crate) fn runway_start_state_piste(piste: Piste) -> fdm::State {
+    let mut s = fdm::State::on_ground();
+    let (a, l) = piste.local(THR05 + 40.0, 0.0);
+    let (n, e) = rwy_to_ned(a, l);
+    s.position.x = n;
+    s.position.y = e;
+    s.position.z -= FIELD_ELEV_M;
+    s.orientation = yaw(piste.cap());
+    s
+}
+
 /// Avion aligné sur la piste 05, à 40 m du seuil, prêt à décoller.
 pub(crate) fn runway_start_state() -> fdm::State {
     let mut s = fdm::State::on_ground();
@@ -793,6 +879,23 @@ pub(crate) fn update_papi(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn piste_face_au_vent_avec_hysteresis() {
+        // Vent du 230° (sud-ouest) : 23.
+        assert_eq!(piste_selon_vent(230.0, 8.0, Piste::P05), Piste::P23);
+        // Vent arrière faible sur la 05 : on garde la 05 (ILS).
+        assert_eq!(piste_selon_vent(230.0, 2.5, Piste::P05), Piste::P05);
+        // Vent de travers pur : on ne bascule pas.
+        assert_eq!(piste_selon_vent(140.0, 10.0, Piste::P23), Piste::P23);
+        assert_eq!(piste_selon_vent(50.0, 6.0, Piste::P23), Piste::P05);
+        // Le seuil 23 vu par la 23 est le seuil 05 vu par la 05.
+        let (n, e) = rwy_to_ned(-THR05, 0.0);
+        let (n5, e5) = Piste::P23.vers_05(n, e);
+        let (a, l) = ned_to_rwy(n5, e5);
+        assert!((a - THR05).abs() < 0.5 && l.abs() < 0.5);
+        assert!((Piste::P23.cap() - 230.07).abs() < 0.01);
+    }
 
     #[test]
     fn piste_se_mouille_vite_et_seche_lentement() {

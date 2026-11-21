@@ -73,7 +73,7 @@ fn phenomenes(m: &Metar) -> Option<String> {
 
 /// Texte de l'ATIS (lettre n) : METAR réel si présent, sinon météo simulée
 /// (`temp_c` et `qnh` donnés par le jeu).
-pub(crate) fn message(meteo: &Meteo, n: u32, temp_c: f32, qnh: f32) -> String {
+pub(crate) fn message(meteo: &Meteo, n: u32, temp_c: f32, qnh: f32, piste: crate::aerodrome::Piste) -> String {
     let l = lettre(n);
     let r = meteo.reglages();
     let mut parties = vec![format!("Brazzaville Maya-Maya, information {l}")];
@@ -82,7 +82,7 @@ pub(crate) fn message(meteo: &Meteo, n: u32, temp_c: f32, qnh: f32) -> String {
             if let Some(h) = heure_metar(m) {
                 parties.push(format!("enregistrée à {h}"));
             }
-            parties.push("piste en service 05".into());
+            parties.push(format!("piste en service {}", piste.numero()));
             parties.push(match (m.vent_dir, m.vent_kt) {
                 (_, k) if k < 1.0 => "vent calme".into(),
                 (None, k) => format!("vent variable {k:.0} nœuds"),
@@ -102,7 +102,7 @@ pub(crate) fn message(meteo: &Meteo, n: u32, temp_c: f32, qnh: f32) -> String {
             parties.push(format!("QNH {:.0}", m.qnh_hpa.unwrap_or(qnh)));
         }
         None => {
-            parties.push("piste en service 05".into());
+            parties.push(format!("piste en service {}", piste.numero()));
             parties.push(if r.vent.1 < 1.0 { "vent calme".into() } else { format!("vent {:03.0} degrés {:.0} nœuds", r.vent.0, r.vent.1) });
             parties.push(if r.visibilite_m >= 10_000.0 { "visibilité 10 kilomètres ou plus".into() } else { format!("visibilité {:.0} mètres", r.visibilite_m) });
             if r.pluie {
@@ -140,7 +140,7 @@ mod tests {
         let m = crate::metar::analyser("METAR FCBB 211600Z 21007KT 9999 SCT013 FEW030CB 30/22 Q1010 BECMG TS").unwrap();
         let mut meteo = Meteo::default();
         meteo.reel = Some(m);
-        let t = message(&meteo, 2, 0.0, 1013.0);
+        let t = message(&meteo, 2, 0.0, 1013.0, crate::aerodrome::Piste::P05);
         for attendu in [
             "information Charlie",
             "Enregistrée à 16 heures 00 UTC",
@@ -158,7 +158,8 @@ mod tests {
 
     #[test]
     fn atis_simule_et_lettres() {
-        let t = message(&Meteo::default(), 0, 29.6, 1012.0);
+        let t = message(&Meteo::default(), 0, 29.6, 1012.0, crate::aerodrome::Piste::P23);
+        assert!(t.contains("Piste en service 23"));
         assert!(t.contains("information Alfa") && t.contains("Température 30") && t.contains("QNH 1012"));
         assert_eq!(lettre(25), "Zulu");
         assert_eq!(lettre(26), "Alfa");

@@ -79,6 +79,8 @@ mod meteo;
 mod atmosphere;
 mod peinture;
 mod pluie_vitre;
+mod eau;
+mod herbe;
 mod situation;
 mod alarmes;
 mod voix_radio;
@@ -201,6 +203,8 @@ fn main() {
         .add_plugins(atmosphere::AtmospherePlugin)
         .add_plugins(peinture::PeinturePlugin)
         .add_plugins(pluie_vitre::PluieVitrePlugin)
+        .add_plugins(eau::EauPlugin)
+        .add_plugins(herbe::HerbePlugin)
         .add_plugins(commandes::CommandesPlugin)
         .add_plugins(prevol::PrevolPlugin)
         .add_plugins(carburant::CarburantPlugin)

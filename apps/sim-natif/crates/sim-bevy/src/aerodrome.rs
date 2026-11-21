@@ -458,6 +458,46 @@ pub(crate) fn geometrie() -> Geometrie {
     serde_json::from_str(include_str!("../../../assets/regions/brazzaville/aerodrome.json")).expect("aerodrome.json")
 }
 
+/// Le point (nord, est) est-il sur un revêtement de l'aérodrome (piste et
+/// prolongements, taxiways, aires de trafic), à `marge` m près ?
+pub(crate) fn sur_revetement(north: f32, east: f32, marge: f32) -> bool {
+    static GEO: std::sync::OnceLock<Geometrie> = std::sync::OnceLock::new();
+    let (along, lat) = ned_to_rwy(north, east);
+    if along.abs() < RWY_LEN / 2.0 + 60.0 + marge && lat.abs() < RWY_WIDTH / 2.0 + marge {
+        return true;
+    }
+    let g = GEO.get_or_init(geometrie);
+    let p = Vec2::new(east, north);
+    for v in &g.voies {
+        for w in v.axe.windows(2) {
+            let (a, b) = (Vec2::new(w[0][0], w[0][1]), Vec2::new(w[1][0], w[1][1]));
+            let ab = b - a;
+            let t = ((p - a).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0);
+            if p.distance(a + ab * t) < v.largeur / 2.0 + marge {
+                return true;
+            }
+        }
+    }
+    g.aires.iter().any(|a| {
+        // Point dans le polygone (règle pair-impair), contour élargi de la marge
+        // en testant aussi la distance aux bords.
+        let c: Vec<Vec2> = a.contour.iter().map(|q| Vec2::new(q[0], q[1])).collect();
+        let mut dedans = false;
+        for i in 0..c.len() {
+            let (u, v) = (c[i], c[(i + 1) % c.len()]);
+            if (u.y > p.y) != (v.y > p.y) && p.x < u.x + (p.y - u.y) / (v.y - u.y) * (v.x - u.x) {
+                dedans = !dedans;
+            }
+            let uv = v - u;
+            let t = ((p - u).dot(uv) / uv.length_squared().max(1e-6)).clamp(0.0, 1.0);
+            if p.distance(u + uv * t) < marge {
+                return true;
+            }
+        }
+        dedans
+    })
+}
+
 /// Aire de trafic principale (la plus grande) : centre (est, nord) et rayon équivalent.
 pub(crate) fn aire_principale() -> (Vec2, f32) {
     let g = geometrie();

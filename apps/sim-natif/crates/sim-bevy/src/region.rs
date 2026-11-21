@@ -213,6 +213,7 @@ pub(crate) fn setup_region(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut eaux: ResMut<Assets<crate::eau::MatEau>>,
 ) {
     let city_mat = materials.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.85, ..default() });
     let (tx0, tx1) = ((REGION_E[0] / TILE).floor() as i32, (REGION_E[1] / TILE).ceil() as i32);
@@ -271,12 +272,8 @@ pub(crate) fn setup_region(
 
     // Fleuve et Pool Malebo : un grand plan d'eau au niveau du fleuve ; le
     // relief le recouvre partout ailleurs.
-    let water = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.26, 0.27, 0.20),
-        perceptual_roughness: 0.08,
-        reflectance: 0.6,
-        ..default()
-    });
+    // Eau animée (vagues qui suivent le vent) : voir `eau.rs`.
+    let water = eaux.add(crate::eau::materiau_eau());
     let (cx, cz) = ((REGION_E[0] + REGION_E[1]) / 2.0, -(REGION_N[0] + REGION_N[1]) / 2.0);
     commands.spawn((
         Mesh3d(meshes.add(Plane3d::default().mesh().size(REGION_E[1] - REGION_E[0], REGION_N[1] - REGION_N[0]))),

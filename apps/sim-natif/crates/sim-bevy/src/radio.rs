@@ -5,8 +5,9 @@
 //! correspond à la phase du vol (demande de roulage, prêt au départ, vent
 //! arrière, finale, sortie et retour de zone, remise de gaz, MAYDAY…) ; le
 //! contrôleur répond à voix haute après un court délai et donne la clairance.
-//! **F2** passe d'une fréquence à l'autre (Sol ↔ Tour) : un appel sur la
-//! mauvaise fréquence reste sans réponse, comme en vrai.
+//! **F2** passe d'une fréquence à l'autre (Sol → Tour → ATIS) : un appel sur la
+//! mauvaise fréquence reste sans réponse, comme en vrai. L'ATIS (`atis.rs`)
+//! donne la météo du terrain ; on annonce sa lettre au premier contact.
 //!
 //! Décoller ou atterrir sans autorisation est relevé par l'instructeur (et
 //! compte au débriefing). Les objectifs `ObjKind::Radio` des vols encadrés
@@ -113,6 +114,16 @@ pub(crate) struct Radio {
     trafic_file: Vec<(Option<String>, String)>,
     /// Temps depuis la dernière émission sur la fréquence (s).
     silence: f32,
+    /// ATIS : numéro de la lettre en vigueur, clé de l'observation qui l'a
+    /// produite, texte, et lettre que le pilote a écoutée.
+    pub(crate) atis_n: u32,
+    atis_cle: String,
+    pub(crate) atis_texte: String,
+    pub(crate) atis_ecoutee: Option<u32>,
+    /// Le premier contact (où l'on annonce l'information reçue) est fait.
+    premier_contact: bool,
+    /// Temps avant la prochaine diffusion de l'ATIS (s).
+    atis_reprise: f32,
 }
 
 impl Default for Radio {
@@ -132,6 +143,12 @@ impl Default for Radio {
             a_dire: Vec::new(),
             trafic_file: Vec::new(),
             silence: 0.0,
+            atis_n: 0,
+            atis_cle: String::new(),
+            atis_texte: String::new(),
+            atis_ecoutee: None,
+            premier_contact: false,
+            atis_reprise: 0.0,
         }
     }
 }
@@ -139,7 +156,26 @@ impl Default for Radio {
 impl Radio {
     /// Nouveau vol : tout est remis à zéro (la voix reste prête).
     pub(crate) fn nouveau_vol(&mut self) {
+        // L'ATIS ne dépend pas du vol : on garde sa lettre et son texte.
+        let (n, cle, texte) = (self.atis_n, std::mem::take(&mut self.atis_cle), std::mem::take(&mut self.atis_texte));
         *self = Self::default();
+        (self.atis_n, self.atis_cle, self.atis_texte) = (n, cle, texte);
+    }
+
+    /// Premier contact : le pilote annonce l'information reçue ; s'il ne l'a
+    /// pas écoutée, le contrôleur la lui donne (lettre et QNH).
+    fn premier_contact(&mut self, mut a: Appel, qnh: f32) -> Appel {
+        if self.premier_contact || a.accorde & c::MAYDAY != 0 || self.atis_texte.is_empty() {
+            return a;
+        }
+        self.premier_contact = true;
+        let l = crate::atis::lettre(self.atis_n);
+        if self.atis_ecoutee == Some(self.atis_n) {
+            a.pilote = format!("{}, avec l'information {l}", a.pilote);
+        } else {
+            a.reponse = format!("{} Information {l} en vigueur, QNH {qnh:.0}.", a.reponse);
+        }
+        a
     }
 
     pub(crate) fn a(&self, bit: u16) -> bool {
@@ -173,7 +209,7 @@ impl Plugin for RadioPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Radio>()
             .add_systems(OnEnter(AppState::Flight), spawn_panneau)
-            .add_systems(Update, (maj_radio, maj_panneau).chain().run_if(in_state(AppState::Flight)));
+            .add_systems(Update, (maj_atis, maj_radio, maj_panneau).chain().run_if(in_state(AppState::Flight)));
     }
 }
 
@@ -451,9 +487,33 @@ fn maj_radio(
     // (on attend que l'avion soit posé ou lancé : rien n'est sûr à la 1re image).
     if radio.freq == 0.0 && (s.au_sol || s.kt > 30.0) {
         radio.freq = if s.au_point_arret() || !s.au_sol { TOUR } else { SOL };
+        // Outil de capture : `ACADEMIE_RADIO=atis` démarre sur l'ATIS.
+        if std::env::var("ACADEMIE_RADIO").as_deref() == Ok("atis") {
+            radio.freq = crate::atis::ATIS;
+        }
     }
+    // F2 : Sol → Tour → ATIS → Sol.
     if keys.just_pressed(KeyCode::F2) {
-        radio.freq = if radio.freq == SOL { TOUR } else { SOL };
+        radio.freq = if radio.freq == SOL {
+            TOUR
+        } else if radio.freq == TOUR {
+            crate::atis::ATIS
+        } else {
+            SOL
+        };
+        radio.atis_reprise = 0.5;
+    }
+    // ATIS : diffusé en boucle tant que la fréquence est affichée.
+    if (radio.freq - crate::atis::ATIS).abs() < 0.01 && !radio.atis_texte.is_empty() {
+        radio.atis_reprise -= time.delta_secs();
+        if radio.atis_reprise <= 0.0 {
+            radio.atis_reprise = 45.0;
+            let t = radio.atis_texte.clone();
+            radio.journal.clear();
+            radio.noter(false, format!("ATIS : {t}"));
+            radio.parler(&t);
+            radio.atis_ecoutee = Some(radio.atis_n);
+        }
     }
 
     // Réponse du contrôleur après un court délai.
@@ -475,6 +535,7 @@ fn maj_radio(
     // Alternat : le pilote annonce le message proposé.
     if keys.just_pressed(KeyCode::Tab) && radio.attente.is_none() {
         if let Some(a) = radio.appel_possible(&s, &trafic) {
+            let a = radio.premier_contact(a, s.qnh);
             radio.noter(true, a.pilote.clone());
             // Sur la mauvaise fréquence (sauf MAYDAY, entendu partout) : pas de réponse.
             if (radio.freq - a.station.freq()).abs() < 0.01 || a.accorde & c::MAYDAY != 0 {
@@ -553,6 +614,30 @@ fn maj_radio(
     radio.dist_avant = s.dist();
 }
 
+/// Met l'ATIS à jour : nouvelle lettre à chaque nouvelle observation (METAR
+/// réel, ou situation simulée), texte refait quand la température ou le QNH
+/// changent.
+fn maj_atis(meteo: Res<crate::meteo::Meteo>, sim: Res<Sim>, mut radio: ResMut<Radio>) {
+    let cle = match &meteo.reel {
+        Some(m) => m.brut.clone(),
+        None => format!("{:?}", meteo.ciel),
+    };
+    if cle != radio.atis_cle {
+        if !radio.atis_cle.is_empty() {
+            radio.atis_n += 1;
+            // Nouvelle information : rediffusée tout de suite à qui l'écoute.
+            radio.atis_reprise = 0.0;
+        }
+        radio.atis_cle = cle;
+    }
+    // Température au terrain (l'avion peut être en altitude).
+    let temp = sim.0.oat_c() + (sim.0.state.altitude() - crate::world::FIELD_ELEV_M) * 0.0065;
+    let t = crate::atis::message(&meteo, radio.atis_n, temp, sim.0.qnh_actual);
+    if t != radio.atis_texte {
+        radio.atis_texte = t;
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Panneau radio (en bas au centre de l'écran).
 // ---------------------------------------------------------------------------
@@ -607,7 +692,13 @@ fn maj_panneau(
     )>,
 ) {
     let s = situation(&sim.0);
-    let station = if radio.freq == SOL { "SOL" } else { "TOUR" };
+    let station = if radio.freq == SOL {
+        "SOL"
+    } else if radio.freq == TOUR {
+        "TOUR"
+    } else {
+        "ATIS"
+    };
     let freq = format!("RADIO  {:.1}  {station}   ·   Tab : parler   F2 : changer de fréquence", radio.freq);
     let journal = if prevol.actif {
         "Écoute la fréquence pendant la visite prévol.".to_string()
@@ -619,7 +710,12 @@ fn maj_panneau(
             .collect::<Vec<_>>()
             .join("\n")
     };
-    let prop = if prevol.actif || radio.attente.is_some() {
+    let prop = if (radio.freq - crate::atis::ATIS).abs() < 0.01 {
+        format!(
+            "Écoute de l'information {} — F2 pour revenir au Sol",
+            crate::atis::lettre(radio.atis_n)
+        )
+    } else if prevol.actif || radio.attente.is_some() {
         String::new()
     } else {
         match radio.appel_possible(&s, &trafic) {
@@ -695,6 +791,24 @@ mod tests {
         let (n, e) = crate::aerodrome::rwy_to_ned(0.0, -1500.0);
         let s = Situation { au_sol: false, nord: n, est: e, alt_m: 600.0, hauteur_ft: 950.0, cap: 230.0, moteur: true, qnh: 1013.0, ..Default::default() };
         assert_eq!(r.appel_possible(&s, &Default::default()).map(|a| a.accorde), Some(c::VENT_ARRIERE));
+    }
+
+    #[test]
+    fn premier_contact_avec_ou_sans_atis() {
+        let a = || appel(Station::Sol, "Brazzaville Sol, TN-2742, demande roulage".into(), "TN-2742, roulez point d'arrêt.".into(), c::ROULAGE);
+        let mut r = Radio { atis_texte: "…".into(), atis_n: 3, ..Radio::default() };
+        r.atis_ecoutee = Some(3);
+        let x = r.premier_contact(a(), 1010.0);
+        assert!(x.pilote.ends_with("avec l'information Delta"), "{}", x.pilote);
+        // Une seule fois.
+        assert_eq!(r.premier_contact(a(), 1010.0).pilote, a().pilote);
+        // Pas écoutée : le contrôleur donne la lettre et le QNH.
+        let mut r = Radio { atis_texte: "…".into(), atis_n: 3, ..Radio::default() };
+        let y = r.premier_contact(a(), 1010.0);
+        assert!(y.reponse.ends_with("Information Delta en vigueur, QNH 1010."), "{}", y.reponse);
+        // Un nouveau vol garde l'ATIS.
+        r.nouveau_vol();
+        assert_eq!((r.atis_n, r.atis_texte.as_str()), (3, "…"));
     }
 
     #[test]

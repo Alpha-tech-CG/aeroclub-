@@ -85,6 +85,7 @@ mod citerne;
 mod ressenti;
 mod demo;
 mod metar;
+mod atis;
 mod situation;
 mod alarmes;
 mod voix_radio;

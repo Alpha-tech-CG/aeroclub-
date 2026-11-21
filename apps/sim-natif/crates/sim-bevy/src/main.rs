@@ -82,6 +82,7 @@ mod pluie_vitre;
 mod eau;
 mod herbe;
 mod citerne;
+mod ressenti;
 mod situation;
 mod alarmes;
 mod voix_radio;
@@ -207,6 +208,7 @@ fn main() {
         .add_plugins(eau::EauPlugin)
         .add_plugins(herbe::HerbePlugin)
         .add_plugins(citerne::CiternePlugin)
+        .add_plugins(ressenti::RessentiPlugin)
         .add_plugins(commandes::CommandesPlugin)
         .add_plugins(prevol::PrevolPlugin)
         .add_plugins(carburant::CarburantPlugin)
@@ -228,9 +230,10 @@ fn main() {
         .add_plugins(salle_cours::SalleCoursPlugin)
         .add_plugins(render::RenderPlugin)
         .add_audio_source::<EngineAudio>()
+        .add_audio_source::<audio::BruitAudio>()
         .add_systems(
             Startup,
-            (setup_world, setup_aerodrome, setup_decor, region::setup_region, carte::placer_monuments, props::charger_props, maisons::charger_maisons, trafic::setup_trafic, pietons::setup_pietons, eclairage::setup_eclairage, balisage::setup_balisage, setup_aircraft, setup_camera, setup_engine_audio, audio::setup_trafic_audio, setup_instruments, setup_cockpit, dev_start_aircraft),
+            (setup_world, setup_aerodrome, setup_decor, region::setup_region, carte::placer_monuments, props::charger_props, maisons::charger_maisons, trafic::setup_trafic, pietons::setup_pietons, eclairage::setup_eclairage, balisage::setup_balisage, setup_aircraft, setup_camera, setup_engine_audio, audio::setup_trafic_audio, audio::setup_bruits, setup_instruments, setup_cockpit, dev_start_aircraft),
         )
         // Le HUD n'existe que pendant le vol (détruit en sortant de l'état).
         .add_systems(OnEnter(AppState::Flight), (setup_hud, instruments::spawn_panel_overlay, carte::spawn_panneau_poi))
@@ -271,7 +274,7 @@ fn main() {
         .add_systems(Update, (sync_aircraft_model, bind_animated_parts, animate_aircraft).chain())
         .add_systems(Update, (aircraft_view::masquer_pieces_dev, aircraft_view::marquer_pieces_cockpit, aircraft_view::masquer_en_cockpit).chain())
         // Toujours actifs : coupent le son et les instruments hors du vol.
-        .add_systems(Update, (update_engine_audio, audio::update_trafic_audio, update_panel_power))
+        .add_systems(Update, (update_engine_audio, audio::update_trafic_audio, audio::update_bruits, update_panel_power))
         // Carte : progression, monuments, chunks OSM (LOD) et POI interactifs.
         .add_systems(Update, (carte::maj_progression, carte::visibilite_monuments).chain())
         .add_systems(Update, carte::ombres_chunks)

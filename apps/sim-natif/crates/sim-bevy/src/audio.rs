@@ -161,6 +161,126 @@ pub(crate) fn update_engine_audio(
 }
 
 // ---------------------------------------------------------------------------
+// Vent et pluie : bruits synthétisés (aucun fichier).
+// - Vent : bruit « rose » grave (filtre passe-bas), qui ondule (rafales).
+// - Pluie : crépitement de gouttes (impulsions aléatoires) sur un fond chuintant.
+// ---------------------------------------------------------------------------
+#[derive(Asset, TypePath)]
+pub(crate) struct BruitAudio {
+    /// 0 : vent, 1 : pluie.
+    pub(crate) sorte: u8,
+}
+
+pub(crate) struct BruitDecoder {
+    sorte: u8,
+    rng: u32,
+    lp: f32,
+    lp2: f32,
+    t: f32,
+    goutte: f32,
+}
+
+impl BruitDecoder {
+    #[inline]
+    fn alea(&mut self) -> f32 {
+        self.rng = self.rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (self.rng >> 8) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0
+    }
+}
+
+impl Iterator for BruitDecoder {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<f32> {
+        let b = self.alea();
+        self.t += 1.0 / ENGINE_SR as f32;
+        let x = if self.sorte == 0 {
+            // Vent : deux passe-bas en série (grave, sourd) et une houle lente.
+            self.lp += (b - self.lp) * 0.02;
+            self.lp2 += (self.lp - self.lp2) * 0.05;
+            let houle = 0.75 + 0.25 * (self.t * 0.7).sin() * (self.t * 0.23 + 1.0).sin();
+            self.lp2 * 9.0 * houle
+        } else {
+            // Pluie : fond chuintant (passe-haut léger) + gouttes qui claquent.
+            self.lp += (b - self.lp) * 0.3;
+            let chuint = (b - self.lp) * 0.25;
+            if self.alea() > 0.9965 {
+                self.goutte = 0.6 + 0.4 * self.alea().abs();
+            }
+            self.goutte *= 0.985;
+            chuint + self.goutte * self.alea()
+        };
+        Some(x.clamp(-1.0, 1.0))
+    }
+}
+
+impl Source for BruitDecoder {
+    fn current_frame_len(&self) -> Option<usize> {
+        None
+    }
+    fn channels(&self) -> u16 {
+        1
+    }
+    fn sample_rate(&self) -> u32 {
+        ENGINE_SR
+    }
+    fn total_duration(&self) -> Option<Duration> {
+        None
+    }
+}
+
+impl Decodable for BruitAudio {
+    type DecoderItem = f32;
+    type Decoder = BruitDecoder;
+    fn decoder(&self) -> Self::Decoder {
+        BruitDecoder { sorte: self.sorte, rng: 0x9e37_79b9 ^ (self.sorte as u32 * 7919), lp: 0.0, lp2: 0.0, t: 0.0, goutte: 0.0 }
+    }
+}
+
+#[derive(Component)]
+pub(crate) struct VentSound;
+#[derive(Component)]
+pub(crate) struct PluieSound;
+
+pub(crate) fn setup_bruits(mut commands: Commands, mut sources: ResMut<Assets<BruitAudio>>) {
+    let reglage = PlaybackSettings { mode: PlaybackMode::Once, volume: Volume::new(0.0), ..default() };
+    commands.spawn((AudioPlayer(sources.add(BruitAudio { sorte: 0 })), reglage, VentSound));
+    commands.spawn((AudioPlayer(sources.add(BruitAudio { sorte: 1 })), reglage, PluieSound));
+}
+
+/// Volume du vent selon la vitesse-air (kt) : rien à l'arrêt, fort en piqué.
+pub(crate) fn volume_vent(kt: f32) -> f32 {
+    ((kt - 5.0).max(0.0) / 110.0).powi(2).min(1.2) * 0.5
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn update_bruits(
+    sim: Res<Sim>,
+    input: Res<FlightInput>,
+    in_flight: Res<pages::InFlight>,
+    opts: Res<pages::GameOptions>,
+    meteo: Res<crate::meteo::Meteo>,
+    vent: Query<&AudioSink, (With<VentSound>, Without<PluieSound>)>,
+    pluie: Query<&AudioSink, (With<PluieSound>, Without<VentSound>)>,
+) {
+    let actif = in_flight.0 && opts.sound_on;
+    let kt = sim.0.telemetry.airspeed * 1.943_84;
+    // En cabine, la verrière étouffe un peu le vent ; dehors on l'entend plus.
+    let cabine = if input.cockpit_view { 0.8 } else { 1.0 };
+    if let Ok(s) = vent.get_single() {
+        let cible = if actif { volume_vent(kt) * cabine } else { 0.0 };
+        s.set_volume(s.volume() + (cible - s.volume()) * 0.08);
+        s.set_speed(0.8 + (kt / 150.0).min(0.8));
+    }
+    if let Ok(s) = pluie.get_single() {
+        let pleut = meteo.ciel.reglages().pluie;
+        // Plus la vitesse est grande, plus les gouttes frappent fort la verrière.
+        let cible = if actif && pleut { (0.25 + 0.2 * (kt / 100.0).min(1.0)) * if input.cockpit_view { 1.0 } else { 0.5 } } else { 0.0 };
+        s.set_volume(s.volume() + (cible - s.volume()) * 0.03);
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Avions du trafic : un second son moteur, plus léger, réglé sur l'avion qui
 // s'entend le plus (régime selon sa phase de vol, volume selon sa distance).
 // ---------------------------------------------------------------------------
@@ -223,6 +343,18 @@ pub(crate) fn attenuation(d: f32) -> f32 {
 #[cfg(test)]
 mod tests_son {
     use super::*;
+
+    #[test]
+    fn vent_monte_avec_la_vitesse() {
+        assert_eq!(volume_vent(0.0), 0.0);
+        assert!(volume_vent(60.0) < volume_vent(110.0));
+        assert!(volume_vent(400.0) <= 0.6);
+        // Les bruits restent dans [-1, 1].
+        for sorte in [0u8, 1] {
+            let mut d = BruitAudio { sorte }.decoder();
+            assert!((0..20_000).all(|_| d.next().is_some_and(|x| (-1.0..=1.0).contains(&x))));
+        }
+    }
 
     #[test]
     fn trafic_s_entend_de_pres_seulement() {

@@ -81,6 +81,12 @@ pub(crate) fn aircraft(code: &str) -> Aircraft {
         .unwrap_or_else(Aircraft::cessna_172)
 }
 
+/// Code montré au joueur : le PI 01 garde en interne le code historique « C172 »
+/// (carrières enregistrées), mais on n'affiche jamais une désignation de constructeur.
+pub(crate) fn code_affiche(code: &str) -> &str {
+    if code.eq_ignore_ascii_case("C172") { "PI01" } else { code }
+}
+
 /// (nom affiché, code) de chaque avion, pour les listes de choix.
 pub(crate) fn liste() -> Vec<(String, String)> {
     flotte()
@@ -198,12 +204,23 @@ pub(crate) fn modele(code: &str) -> Option<ModelSpec> {
 /// Crédits des modèles 3D présents (écran Options), dans l'ordre de la flotte.
 pub(crate) fn credits() -> Vec<String> {
     let mut c: Vec<String> =
-        flotte().iter().filter_map(|d| modele(&d.code)).map(|m| m.credit).filter(|c| !c.is_empty()).collect();
+        liste().iter().filter_map(|(_, code)| modele(code)).map(|m| m.credit).filter(|c| !c.is_empty()).collect();
     // Données géographiques de la région (obligatoire, licence ODbL).
     c.push("Fleuve Congo, Pool Malebo, bâtiments et routes : © contributeurs OpenStreetMap (ODbL 1.0)".into());
     c.push("Sol vu du ciel : Contains modified Copernicus Sentinel data 2022".into());
+    c.push("Aérodromes d'Afrique centrale : OurAirports (domaine public) · frontières et fleuves : Natural Earth (domaine public)".into());
+    c.push("Personnages : pack « Ultimate Modular Men » de Quaternius (CC0)".into());
+    c.push("Polices : Inter (The Inter Project Authors), Fira Mono (Mozilla Foundation, Telefonica), JetBrains Mono (JetBrains) — SIL Open Font License 1.1".into());
+    c.push("Icônes : d'après Lucide (Lucide Contributors, Cole Bemis / Feather) — licence ISC".into());
+    c.push("Moteur de jeu Bevy et bibliothèques Rust libres (MIT, Apache 2.0…) : liste et textes complets dans LICENCES-TIERCES.txt, à côté du jeu".into());
     c
 }
+
+/// Mention affichée dans le jeu (portail, Paramètres) et dans le LISEZMOI du paquet.
+pub(crate) const AVERTISSEMENT: &str = "Logiciel de loisir et d'initiation : ce n'est pas un simulateur certifié et il ne remplace pas une formation dans un organisme agréé. Les heures de vol n'y comptent pour aucune licence (ANAC ou autre). Cartes, fréquences et procédures sont dessinées pour le jeu : ne jamais s'en servir pour un vol réel. Le jeu n'est ni associé à l'ANAC, à l'ASECNA ou à l'aéroport de Maya-Maya, ni approuvé par eux. Les avions Diam's PI 01 et PI 02 sont des créations originales.";
+
+/// Version courte, sous la promesse du portail.
+pub(crate) const AVERTISSEMENT_COURT: &str = "Logiciel d'initiation : ne remplace pas une formation agréée et ne compte pour aucune licence.";
 
 /// Vrai si un modèle 3D est disponible pour cet avion (sans message dans le journal).
 pub(crate) fn a_un_modele(code: &str) -> bool {
@@ -212,4 +229,18 @@ pub(crate) fn a_un_modele(code: &str) -> bool {
         .ok()
         .and_then(|t| toml::from_str::<ModelSpec>(&t).ok())
         .is_some_and(|m| asset_root().join(m.fichier).is_file())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn credits_sans_avions_hors_flotte() {
+        let c = credits().join("\n");
+        assert!(!c.contains("Cessna") && !c.contains("Piper") && !c.contains("Diamond DA40"), "{c}");
+        assert!(c.contains("OpenStreetMap") && c.contains("LICENCES-TIERCES"));
+        assert_eq!(code_affiche("C172"), "PI01");
+        assert_eq!(code_affiche("PI02"), "PI02");
+    }
 }

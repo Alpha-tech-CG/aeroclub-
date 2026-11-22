@@ -31,6 +31,19 @@ EXCLUS_DOSSIERS = {"dev-only", "_dev-only-mesure"}
 EXCLUS_NOMS = {"cache", "packs", "__pycache__"}
 EXCLUS_MOTIFS = [re.compile(r"\.sauvegarde\."), re.compile(r"\.tmp$"), re.compile(r"~$")]
 
+
+def hors_flotte():
+    """Avions retirés de la flotte (`fleet::HORS_FLOTTE`) : noms de marque ou modèles tiers,
+    gardés dans le dépôt pour les tests du moteur de vol mais jamais distribués."""
+    src = open(os.path.join(RACINE, "crates", "sim-bevy", "src", "fleet.rs"), encoding="utf-8").read()
+    m = re.search(r"const HORS_FLOTTE:[^=]*=\s*&\[([^\]]*)\]", src)
+    if not m:
+        sys.exit("fleet::HORS_FLOTTE introuvable")
+    return {c.upper() for c in re.findall(r'"([^"]+)"', m.group(1))}
+
+
+AVIONS_EXCLUS = hors_flotte()
+
 LISEZMOI = """Académie de Pilotage Virtuelle — version {version}
 
 Jouer : double-cliquez sur APV.exe.
@@ -42,8 +55,19 @@ Jouer : double-cliquez sur APV.exe.
 Configuration minimale mesurée : Ryzen 7 7730U, carte graphique intégrée
 (Radeon, 512 Mo) : environ 40 images/s en réglage Bas.
 
+IMPORTANT — ce jeu est un logiciel de loisir et d'initiation. Il n'est pas un
+simulateur certifié et ne remplace pas une formation dans un organisme agréé : les
+heures de vol n'y comptent pour aucune licence (ANAC ou autre). Les cartes, les
+fréquences et les procédures sont dessinées pour le jeu et ne doivent jamais servir
+à un vol réel. Le jeu n'est ni associé à l'ANAC, à l'ASECNA ou à l'aéroport de
+Maya-Maya, ni approuvé par eux.
+
+Les avions Diam's PI 01 et PI 02 sont des créations originales ; ils ne reproduisent
+aucun avion d'un constructeur existant.
+
 Données : © contributeurs OpenStreetMap (ODbL 1.0), Copernicus Sentinel-2 et
 DEM (© ESA/Copernicus), voir assets/regions/*/LICENCE.md.
+Bibliothèques, polices et autres composants tiers : voir LICENCES-TIERCES.txt.
 """
 
 
@@ -56,6 +80,8 @@ def version():
 def exclu(rel):
     parts = rel.replace("\\", "/").split("/")
     if parts[0] in EXCLUS_DOSSIERS or any(p in EXCLUS_NOMS for p in parts):
+        return True
+    if len(parts) >= 2 and parts[0] == "aircraft" and parts[1].upper() in AVIONS_EXCLUS:
         return True
     return any(m.search(parts[-1]) for m in EXCLUS_MOTIFS)
 
@@ -111,9 +137,16 @@ def main():
     with open(os.path.join(dossier, "manifeste.json"), "w", encoding="utf-8") as f:
         json.dump({"version": v, "fichiers": manifeste}, f, ensure_ascii=False, indent=1)
 
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import licences_tierces
+
+    licences_tierces.ecrire(os.path.join(dossier, "LICENCES-TIERCES.txt"))
+
     # Garde-fou : rien de non distribuable ne doit être passé.
     for rel in liste:
-        assert not rel.replace("\\", "/").startswith("dev-only/"), rel
+        r = rel.replace("\\", "/")
+        assert not r.startswith("dev-only/"), rel
+        assert not any(r.upper().startswith(f"AIRCRAFT/{c}/") for c in AVIONS_EXCLUS), rel
 
     print(f"{nom} : {len(liste)} fichiers, {total / 1e6:.0f} Mo d'assets + APV.exe")
     if not a.sans_zip:

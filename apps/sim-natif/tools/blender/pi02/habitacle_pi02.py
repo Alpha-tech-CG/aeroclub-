@@ -30,7 +30,12 @@ NA_CAB = 150
 
 
 def interieur(Y, a, ep=EP):
-    return P.S(Y, a) - P.N(Y, a) * ep
+    """Point de la paroi intérieure : la peau rapprochée du centre de la
+    section (jamais repliée, même dans les coins serrés du toit)."""
+    p = P.S(Y, a)
+    c = Vector((0.0, Y, P.centre(Y)))
+    r = p - c
+    return c + r * max(1.0 - ep / max(r.length, 1e-6), 0.0)
 
 
 def dans_pare_brise(Y, a):
@@ -38,31 +43,33 @@ def dans_pare_brise(Y, a):
     return P.PB_A0 < a < P.PB_A1 and P.haut_pare_brise(a) < Y < P.bas_pare_brise(a)
 
 
-def dans_rect(Y, z, y0, y1, z0, z1, r=0.09):
-    if not (y0 < Y < y1 and z0 < z < z1):
-        return False
-    cy = min(max(Y, y0 + r), y1 - r)
-    cz = min(max(z, z0 + r), z1 - r)
-    return (Y - cy) ** 2 + (z - cz) ** 2 <= r * r
+# Retrait de la découpe du pare-brise dans la paroi (son bord, en escalier,
+# est caché par le cadre intérieur).
+MARGE_PB = 0.022
 
 
 def ouvert(Y, a):
     """Vrai si la paroi est percée à ce point (une vitre devant)."""
-    if dans_pare_brise(Y, a):
+    a2 = a % (2 * math.pi)
+    da = MARGE_PB / 0.65
+    if P.PB_A0 + da < a2 < P.PB_A1 - da and P.haut_pare_brise(a2) + MARGE_PB < Y < P.bas_pare_brise(a2) - MARGE_PB:
         return True
-    p = P.S(Y, a)
     if abs(math.cos(a)) < 0.15:
         return False
-    for _, (y0, y1, z0, z1) in P.FENETRES:
-        if dans_rect(Y, p.z, y0, y1, z0, z1):
-            return True
-    for yc, zc, r in P.HUBLOTS:
-        if (Y - yc) ** 2 + (p.z - zc) ** 2 < r * r:
-            return True
-    return False
+    z = P.S(Y, a).z
+    return any(P.dans_rect(Y, z, *r, m=P.MARGE_TROU) for _, r in P.FENETRES)
 
 
-def parois():
+def anneau(nom, point, dedans, dehors, mat="joint_vitre"):
+    bm = bmesh.new()
+    r1 = [bm.verts.new(point(u, v)) for u, v in dedans]
+    r2 = [bm.verts.new(point(u, v)) for u, v in dehors]
+    grille(bm, [r1, r2], fermer_u=True)
+    commun.orienter(bm, lambda c: -P.dehors_fuselage(c))
+    return objet(nom, bm, mats=(mat,), lisse=False, recalc=False)
+
+
+def parois(nom="cabine_parois"):
     bm = bmesh.new()
     ys = []
     y = Y_AV
@@ -80,13 +87,13 @@ def parois():
             if ouvert(ym, am):
                 continue
             f = bm.faces.new((rangs[k][i], rangs[k + 1][i], rangs[k + 1][j], rangs[k][j]))
-            z = P.S(ym, am).z
-            f.material_index = 1 if (z > 1.02 and math.sin(am) > 0.55) else 0
+            # Plafond : bande du dessus, limite droite le long de la cabine.
+            f.material_index = 1 if math.sin(am) > 0.80 else 0
     bmesh.ops.remove_doubles(bm, verts=[v for v in bm.verts if not v.link_faces], dist=0.0)
     bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context="VERTS")
     # Normales vers l'axe de la cabine (vues de l'intérieur).
     commun.orienter(bm, lambda c: -P.dehors_fuselage(c))
-    return objet("cabine_parois", bm, mats=("garnissage", "plafond"), angle=50.0, recalc=False)
+    return objet(nom, bm, mats=("garnissage", "plafond"), angle=50.0, recalc=False)
 
 
 def joint(nom, point, contour, largeur):
@@ -117,11 +124,21 @@ def joints():
     for i in range(1, 41):
         a = P.PB_A1 - (P.PB_A1 - P.PB_A0) * i / 40
         contour.append((P.haut_pare_brise(a), a))
-    objs.append(joint("cabine_joint_pare_brise", lambda Y, a: interieur(Y, a, EP + 0.004), contour, (0.04, 0.06)))
+    objs.append(anneau("cabine_joint_pare_brise", lambda Y, a: interieur(Y, a, EP + 0.004),
+                       P.contour_pare_brise(MARGE_PB + 0.012, n=40), P.contour_pare_brise(-0.004, n=40)))
+    # Montant central vu de l'intérieur.
+    bm = bmesh.new()
+    d = P.MONTANT_DA
+    ys = [P.bas_pare_brise(math.pi / 2) + 0.02 - k * 0.03 for k in range(int((P.bas_pare_brise(math.pi / 2) - P.haut_pare_brise(math.pi / 2)) / 0.03) + 1)]
+    rangs = [[bm.verts.new(interieur(Y, math.pi / 2 + da, EP + 0.006)) for da in (-d, 0.0, d)] for Y in ys]
+    grille(bm, rangs)
+    commun.orienter(bm, lambda c: -P.dehors_fuselage(c))
+    objs.append(objet("cabine_montant_pare_brise", bm, mats=("joint_vitre",), lisse=False, recalc=False))
     for s, cote in ((1, "d"), (-1, "g")):
         f = lambda Y, z, s=s: interieur(Y, P.a_cote(Y, z, s), EP + 0.004)  # noqa: E731
         for nom, (y0, y1, z0, z1) in P.FENETRES:
-            objs.append(joint(f"cabine_joint_{nom}_{cote}", f, P.rect_arrondi(y0, y1, z0, z1, 0.09), (0.04, 0.04)))
+            m = P.CADRE_DEDANS
+            objs.append(joint(f"cabine_joint_{nom}_{cote}", f, P.rect_arrondi(y0 + m, y1 - m, z0 + m, z1 - m, max(P.RAYON_COIN - m, 0.006)), (0.06, 0.06)))
         for k, (yc, zc, r) in enumerate(P.HUBLOTS):
             objs.append(joint(f"cabine_joint_hublot{k}_{cote}", f, P.ellipse(yc, zc, r, r, n=32), (0.035, 0.035)))
     return objs
@@ -141,7 +158,23 @@ def cloison(nom, Y, z_max, mat):
     return bm, nom, mat
 
 
-def plancher():
+def interieur_pour_exterieur():
+    """Intérieur sommaire du modèle extérieur, vu à travers les vitres :
+    parois, plancher, sièges, console, planche de bord."""
+    objs = [parois("interieur_parois"), plancher("interieur_plancher")]
+    for (nom, Y, zmax, mat) in (("interieur_cloison_avant", 1.80, 0.74, "sombre"), ("interieur_cloison_arriere", Y_AR + 0.002, 2.0, "garnissage")):
+        bm, n, m = cloison(nom, Y, zmax, mat)
+        commun.orienter(bm, (lambda c: Vector((0, -1, 0))) if Y > 0 else (lambda c: Vector((0, 1, 0))))
+        objs.append(objet(n, bm, mats=(m,), lisse=False, recalc=False))
+    for x, cote in ((-0.26, "g"), (0.26, "d")):
+        objs += siege(f"interieur_siege_avant_{cote}", x, 1.00)
+        objs += siege(f"interieur_siege_arriere_{cote}", x, -0.05, haut_assise=0.10)
+    objs.append(boite("interieur_console", (0.0, 1.30, -0.12), (0.17, 0.80, 0.46), "sombre", biseau=0.02))
+    objs.append(boite("interieur_planche", (0.0, 1.74, 0.48), (1.10, 0.10, 0.52), "sombre", biseau=0.03))
+    return objs
+
+
+def plancher(nom="cabine_plancher"):
     bm = bmesh.new()
     ys = [Y_AV - 0.05 - i * 0.1 for i in range(int((Y_AV - 0.05 - Y_AR) / 0.1) + 1)]
     rangs = []
@@ -150,7 +183,7 @@ def plancher():
         rangs.append([bm.verts.new((-x, Y, Z_PLANCHER)), bm.verts.new((0.0, Y, Z_PLANCHER)), bm.verts.new((x, Y, Z_PLANCHER))])
     grille(bm, rangs)
     commun.orienter(bm, lambda c: Vector((0, 0, 1)))
-    return objet("cabine_plancher", bm, mats=("moquette",), lisse=False, recalc=False)
+    return objet(nom, bm, mats=("moquette",), lisse=False, recalc=False)
 
 
 def boite(nom, centre, taille, mat, biseau=0.025, rot_x=0.0):

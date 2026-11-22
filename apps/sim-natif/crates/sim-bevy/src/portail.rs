@@ -847,6 +847,7 @@ fn auth_shell(
                                 });
                         }
                     });
+                l.spawn((Text::new(crate::fleet::AVERTISSEMENT_COURT), tf(f, 12.0), TextColor(Color::srgb(0.72, 0.76, 0.82))));
             });
             // Droite : formulaire.
             card.spawn(Node {

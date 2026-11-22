@@ -10,9 +10,11 @@ Dépendances (outillage seulement, pas le jeu) :
 Usage :
     python apps/sim-natif/tools/gen_dashboard_assets.py
 
-Les émojis sont rendus avec la police Segoe UI Emoji de Windows : pratique en
-développement, mais à REMPLACER par Twemoji (CC-BY 4.0) avant toute
-distribution publique du jeu (licence Microsoft non redistribuable).
+Les émojis (punaise, mégaphone, visage soulagé) sont dessinés ici en SVG :
+création propre, sans police ni jeu d'émojis tiers (l'ancienne version passait
+par Segoe UI Emoji de Microsoft, non redistribuable). Les tracés des icônes de
+trait viennent de Lucide (https://lucide.dev, licence ISC) : la mention est
+reprise dans LICENCES-TIERCES.txt (tools/licences_tierces.py).
 """
 
 import io
@@ -154,19 +156,29 @@ def avatar() -> None:
     save(img, "avatar.png")
 
 
-def emoji(ch: str, name: str, size: int = 128) -> None:
-    path = r"C:\Windows\Fonts\seguiemj.ttf"
-    if not os.path.exists(path):
-        print("   (police émoji absente, ignoré :", name, ")")
-        return
-    font = ImageFont.truetype(path, 109)
-    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    bbox = d.textbbox((0, 0), ch, font=font, embedded_color=True)
-    x = (size - (bbox[2] - bbox[0])) / 2 - bbox[0]
-    y = (size - (bbox[3] - bbox[1])) / 2 - bbox[1]
-    d.text((x, y), ch, font=font, embedded_color=True)
-    save(img, f"emoji_{name}.png")
+EMOJIS = {
+    # Punaise rouge, piquée en biais.
+    "pin": '<path d="M70 18 110 58 94 66 80 92 36 48 62 34Z" fill="#e5484d"/>'
+    '<path d="M70 18 110 58 104 61 67 24Z" fill="#ff8a8f"/>'
+    '<path d="M50 78 18 110" stroke="#9aa4b2" stroke-width="7" stroke-linecap="round"/>'
+    '<path d="M36 48 80 92" stroke="#b4232a" stroke-width="6" stroke-linecap="round"/>',
+    # Mégaphone orange.
+    "megaphone": '<path d="M22 50h18l52-26v80L40 78H22a6 6 0 0 1-6-6V56a6 6 0 0 1 6-6Z" fill="#f5a524"/>'
+    '<path d="M92 24v80" stroke="#c77700" stroke-width="10" stroke-linecap="round"/>'
+    '<path d="M34 78 44 106h14L50 78Z" fill="#c77700"/>'
+    '<path d="M104 50q10 14 0 28" fill="none" stroke="#f5a524" stroke-width="7" stroke-linecap="round"/>',
+    # Visage soulagé : yeux fermés en arc, joues, sourire.
+    "relieved": '<circle cx="64" cy="64" r="56" fill="#ffcc4d"/>'
+    '<circle cx="64" cy="64" r="56" fill="none" stroke="#e6a817" stroke-width="3"/>'
+    '<path d="M34 54q10 9 20 0M74 54q10 9 20 0" fill="none" stroke="#5b3a00" stroke-width="6" stroke-linecap="round"/>'
+    '<circle cx="36" cy="74" r="9" fill="#ff9a6b" opacity="0.6"/><circle cx="92" cy="74" r="9" fill="#ff9a6b" opacity="0.6"/>'
+    '<path d="M46 84q18 16 36 0" fill="none" stroke="#5b3a00" stroke-width="6" stroke-linecap="round"/>',
+}
+
+
+def emoji(name: str, size: int = 128) -> None:
+    svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">{EMOJIS[name]}</svg>'
+    save(svg_png(svg, size, size), f"emoji_{name}.png")
 
 
 def main() -> None:
@@ -177,10 +189,8 @@ def main() -> None:
     radar()
     rank_orb()
     avatar()
-    emoji("\U0001F4CC", "pin")
-    emoji("\U0001F4E3", "megaphone")
-    emoji("✈️", "plane")
-    emoji("\U0001F60C", "relieved")
+    for nom in EMOJIS:
+        emoji(nom)
 
 
 if __name__ == "__main__":

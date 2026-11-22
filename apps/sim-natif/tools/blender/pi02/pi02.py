@@ -43,6 +43,8 @@ commun.MATERIAUX.update({
     "or": ((0.62, 0.40, 0.10), 0.30, 0.6, {"vernis": 1.0}),
     "bout_helice": ((0.70, 0.46, 0.08), 0.35, 0.0, {}),
     "lettres": ((0.80, 0.81, 0.82), 0.22, 0.0, {"vernis": 1.0}),
+    # Plexiglas teinté, transparent : on voit la cabine à travers.
+    "vitre": ((0.020, 0.030, 0.040), 0.03, 0.0, {"vernis": 1.0, "alpha": 0.32}),
 })
 
 # ---------------------------------------------------------------------------
@@ -57,11 +59,11 @@ STATIONS = [
     (2.70, 0.73, -0.55, 0.63, 2.3, 2.4),
     (2.10, 0.74, -0.57, 0.64, 2.4, 2.6),
     (1.80, 0.84, -0.58, 0.645, 2.4, 2.8),
-    (1.45, 1.12, -0.59, 0.65, 2.3, 3.0),
-    (1.05, 1.27, -0.60, 0.65, 2.2, 3.0),
-    (0.40, 1.29, -0.60, 0.65, 2.2, 3.0),
-    (-0.40, 1.25, -0.58, 0.64, 2.3, 3.0),
-    (-1.20, 1.10, -0.50, 0.59, 2.4, 2.8),
+    (1.45, 1.12, -0.59, 0.65, 2.7, 3.0),
+    (1.05, 1.27, -0.60, 0.65, 3.3, 3.0),
+    (0.40, 1.29, -0.60, 0.65, 3.4, 3.0),
+    (-0.40, 1.25, -0.58, 0.64, 3.2, 3.0),
+    (-1.20, 1.10, -0.50, 0.59, 2.8, 2.8),
     (-2.00, 0.90, -0.36, 0.49, 2.4, 2.6),
     (-3.00, 0.71, -0.16, 0.34, 2.3, 2.4),
     (-4.00, 0.59, 0.03, 0.21, 2.2, 2.2),
@@ -138,10 +140,20 @@ def peau():
         y = y0
         while y > y1:
             ys.append(y)
-            y -= 0.06 if y > 3.5 or y < -4.6 else 0.12
+            # Maillage fin le long de la cabine : bords des ouvertures nets.
+            y -= 0.06 if y > 3.5 or y < -4.6 else (0.025 if -1.7 < y < 1.96 else 0.12)
         ys.append(y1)
-        rangs = [[bm.verts.new(S(Y, 2 * math.pi * i / NA)) for i in range(NA)] for Y in ys]
-        grille(bm, rangs, fermer_u=True)
+        na = NA if nom == "nez_pi02" else NA_CABINE
+        ang = [2 * math.pi * i / na for i in range(na)]
+        rangs = [[bm.verts.new(S(Y, a)) for a in ang] for Y in ys]
+        for k in range(len(ys) - 1):
+            for i in range(na):
+                j = (i + 1) % na
+                # Percée sous chaque vitre (bord caché par le cadre).
+                if nom == "fuselage" and dans_vitrage((ys[k] + ys[k + 1]) / 2, ang[i] + math.pi / na, MARGE_TROU):
+                    continue
+                bm.faces.new((rangs[k][i], rangs[k][j], rangs[k + 1][j], rangs[k + 1][i]))
+        bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context="VERTS")
         if y1 == Y_QUEUE:
             bm.faces.new(rangs[-1][::-1])
         orienter(bm, dehors_fuselage)
@@ -168,12 +180,17 @@ def tache(nom, point, contour, mats, k=5):
     return bm
 
 
-def rect_arrondi(u0, u1, v0, v1, r, n=6):
-    pts = []
+def rect_arrondi(u0, u1, v0, v1, r, n=6, k=12):
+    """Rectangle à coins arrondis ; chaque côté droit est coupé en `k`
+    segments (il épouse la courbure du fuselage au lieu de passer dessous)."""
+    coins = []
     for cu, cv, a0 in ((u1 - r, v1 - r, 0), (u0 + r, v1 - r, 90), (u0 + r, v0 + r, 180), (u1 - r, v0 + r, 270)):
-        for i in range(n + 1):
-            a = math.radians(a0 + 90 * i / n)
-            pts.append((cu + r * math.cos(a), cv + r * math.sin(a)))
+        coins.append([(cu + r * math.cos(math.radians(a0 + 90 * i / n)), cv + r * math.sin(math.radians(a0 + 90 * i / n))) for i in range(n + 1)])
+    pts = []
+    for c, suivant in zip(coins, coins[1:] + coins[:1]):
+        pts += c
+        (ua, va), (ub, vb) = c[-1], suivant[0]
+        pts += [(ua + (ub - ua) * j / k, va + (vb - va) * j / k) for j in range(1, k)]
     return pts
 
 
@@ -185,9 +202,62 @@ def sur_flanc(s, off):
     return lambda Y, z: S(Y, a_cote(Y, z, s), off)
 
 
-# Fenêtres latérales (Y avant, Y arrière, z bas, z haut) et hublots (Y, z, rayon).
-FENETRES = (("vitre_avant", (0.42, 1.12, 0.62, 1.08)), ("vitre_arriere", (-0.52, 0.30, 0.62, 1.04)))
-HUBLOTS = ((-0.92, 0.68, 0.13), (-1.32, 0.68, 0.13))
+# Fenêtres latérales rectangulaires (Y avant, Y arrière, z bas, z haut),
+# coins à peine arrondis : porte avant, place arrière, deux fenêtres de cabine.
+FENETRES = (
+    ("vitre_avant", (0.50, 1.34, 0.64, 1.12)),
+    ("vitre_arriere", (-0.50, 0.30, 0.64, 1.15)),
+    ("vitre_cabine", (-1.08, -0.66, 0.64, 1.08)),
+    ("vitre_fond", (-1.52, -1.20, 0.62, 0.97)),
+)
+HUBLOTS = ()
+RAYON_COIN = 0.045
+NA_CABINE = 144
+# La peau est percée à cette distance en retrait du bord de la vitre ; le
+# cadre (CADRE_DEDANS vers l'intérieur, CADRE_DEHORS vers l'extérieur) cache
+# le bord en escalier.
+MARGE_TROU = 0.016
+CADRE_DEDANS, CADRE_DEHORS = 0.034, 0.010
+
+
+def dans_rect(Y, z, y0, y1, z0, z1, r=RAYON_COIN, m=0.0):
+    y0, y1, z0, z1, r = y0 + m, y1 - m, z0 + m, z1 - m, max(r - m, 0.002)
+    if not (y0 < Y < y1 and z0 < z < z1):
+        return False
+    cy = min(max(Y, y0 + r), y1 - r)
+    cz = min(max(z, z0 + r), z1 - r)
+    return (Y - cy) ** 2 + (z - cz) ** 2 <= r * r
+
+
+def dans_vitrage(Y, a, m=0.0):
+    """Vrai si (Y, a) est sous une vitre (rentrée de m)."""
+    a = a % (2 * math.pi)
+    da = m / 0.65
+    if PB_A0 + da < a < PB_A1 - da and haut_pare_brise(a) + m < Y < bas_pare_brise(a) - m:
+        return True
+    if abs(math.cos(a)) < 0.15:
+        return False
+    z = S(Y, a).z
+    return any(dans_rect(Y, z, y0, y1, z0, z1, m=m) for _, (y0, y1, z0, z1) in FENETRES)
+
+
+def contour_pare_brise(m=0.0, n=20):
+    """Contour (Y, a) du pare-brise, rentré de m (m < 0 : agrandi)."""
+    da = m / 0.65
+    a0, a1 = PB_A0 + da, PB_A1 - da
+    pts = [(bas_pare_brise(a0 + (a1 - a0) * i / n) - m, a0 + (a1 - a0) * i / n) for i in range(n + 1)]
+    pts += [(haut_pare_brise(a1 - (a1 - a0) * i / n) + m, a1 - (a1 - a0) * i / n) for i in range(1, n)]
+    return pts
+
+
+def cadre(nom, point, dedans, dehors, mat="noir"):
+    """Cadre entre deux contours de même nombre de points."""
+    bm = bmesh.new()
+    r1 = [bm.verts.new(point(u, v)) for u, v in dedans]
+    r2 = [bm.verts.new(point(u, v)) for u, v in dehors]
+    grille(bm, [r1, r2], fermer_u=True)
+    orienter(bm, dehors_fuselage)
+    return objet(nom, bm, mats=(mat,), lisse=False)
 
 
 # Le pare-brise enveloppe le dessus entre ces angles (0 : flanc droit) : ses
@@ -201,7 +271,13 @@ def bas_pare_brise(a):
 
 
 def haut_pare_brise(a):
-    return 1.18 + 0.06 * math.sin(math.pi * (a - PB_A0) / (PB_A1 - PB_A0))
+    """Y du haut du pare-brise : il s'arrête au bord du toit (toit plein
+    au-dessus des sièges, comme les avions d'affaires de cette famille)."""
+    return 1.36 + 0.04 * math.sin(math.pi * (a - PB_A0) / (PB_A1 - PB_A0))
+
+
+# Montant central (deux glaces) : demi-largeur en angle autour du dessus.
+MONTANT_DA = 0.035
 
 
 def vitrages():
@@ -211,24 +287,30 @@ def vitrages():
     def pb(Y, a):
         return S(Y, a, 0.004)
 
-    contour = []
-    for i in range(21):  # bas (arête du capot), de droite à gauche
-        a = PB_A0 + (PB_A1 - PB_A0) * i / 20
-        contour.append((bas_pare_brise(a), a))
-    for i in range(1, 21):  # haut (bord du toit), de gauche à droite
-        a = PB_A1 - (PB_A1 - PB_A0) * i / 20
-        contour.append((haut_pare_brise(a), a))
-    bm = tache("pare_brise", pb, contour, ("vitre",), k=6)
+    bm = tache("pare_brise", pb, contour_pare_brise(-0.004), ("vitre",), k=6)
     orienter(bm, dehors_fuselage)
     objs.append(objet("pare_brise", bm, mats=("vitre",), angle=60.0))
+    objs.append(cadre("cadre_pare_brise", lambda Y, a: S(Y, a, 0.006), contour_pare_brise(CADRE_DEDANS), contour_pare_brise(-CADRE_DEHORS)))
+    # Montant central peint entre les deux glaces.
+    a0, a1 = math.pi / 2 - MONTANT_DA, math.pi / 2 + MONTANT_DA
+    bm = tache("montant", lambda Y, a: S(Y, a, 0.007),
+               [(bas_pare_brise(math.pi / 2) + 0.01, a0), (bas_pare_brise(math.pi / 2) + 0.01, a1),
+                (haut_pare_brise(math.pi / 2) - 0.01, a1), (haut_pare_brise(math.pi / 2) - 0.01, a0)], ("peinture",))
+    orienter(bm, dehors_fuselage)
+    objs.append(objet("montant_pare_brise", bm, mats=("peinture",), angle=60.0))
     # Cadre du pare-brise (joint sombre un peu plus grand, dessous).
     for s, cote in ((1, "d"), (-1, "g")):
         f = sur_flanc(s, 0.004)
         # Deux vitres latérales (porte avant, place arrière), coins arrondis.
+        g = sur_flanc(s, 0.006)
         for nom, (y0, y1, z0, z1) in FENETRES:
-            bm = tache(nom, f, rect_arrondi(y0, y1, z0, z1, 0.09), ("vitre",))
+            e = 0.004
+            bm = tache(nom, f, rect_arrondi(y0 - e, y1 + e, z0 - e, z1 + e, RAYON_COIN + e), ("vitre",))
             orienter(bm, dehors_fuselage)
             objs.append(objet(f"{nom}_{cote}", bm, mats=("vitre",), angle=60.0))
+            m, o = CADRE_DEDANS, CADRE_DEHORS
+            objs.append(cadre(f"cadre_{nom}_{cote}", g, rect_arrondi(y0 + m, y1 - m, z0 + m, z1 - m, max(RAYON_COIN - m, 0.006)),
+                              rect_arrondi(y0 - o, y1 + o, z0 - o, z1 + o, RAYON_COIN + o)))
         # Hublots ronds de la soute arrière.
         for k, (yc, zc, rh) in enumerate(HUBLOTS):
             bm = tache("hublot", f, ellipse(yc, zc, rh, rh), ("vitre",))
@@ -236,8 +318,8 @@ def vitrages():
             objs.append(objet(f"hublot{k}_{cote}", bm, mats=("vitre",), angle=60.0))
         # Joint de porte (cabine, côté droit seulement : porte des passagers).
         if s > 0:
-            g = sur_flanc(s, 0.0025)
-            pts = rect_arrondi(-0.62, 0.40, -0.25, 1.03, 0.12, n=5)
+            g = sur_flanc(s, 0.0035)
+            pts = rect_arrondi(-0.60, 0.36, -0.22, 1.21, 0.10, n=5, k=24)
             bm = bmesh.new()
             # Ruban le long du contour (largeur 1,2 cm).
             ext = [g(u, v) for u, v in pts]
@@ -768,6 +850,8 @@ def rendus(dossier, tous, hab=()):
         "3q_arriere": ((0.75, -0.62, 0.32), False),
         "face_basse": ((-0.15, 1.0, 0.02), False),
         "profil": ((-1.0, 0.0, 0.0), True),
+        "gauche": ((-1.0, 0.12, 0.10), False),
+        "droite": ((1.0, 0.12, 0.10), False),
         "dessus": ((0.0, 0.0, 1.0), True),
         "face": ((0.0, 1.0, 0.0), True),
     }
@@ -801,6 +885,12 @@ def main():
     tous += train()
     d, balise, queue = details()
     tous += d
+    # Intérieur vu à travers les vitres (masqué en vue cockpit : l'habitacle
+    # le remplace).
+    sys.modules.setdefault("pi02", sys.modules[__name__])
+    import habitacle_pi02
+
+    tous += habitacle_pi02.interieur_pour_exterieur()
     n_tri = sum(sum(len(p.vertices) - 2 for p in o.data.polygons) for o in tous if o.type == "MESH")
     print(f"[pi02] {len(tous)} pièces, {n_tri} triangles")
     if export:

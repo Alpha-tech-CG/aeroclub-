@@ -2057,7 +2057,7 @@ fn page_carnet(c: &mut ChildBuilder, f: &Fonts, art: &DashArt, d: &Donnees) {
 // Paramètres.
 // ---------------------------------------------------------------------------
 fn page_parametres(c: &mut ChildBuilder, f: &Fonts, d: &Donnees) {
-    entete(c, f, None, "Paramètres", "Son, graphismes, compte et commandes.");
+    entete(c, f, None, "Paramètres", "Son, graphismes, compte, commandes, mentions et crédits.");
     let reglage = |c: &mut ChildBuilder, titre: &str, desc: &str, bouton_label: &str, action: Act| {
         c.spawn(card(UiRect::all(Val::Px(20.0)))).with_children(|k| {
             ligne(k, |r| {
@@ -2117,14 +2117,13 @@ fn page_parametres(c: &mut ChildBuilder, f: &Fonts, d: &Donnees) {
         ligne(k, |r| bouton(r, f, "Tout remettre par défaut", act(Act::CommandesParDefaut), false));
         text(k, pages::CONTROLS_HELP, f.r(14.0), MUTED);
     });
+    section(c, f, "À SAVOIR", |k| text(k, crate::fleet::AVERTISSEMENT, f.r(14.0), SOFT));
     let credits = crate::fleet::credits();
-    if !credits.is_empty() {
-        section(c, f, "CRÉDITS DES MODÈLES 3D", |k| {
-            for cr in &credits {
-                text(k, cr, f.r(14.0), MUTED);
-            }
-        });
-    }
+    section(c, f, "CRÉDITS ET LICENCES", |k| {
+        for cr in &credits {
+            text(k, cr, f.r(14.0), MUTED);
+        }
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -2197,7 +2196,7 @@ fn page_vol_libre(c: &mut ChildBuilder, f: &Fonts, art: &DashArt, d: &Donnees) {
                     .with_children(|w| {
                         carte_cliquable(w, act(Act::ChoisirAvion(i)), if choisi { GOLD } else { LINE }, |k| {
                             ligne(k, |r| {
-                                badge(r, f, code);
+                                badge(r, f, crate::fleet::code_affiche(code));
                                 espace(r);
                                 if choisi {
                                     etat(r, f, "Choisi", Ton::Attention);

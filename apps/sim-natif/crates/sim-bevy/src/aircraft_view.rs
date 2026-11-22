@@ -457,7 +457,7 @@ const MASQUEES_EN_COCKPIT: &[&str] = &[
 
 /// Débuts de noms masqués aussi (pièces du PI 02 posées sur le fuselage,
 /// qui flotteraient dans la cabine sans lui).
-const PREFIXES_MASQUES_EN_COCKPIT: &[&str] = &["capot_", "echappement", "filet_", "joint_porte"];
+const PREFIXES_MASQUES_EN_COCKPIT: &[&str] = &["capot_", "echappement", "filet_", "joint_porte", "interieur_"];
 
 #[derive(Component)]
 pub(crate) struct MasqueeEnCockpit;

@@ -875,7 +875,7 @@ fn garer_avion(sim: &mut fdm::Simulation, p: Vec2) {
     let mut s = fdm::State::on_ground();
     s.position.x = p.y;
     s.position.y = p.x;
-    s.position.z -= crate::world::FIELD_ELEV_M;
+    s.position.z -= crate::world::field_elev();
     let nez = nez_gare();
     s.orientation = Quat::from_rotation_z(nez.x.atan2(nez.y));
     sim.state = s;

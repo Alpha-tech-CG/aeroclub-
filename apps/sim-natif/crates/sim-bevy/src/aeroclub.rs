@@ -14,9 +14,18 @@ use crate::pages::UiFonts;
 
 /// Position du bâtiment (repère piste : le long de l'axe, latéral) — derrière
 /// l'aire de trafic principale, entre la tour et le bout de l'aire.
-pub(crate) const AEROCLUB: (f32, f32) = (-420.0, 705.0);
-/// Aérogare (pois.json « aerogare-maya-maya »), même repère.
-pub(crate) const AEROGARE: (f32, f32) = (-807.0, 689.0);
+/// À Maya-Maya : (−420, 705), 115 m derrière la place de l'élève ; ailleurs,
+/// même recul derrière la 1re place de parking de la région.
+pub(crate) fn aeroclub() -> (f32, f32) {
+    let p = crate::aerodrome::places_parking()[0];
+    (p.0, p.1 + 115.0 * p.1.signum())
+}
+/// Aérogare (pois.json « aerogare-maya-maya »), même repère ; ailleurs, à côté
+/// de l'aéroclub (sert de point de vue au générique).
+pub(crate) fn aerogare() -> (f32, f32) {
+    let a = aeroclub();
+    (a.0 - 387.0, a.1 - 16.0 * a.1.signum())
+}
 
 const LONGUEUR: f32 = 64.0;
 const PROFONDEUR: f32 = 22.0;
@@ -53,20 +62,20 @@ fn depuis_piste(along: f32, lat: f32) -> Vec2 {
 /// Le point (est, nord) est-il sur le parking ?
 pub(crate) fn sur_parking(p: Vec2) -> bool {
     let (along, lat) = vers_piste(p);
-    (along - AEROCLUB.0).abs() < PARKING_X && (PARKING_Z.0..PARKING_Z.1).contains(&(lat - AEROCLUB.1))
+    (along - aeroclub().0).abs() < PARKING_X && (PARKING_Z.0..PARKING_Z.1).contains(&(lat - aeroclub().1))
 }
 
 /// Place de la voiture du pilote : (est, nord) et direction du nez (vers le bâtiment).
 pub(crate) fn place_voiture() -> (Vec2, Vec2) {
     let x = -PARKING_X + (PLACE_PILOTE + 0.5) * PLACE;
-    let c = depuis_piste(AEROCLUB.0 + x, AEROCLUB.1 + (PLACE_Z.0 + PLACE_Z.1) / 2.0);
+    let c = depuis_piste(aeroclub().0 + x, aeroclub().1 + (PLACE_Z.0 + PLACE_Z.1) / 2.0);
     (c, (depuis_piste(0.0, -1.0) - depuis_piste(0.0, 0.0)).normalize())
 }
 
 /// Emprise du bâtiment (est, nord) : centre, direction de sa longueur,
 /// demi-longueur, demi-profondeur, hauteur (enseigne comprise).
 pub(crate) fn emprise() -> (Vec2, Vec2, f32, f32, f32) {
-    let c = depuis_piste(AEROCLUB.0, AEROCLUB.1);
+    let c = depuis_piste(aeroclub().0, aeroclub().1);
     (c, (depuis_piste(1.0, 0.0) - depuis_piste(0.0, 0.0)).normalize(), LONGUEUR / 2.0, PROFONDEUR / 2.0, HAUTEUR + 4.0)
 }
 
@@ -90,7 +99,7 @@ pub(crate) struct AeroclubPlugin;
 
 impl Plugin for AeroclubPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, setup_aeroclub).add_systems(Update, figer_enseigne);
+        app.add_systems(crate::monde::ConstruireMonde, setup_aeroclub).add_systems(Update, figer_enseigne);
     }
 }
 
@@ -100,9 +109,9 @@ struct CameraEnseigne(u32);
 /// Repère du bâtiment : x le long de la piste, y en haut, z en s'éloignant de la
 /// piste (la façade principale regarde vers −z, donc vers la piste).
 fn repere() -> Transform {
-    let o = monde(AEROCLUB.0, AEROCLUB.1, 0.0);
-    let ex = (monde(AEROCLUB.0 + 1.0, AEROCLUB.1, 0.0) - o).normalize();
-    let ez = (monde(AEROCLUB.0, AEROCLUB.1 + 1.0, 0.0) - o).normalize();
+    let o = monde(aeroclub().0, aeroclub().1, 0.0);
+    let ex = (monde(aeroclub().0 + 1.0, aeroclub().1, 0.0) - o).normalize();
+    let ez = (monde(aeroclub().0, aeroclub().1 + 1.0, 0.0) - o).normalize();
     Transform::from_translation(o).with_rotation(Quat::from_mat3(&Mat3::from_cols(ex, Vec3::Y, ez)))
 }
 
@@ -239,7 +248,7 @@ mod tests {
     fn repere_droit_et_face_a_la_piste() {
         let t = repere();
         // La façade (−z local) regarde vers la piste : le centre de piste est de ce côté.
-        let vers_piste = (monde(AEROCLUB.0, 0.0, 0.0) - t.translation).normalize();
+        let vers_piste = (monde(aeroclub().0, 0.0, 0.0) - t.translation).normalize();
         assert!((t.rotation * Vec3::NEG_Z).dot(vers_piste) > 0.99);
         // Repère direct.
         let m = Mat3::from_quat(t.rotation);

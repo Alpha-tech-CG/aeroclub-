@@ -28,7 +28,7 @@ impl MaterialExtension for Vagues {
 /// Eau brune du Congo (limon), lisse : les vagues viennent du shader.
 pub(crate) fn materiau_eau() -> MatEau {
     ExtendedMaterial {
-        base: StandardMaterial { base_color: Color::srgb(0.26, 0.27, 0.20), perceptual_roughness: 0.06, reflectance: 0.6, ..default() },
+        base: StandardMaterial { base_color: Color::srgb_from_array(crate::region::r().couleur_eau), perceptual_roughness: 0.06, reflectance: 0.6, ..default() },
         extension: Vagues { vent: Vec4::new(0.0, 1.0, 0.3, 0.0) },
     }
 }

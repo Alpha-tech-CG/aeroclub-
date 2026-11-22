@@ -12,7 +12,7 @@ use bevy::pbr::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 
 use crate::aerodrome::{rwy_dir_to_ned, rwy_to_ned, REVETEMENT};
-use crate::world::FIELD_ELEV_M;
+use crate::world::field_elev;
 
 /// Un panneau : image, position (repère piste : along, lat), sens de
 /// circulation de l'avion qui le lit (repère piste), et largeur relative.
@@ -77,7 +77,7 @@ pub(crate) struct PanneauxPlugin;
 
 impl Plugin for PanneauxPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, poser_panneaux);
+        app.add_systems(crate::monde::ConstruireMonde, poser_panneaux);
     }
 }
 
@@ -107,7 +107,7 @@ fn poser_panneaux(mut commands: Commands, assets: Res<AssetServer>, mut meshes: 
         // La face regarde l'avion qui arrive : vers −sens.
         let (fn_, fe) = rwy_dir_to_ned(-imp.sens.0, -imp.sens.1);
         let rot = Quat::from_rotation_y(lacet_vers(fe, fn_));
-        let base = Vec3::new(e, FIELD_ELEV_M + REVETEMENT, -n);
+        let base = Vec3::new(e, field_elev() + REVETEMENT, -n);
         let centre = base + Vec3::Y * (H_PIED + H_PANNEAU / 2.0);
         commands
             .spawn((Transform::from_translation(centre).with_rotation(rot), Visibility::default(), Name::new(format!("panneau {}", imp.image))))
@@ -131,7 +131,7 @@ fn poser_panneaux(mut commands: Commands, assets: Res<AssetServer>, mut meshes: 
             commands.spawn((
                 Mesh3d(meshes.add(Rectangle::new(L_SOL * imp.rapport, L_SOL))),
                 MeshMaterial3d(peinture),
-                Transform::from_xyz(e, FIELD_ELEV_M + REVETEMENT + 0.045, -n).with_rotation(rot),
+                Transform::from_xyz(e, field_elev() + REVETEMENT + 0.045, -n).with_rotation(rot),
                 NotShadowCaster,
                 NotShadowReceiver,
             ));
@@ -164,7 +164,7 @@ mod tests {
 
     #[test]
     fn points_d_arret_signales() {
-        for (a, l) in crate::aerodrome::POINTS_ARRET {
+        for &(a, l) in crate::aerodrome::points_arret() {
             assert!(IMPLANTATIONS.iter().any(|i| i.image.ends_with("_arret") && (i.along - a).abs() < 1.0 && (i.lat - l).abs() < 3.0));
         }
     }

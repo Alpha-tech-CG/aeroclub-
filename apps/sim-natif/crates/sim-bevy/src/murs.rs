@@ -603,7 +603,7 @@ pub(crate) fn maj_murs(
     let mut es = Vec::new();
     for (m, mat, nom) in [(crepi, mc, "Murs"), (tole, mp, "Portails"), (sols, ms, "Cours")] {
         if let Some(m) = m {
-            let mut e = commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mat), tr, plage.clone(), Name::new(nom)));
+            let mut e = commands.spawn((crate::monde::Regional, Mesh3d(meshes.add(m)), MeshMaterial3d(mat), tr, plage.clone(), Name::new(nom)));
             if nom == "Cours" {
                 e.insert(bevy::pbr::NotShadowCaster);
             }

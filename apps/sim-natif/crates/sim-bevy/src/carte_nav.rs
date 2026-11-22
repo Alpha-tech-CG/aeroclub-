@@ -16,9 +16,9 @@ use bevy::prelude::*;
 use bevy::render::render_asset::RenderAssetUsages;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
-use crate::aerodrome::{RWY_CENTER_E, RWY_CENTER_N, RWY_HDG_DEG, RWY_LEN, RWY_WIDTH};
+use crate::aerodrome::{rwy_center_e, rwy_center_n, rwy_hdg_deg, rwy_len, rwy_width};
 use crate::plan_vol::{CTR_RAYON_M, POINTS, ZONES};
-use crate::region::{geo_to_local, shore_distance, REGION_E, REGION_N};
+use crate::region::{geo_to_local, shore_distance, region_e, region_n};
 
 /// Emprise d'une carte (m, repère nord/est) et taille de l'image (px).
 #[derive(Clone, Copy, Debug)]
@@ -35,14 +35,16 @@ pub(crate) struct Vue {
 /// (50 m par pixel). Au-delà du monde 3D, l'eau vient de Natural Earth.
 pub(crate) const NAV: Vue = Vue { e0: -30_000.0, e1: 40_000.0, n0: -26_000.0, n1: 32_000.0, w: 1400, h: 1160 };
 /// Carte VAC : 12 × 12 km autour de la piste (15 m par pixel).
-pub(crate) const VAC: Vue = Vue {
-    e0: RWY_CENTER_E - 6000.0,
-    e1: RWY_CENTER_E + 6000.0,
-    n0: RWY_CENTER_N - 6000.0,
-    n1: RWY_CENTER_N + 6000.0,
-    w: 800,
-    h: 800,
-};
+pub(crate) fn vac() -> Vue {
+    Vue {
+        e0: rwy_center_e() - 6000.0,
+        e1: rwy_center_e() + 6000.0,
+        n0: rwy_center_n() - 6000.0,
+        n1: rwy_center_n() + 6000.0,
+        w: 800,
+        h: 800,
+    }
+}
 
 impl Vue {
     /// (nord, est) → position dans l'image, en fraction (0..1, origine en haut à gauche).
@@ -282,14 +284,14 @@ fn fond(v: &Vue, detail: bool) -> Toile {
     for y in 0..v.h as usize {
         for x in 0..v.w as usize {
             let p = v.depuis_frac(Vec2::new((x as f32 + 0.5) / v.w as f32, (y as f32 + 0.5) / v.h as f32));
-            let dans = p[0] > REGION_N[0] && p[0] < REGION_N[1] && p[1] > REGION_E[0] && p[1] < REGION_E[1];
+            let dans = p[0] > region_n()[0] && p[0] < region_n()[1] && p[1] > region_e()[0] && p[1] < region_e()[1];
             if dans {
                 t.px[y * v.w as usize + x] = garde[y * v.w as usize + x];
             }
         }
     }
     // Agglomérations : densité des rues (OpenStreetMap) lissée.
-    let voies = crate::trafic::lire_routes(crate::trafic::ROUTES);
+    let voies = crate::trafic::lire_routes(crate::trafic::routes());
     let cell = 250.0;
     let (gw, gh) = (((v.e1 - v.e0) / cell) as usize + 1, ((v.n1 - v.n0) / cell) as usize + 1);
     let mut dens = vec![0.0f32; gw * gh];
@@ -392,14 +394,14 @@ fn aeronautique(t: &mut Toile, v: &Vue, detail: bool) {
     }
 
     // Piste de Maya-Maya à l'échelle (et symbole d'aérodrome sur la carte de navigation).
-    let cap = RWY_HDG_DEG.to_radians();
+    let cap = rwy_hdg_deg().to_radians();
     let axe = [cap.cos(), cap.sin()];
-    let demi = RWY_LEN / 2.0;
-    let bout = |s: f32| [RWY_CENTER_N + axe[0] * s, RWY_CENTER_E + axe[1] * s];
+    let demi = rwy_len() / 2.0;
+    let bout = |s: f32| [rwy_center_n() + axe[0] * s, rwy_center_e() + axe[1] * s];
     if !detail {
         t.cercle(c, 14.0, 2.5, MAGENTA, 1.0, false);
     }
-    t.trait_(v.vers_px(bout(-demi)), v.vers_px(bout(demi)), (RWY_WIDTH / m).max(if detail { 7.0 } else { 4.0 }), if detail { NOIR } else { MAGENTA }, 1.0, None);
+    t.trait_(v.vers_px(bout(-demi)), v.vers_px(bout(demi)), (rwy_width() / m).max(if detail { 7.0 } else { 4.0 }), if detail { NOIR } else { MAGENTA }, 1.0, None);
     // Aérodrome de Ndolo (RDC) : gris, hors d'usage pour nous.
     let (nn, ne) = geo_to_local(-4.32673, 15.32767);
     t.cercle(v.vers_px([nn, ne]), 10.0, 2.0, [0.35, 0.35, 0.38], 1.0, false);
@@ -474,10 +476,10 @@ fn aeronautique(t: &mut Toile, v: &Vue, detail: bool) {
 /// terrain : coins (nord, est) dans l'ordre montée initiale, vent traversier,
 /// vent arrière, étape de base, finale.
 pub(crate) fn tour_de_piste() -> [[f32; 2]; 4] {
-    let cap = RWY_HDG_DEG.to_radians();
+    let cap = rwy_hdg_deg().to_radians();
     let (ax, perp) = ([cap.cos(), cap.sin()], [(cap - std::f32::consts::FRAC_PI_2).cos(), (cap - std::f32::consts::FRAC_PI_2).sin()]);
-    let p = |s: f32, d: f32| [RWY_CENTER_N + ax[0] * s + perp[0] * d, RWY_CENTER_E + ax[1] * s + perp[1] * d];
-    let (debut, fin) = (-RWY_LEN / 2.0 - 1500.0, RWY_LEN / 2.0 + 1500.0);
+    let p = |s: f32, d: f32| [rwy_center_n() + ax[0] * s + perp[0] * d, rwy_center_e() + ax[1] * s + perp[1] * d];
+    let (debut, fin) = (-rwy_len() / 2.0 - 1500.0, rwy_len() / 2.0 + 1500.0);
     [p(fin, 0.0), p(fin, 1800.0), p(debut, 1800.0), p(debut, 0.0)]
 }
 
@@ -489,10 +491,10 @@ fn procedures(t: &mut Toile, v: &Vue) {
     for k in 0..3 {
         t.trait_(v.vers_px(c[k]), v.vers_px(c[k + 1]), 3.0, MAGENTA, 0.95, Some((14.0, 8.0)));
     }
-    let cap = RWY_HDG_DEG.to_radians();
-    let seuil = |s: f32| [RWY_CENTER_N + cap.cos() * s, RWY_CENTER_E + cap.sin() * s];
-    t.trait_(v.vers_px(c[3]), v.vers_px(seuil(-RWY_LEN / 2.0)), 3.0, MAGENTA, 0.95, None);
-    t.trait_(v.vers_px(seuil(RWY_LEN / 2.0)), v.vers_px(c[0]), 3.0, MAGENTA, 0.95, None);
+    let cap = rwy_hdg_deg().to_radians();
+    let seuil = |s: f32| [rwy_center_n() + cap.cos() * s, rwy_center_e() + cap.sin() * s];
+    t.trait_(v.vers_px(c[3]), v.vers_px(seuil(-rwy_len() / 2.0)), 3.0, MAGENTA, 0.95, None);
+    t.trait_(v.vers_px(seuil(rwy_len() / 2.0)), v.vers_px(c[0]), 3.0, MAGENTA, 0.95, None);
     // Voies de circulation et aires (aerodrome.json, OSM).
     let g = crate::aerodrome::geometrie();
     for aire in &g.aires {
@@ -574,7 +576,7 @@ impl Cartes {
         if self.fond_nav.is_empty() {
             self.fond_nav = fond_carte(&NAV, false);
             self.nav = images.add(image(&NAV, self.fond_nav.clone()));
-            self.vac = images.add(image(&VAC, fond_carte(&VAC, true)));
+            self.vac = images.add({ let v = vac(); image(&v, fond_carte(&v, true)) });
             let v = Vue { e0: 0.0, e1: 1.0, n0: 0.0, n1: 1.0, w: crate::ils::W, h: crate::ils::H };
             self.ils = images.add(image(&v, crate::ils::carte_ils()));
         }
@@ -746,7 +748,7 @@ pub(crate) fn autres_aerodromes() -> Vec<(String, [f32; 2])> {
 
 /// Textes de la carte VAC.
 pub(crate) fn etiquettes_vac() -> Vec<Etiquette> {
-    let v = VAC;
+    let v = vac();
     let c = tour_de_piste();
     let mut e = Vec::new();
     let mut ajouter = |p: [f32; 2], d: Vec2, texte: &str, style: Style| {
@@ -757,10 +759,10 @@ pub(crate) fn etiquettes_vac() -> Vec<Etiquette> {
     ajouter(c[2], Vec2::new(-0.05, 0.01), "ÉTAPE DE BASE", Style::Point);
     ajouter(c[3], Vec2::new(0.0, 0.02), "FINALE 05", Style::Point);
     ajouter(c[1], Vec2::new(0.01, -0.03), "VENT TRAVERSIER", Style::Point);
-    let cap = RWY_HDG_DEG.to_radians();
-    ajouter([RWY_CENTER_N + cap.cos() * 1800.0, RWY_CENTER_E + cap.sin() * 1800.0], Vec2::new(0.02, 0.0), "23", Style::Aerodrome);
-    ajouter([RWY_CENTER_N - cap.cos() * 1800.0, RWY_CENTER_E - cap.sin() * 1800.0], Vec2::new(-0.04, 0.0), "05", Style::Aerodrome);
-    ajouter([RWY_CENTER_N, RWY_CENTER_E], Vec2::new(0.03, 0.02), "FCBB  1047 ft\n3300 × 45 m", Style::Aerodrome);
+    let cap = rwy_hdg_deg().to_radians();
+    ajouter([rwy_center_n() + cap.cos() * 1800.0, rwy_center_e() + cap.sin() * 1800.0], Vec2::new(0.02, 0.0), "23", Style::Aerodrome);
+    ajouter([rwy_center_n() - cap.cos() * 1800.0, rwy_center_e() - cap.sin() * 1800.0], Vec2::new(-0.04, 0.0), "05", Style::Aerodrome);
+    ajouter([rwy_center_n(), rwy_center_e()], Vec2::new(0.03, 0.02), "FCBB  1047 ft\n3300 × 45 m", Style::Aerodrome);
     for (code, nom, lat, lon) in POINTS {
         let (n, ee) = geo_to_local(lat, lon);
         let f = v.vers_frac([n, ee]);
@@ -803,9 +805,9 @@ mod tests {
     fn tour_de_piste_a_gauche_de_la_piste_05() {
         // Main gauche en 05 : vent arrière au nord-ouest de la piste.
         let c = tour_de_piste();
-        let cap = RWY_HDG_DEG.to_radians();
+        let cap = rwy_hdg_deg().to_radians();
         let gauche = [cap.sin(), -cap.cos()]; // 90° à gauche de l'axe 050° : nord-ouest
-        let mil = [(c[1][0] + c[2][0]) / 2.0 - RWY_CENTER_N, (c[1][1] + c[2][1]) / 2.0 - RWY_CENTER_E];
+        let mil = [(c[1][0] + c[2][0]) / 2.0 - rwy_center_n(), (c[1][1] + c[2][1]) / 2.0 - rwy_center_e()];
         assert!(mil[0] * gauche[0] + mil[1] * gauche[1] > 1500.0);
     }
 }

@@ -36,6 +36,9 @@ mod aerodrome;
 mod decor;
 mod cockpit;
 mod region;
+mod relief_lointain;
+mod transition;
+mod monde;
 mod carte;
 mod hd;
 mod trafic;
@@ -212,6 +215,8 @@ fn main() {
         .add_plugins(peinture::PeinturePlugin)
         .add_plugins(pluie_vitre::PluieVitrePlugin)
         .add_plugins(eau::EauPlugin)
+        .add_plugins(relief_lointain::ReliefLointainPlugin)
+        .add_plugins(transition::TransitionPlugin)
         .add_plugins(herbe::HerbePlugin)
         .add_plugins(citerne::CiternePlugin)
         .add_plugins(ressenti::RessentiPlugin)
@@ -243,7 +248,7 @@ fn main() {
         .add_audio_source::<audio::BruitAudio>()
         .add_systems(
             Startup,
-            (setup_world, setup_aerodrome, setup_decor, region::setup_region, carte::placer_monuments, props::charger_props, maisons::charger_maisons, trafic::setup_trafic, pietons::setup_pietons, eclairage::setup_eclairage, balisage::setup_balisage, setup_aircraft, setup_camera, setup_engine_audio, audio::setup_trafic_audio, audio::setup_bruits, setup_instruments, setup_cockpit, dev_start_aircraft),
+            (setup_world, props::charger_props, setup_aircraft, setup_camera, setup_engine_audio, audio::setup_trafic_audio, audio::setup_bruits, setup_instruments, setup_cockpit, dev_start_aircraft),
         )
         // Le HUD n'existe que pendant le vol (détruit en sortant de l'état).
         .add_systems(OnEnter(AppState::Flight), (setup_hud, instruments::spawn_panel_overlay, carte::spawn_panneau_poi))
@@ -291,7 +296,30 @@ fn main() {
         .add_systems(Update, (carte::maj_progression, carte::visibilite_monuments).chain())
         .add_systems(Update, carte::ombres_chunks)
         .add_systems(Update, masquer_ui_vol_dev.run_if(in_state(pages::AppState::Flight)))
-        .add_systems(Startup, (ronds_points::setup_ronds_points, passants::setup_passants))
+        // Monde régional (relief, aérodrome, ville…) : planning rejoué à chaque bascule de région.
+        .init_schedule(monde::ConstruireMonde)
+        .add_systems(
+            monde::ConstruireMonde,
+            (
+                world::setup_relief,
+                setup_aerodrome,
+                setup_decor,
+                region::setup_region,
+                carte::placer_monuments,
+                maisons::charger_maisons,
+                trafic::setup_trafic,
+                pietons::setup_pietons,
+                eclairage::setup_eclairage,
+                balisage::setup_balisage,
+                ronds_points::setup_ronds_points,
+                passants::setup_passants,
+            ),
+        )
+        .init_resource::<monde::BasculeDemandee>()
+        .init_resource::<monde::Generation>()
+        .add_systems(PostStartup, monde::construire_au_demarrage.before(render::setup_render))
+        .add_systems(Update, monde::basculer.run_if(|b: Res<monde::BasculeDemandee>| b.0.is_some()))
+        .add_systems(Update, (world::construire_relief_progressif, region::construire_ville_progressive))
         .add_systems(Update, (passants::maj_passants.after(update_camera).run_if(generique::scene_3d), passants::habiller_passants))
         .add_systems(Update, (eclairage::maj_eclairage, eclairage::poser_mats, trafic::habiller_vehicules, rues::texturer_rues, maisons::maj_maisons, maisons::masquer_boites, murs::maj_murs))
         .add_systems(Update, (balisage::maj_balisage, balisage::maj_bidir).after(update_camera))

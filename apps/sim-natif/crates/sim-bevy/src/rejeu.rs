@@ -7,7 +7,7 @@
 
 use bevy::prelude::*;
 
-use crate::aerodrome::{rwy_to_ned, THR05};
+use crate::aerodrome::{rwy_to_ned, thr05};
 use crate::carte_nav::{image, Toile, Vue};
 use crate::flight::Sim;
 use crate::input::SimCommand;
@@ -240,8 +240,8 @@ fn dessiner(trace: &TraceVol, f: f32, images: &mut Assets<Image>, handle: &Handl
         // CTR (cercle) et piste de Maya-Maya, en repère.
         let vor = crate::instruments::VOR_NE;
         t.cercle(px(vor[0], vor[1]), CTR_RAYON_M * sc, 1.2, [0.20, 0.30, 0.45], 1.0, true);
-        let (an, ae) = rwy_to_ned(THR05, 0.0);
-        let (bn, be) = rwy_to_ned(-THR05, 0.0);
+        let (an, ae) = rwy_to_ned(thr05(), 0.0);
+        let (bn, be) = rwy_to_ned(-thr05(), 0.0);
         t.trait_(px(an, ae), px(bn, be), 3.0, [0.55, 0.55, 0.60], 1.0, None);
 
         // Trace colorée par l'altitude (vert bas → magenta haut).

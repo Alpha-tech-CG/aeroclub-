@@ -18,49 +18,563 @@ use bevy::render::render_asset::RenderAssetUsages;
 use crate::aerodrome::{airfield_distance, in_approach_funnel};
 use crate::world::{smoothstep, terrain_height};
 
-/// Coordonnées de FCBB (Wikipedia « Maya-Maya Airport »).
-pub(crate) const LAT0: f64 = -4.25167;
-pub(crate) const LON0: f64 = 15.25306;
-/// Niveau du fleuve / Pool Malebo (m) : ≈ 270–272 m (Wikipedia « Pool Malebo »).
-pub(crate) const WATER_LEVEL_M: f32 = 271.0;
+// ---------------------------------------------------------------------------
+// Région active (monde « Congo continu », docs/monde-congo.md).
+// ---------------------------------------------------------------------------
+// Chaque ville est une région : `assets/regions/<id>/region.json` (origine,
+// altitude du terrain, niveau et grille de l'eau, centres urbains). Le repère
+// du jeu (nord, est en mètres, comme `fdm`) part de l'origine de la région
+// ACTIVE ; on change de région (et donc d'origine) sans recompiler. Chaque
+// région n'est lue qu'une fois puis gardée en mémoire (`&'static`), ce qui rend
+// la lecture gratuite dans les boucles chaudes (relief, physique).
 
-/// Grille d'eau (identique à `tools/gen_region.py`).
-const E0: f32 = -14000.0;
-const N0: f32 = -18000.0;
-const CELL: f32 = 60.0;
-const NX: usize = 800;
-const NY: usize = 600;
-static WATER_GRID: &[u8] = include_bytes!("../../../assets/regions/brazzaville/eau.bin");
+use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::Mutex;
 
-/// Étendue de la région couverte par le relief détaillé (m) : [ouest, est], [sud, nord].
-pub(crate) const REGION_E: [f32; 2] = [E0, E0 + CELL * NX as f32];
-pub(crate) const REGION_N: [f32; 2] = [N0, N0 + CELL * NY as f32];
+/// Centre urbain : position réelle (lat, lon), rayon (m), densité au centre.
+#[derive(serde::Deserialize, Clone, Debug)]
+pub(crate) struct Centre {
+    lat: f64,
+    lon: f64,
+    rayon: f32,
+    densite: f32,
+}
 
-/// (latitude, longitude) en degrés → (nord, est) en mètres depuis FCBB.
+#[derive(serde::Deserialize, Clone, Debug)]
+struct OrigineJson {
+    latitude: f64,
+    longitude: f64,
+    altitude: f32,
+}
+
+#[derive(serde::Deserialize, Clone, Debug)]
+struct EauJson {
+    fichier: String,
+    est0: f32,
+    nord0: f32,
+    cellule: f32,
+    nx: usize,
+    ny: usize,
+}
+
+#[derive(serde::Deserialize, Clone, Debug)]
+struct RegionJson {
+    id: String,
+    nom: String,
+    origine: OrigineJson,
+    #[serde(default)]
+    aeroport_principal: String,
+    #[serde(default)]
+    niveau_eau_m: f32,
+    eau: Option<EauJson>,
+    #[serde(default)]
+    centres_urbains: Vec<Centre>,
+    #[serde(default)]
+    centres_affaires: Vec<(f64, f64)>,
+    /// Piste principale mesurée (sinon déduite d'aerodrome.json).
+    piste: Option<crate::aerodrome::PisteRegion>,
+    /// Disposition de l'aérodrome (sinon déduite).
+    disposition: Option<crate::aerodrome::Disposition>,
+    /// Indicatif des organismes (« Brazzaville » → « Brazzaville Tour »).
+    #[serde(default)]
+    indicatif_atc: String,
+    /// Nom usuel du terrain (« Maya-Maya »).
+    #[serde(default)]
+    nom_terrain: String,
+    /// Couleur de l'eau (sRGB) : fleuve limoneux par défaut, océan plus bleu.
+    #[serde(default = "eau_fleuve")]
+    couleur_eau: [f32; 3],
+}
+
+fn eau_fleuve() -> [f32; 3] {
+    [0.26, 0.27, 0.20]
+}
+
+/// Données d'une région chargée.
+pub(crate) struct Region {
+    pub(crate) id: String,
+    pub(crate) nom: String,
+    /// Indicatif OACI de l'aérodrome principal (« FCBB »).
+    pub(crate) oaci: String,
+    /// Indicatif des organismes de contrôle (« Brazzaville »).
+    pub(crate) atc: String,
+    /// Nom usuel du terrain (« Maya-Maya »).
+    pub(crate) terrain: String,
+    tour: String,
+    sol: String,
+    /// Couleur de l'eau (sRGB).
+    pub(crate) couleur_eau: [f32; 3],
+    pub(crate) lat0: f64,
+    pub(crate) lon0: f64,
+    /// Altitude de l'aérodrome principal (m) : plateau du relief procédural.
+    pub(crate) elev: f32,
+    /// Niveau de l'eau (fleuve, mer) en m.
+    pub(crate) niveau_eau: f32,
+    eau: Vec<u8>,
+    e0: f32,
+    n0: f32,
+    cell: f32,
+    nx: usize,
+    ny: usize,
+    centres: Vec<Centre>,
+    centres_affaires: Vec<(f64, f64)>,
+    /// Piste principale de l'aérodrome de la région.
+    pub(crate) piste: crate::aerodrome::PisteRegion,
+    /// Pistes, voies de circulation et aires (OSM, `tools/aerodrome_osm.py`).
+    pub(crate) aerodrome: crate::aerodrome::Geometrie,
+    /// Parking de l'aéroclub, points d'arrêt, tour, hangars, pompiers.
+    pub(crate) disposition: crate::aerodrome::Disposition,
+    /// Réseau routier (`routes.bin`, `tools/routes_region.py`), vide si absent.
+    pub(crate) routes: Vec<u8>,
+    /// Marchés (`marches.json`, `tools/marches_region.py`).
+    pub(crate) marches: String,
+    /// Relief réel (`mnt.bin`, `tools/mnt_region.py`, Copernicus DEM) ; sans
+    /// lui, relief procédural autour de l'altitude du terrain.
+    pub(crate) mnt: Option<Mnt>,
+}
+
+/// Grille d'altitudes (m), rangées du Sud au Nord, en m depuis l'origine.
+pub(crate) struct Mnt {
+    e0: f32,
+    n0: f32,
+    pas: f32,
+    nx: usize,
+    ny: usize,
+    h: Vec<f32>,
+}
+
+impl Mnt {
+    /// Format « MNT1 » (voir tools/mnt_region.py).
+    fn lire(b: &[u8]) -> Option<Self> {
+        if b.len() < 24 || &b[..4] != b"MNT1" {
+            return None;
+        }
+        let u = |i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
+        let f = |i: usize| f32::from_le_bytes(b[i..i + 4].try_into().unwrap());
+        let (nx, ny) = (u(4) as usize, u(8) as usize);
+        if b.len() != 24 + nx * ny * 4 || nx < 2 || ny < 2 {
+            return None;
+        }
+        let h = b[24..].chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
+        Some(Self { e0: f(12), n0: f(16), pas: f(20), nx, ny, h })
+    }
+
+    /// Altitude bilinéaire ; None hors de la grille.
+    pub(crate) fn altitude(&self, north: f32, east: f32) -> Option<f32> {
+        let x = (east - self.e0) / self.pas;
+        let y = (north - self.n0) / self.pas;
+        if x < 0.0 || y < 0.0 || x > (self.nx - 1) as f32 || y > (self.ny - 1) as f32 {
+            return None;
+        }
+        let (i, j) = ((x as usize).min(self.nx - 2), (y as usize).min(self.ny - 2));
+        let (fx, fy) = (x - i as f32, y - j as f32);
+        let g = |i: usize, j: usize| self.h[j * self.nx + i];
+        let a = g(i, j) + (g(i + 1, j) - g(i, j)) * fx;
+        let b = g(i, j + 1) + (g(i + 1, j + 1) - g(i, j + 1)) * fx;
+        Some(a + (b - a) * fy)
+    }
+}
+
+/// Relief réel de la région active au point (nord, est), s'il existe.
+pub(crate) fn mnt(north: f32, east: f32) -> Option<f32> {
+    r().mnt.as_ref()?.altitude(north, east)
+}
+
+/// Relief de tout le Congo (`regions/congo/mnt_national.bin`,
+/// `tools/mnt_national.py`) : grille géographique, sert entre les villes.
+pub(crate) struct MntNational {
+    lon0: f64,
+    lat0: f64,
+    pas: f64,
+    nlon: usize,
+    nlat: usize,
+    h: Vec<i16>,
+}
+
+impl MntNational {
+    fn lire(b: &[u8]) -> Option<Self> {
+        if b.len() < 36 || &b[..4] != b"MNG1" {
+            return None;
+        }
+        let u = |i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap()) as usize;
+        let d = |i: usize| f64::from_le_bytes(b[i..i + 8].try_into().unwrap());
+        let (nlon, nlat) = (u(4), u(8));
+        if b.len() != 36 + nlon * nlat * 2 || nlon < 2 || nlat < 2 {
+            return None;
+        }
+        let h = b[36..].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
+        Some(Self { lon0: d(12), lat0: d(20), pas: d(28), nlon, nlat, h })
+    }
+
+    /// Altitude bilinéaire (m) ; None hors de la grille.
+    pub(crate) fn altitude(&self, lat: f64, lon: f64) -> Option<f32> {
+        let x = (lon - self.lon0) / self.pas;
+        let y = (lat - self.lat0) / self.pas;
+        if x < 0.0 || y < 0.0 || x > (self.nlon - 1) as f64 || y > (self.nlat - 1) as f64 {
+            return None;
+        }
+        let (i, j) = ((x as usize).min(self.nlon - 2), (y as usize).min(self.nlat - 2));
+        let (fx, fy) = ((x - i as f64) as f32, (y - j as f64) as f32);
+        let g = |i: usize, j: usize| self.h[j * self.nlon + i] as f32;
+        let a = g(i, j) + (g(i + 1, j) - g(i, j)) * fx;
+        let b = g(i, j + 1) + (g(i + 1, j + 1) - g(i, j + 1)) * fx;
+        Some(a + (b - a) * fy)
+    }
+}
+
+/// Relief national, lu une fois (None si le fichier n'est pas installé).
+pub(crate) fn mnt_national() -> Option<&'static MntNational> {
+    static M: std::sync::OnceLock<Option<MntNational>> = std::sync::OnceLock::new();
+    M.get_or_init(|| {
+        let p = crate::fleet::asset_root().join("regions").join("congo").join("mnt_national.bin");
+        let m = std::fs::read(&p).ok().and_then(|b| MntNational::lire(&b));
+        if m.is_none() {
+            info!("relief national absent ({}) : plateau hors des villes", p.display());
+        }
+        m
+    })
+    .as_ref()
+}
+
+/// Altitude du relief national au point (nord, est) de la région active.
+pub(crate) fn relief_national(north: f32, east: f32) -> Option<f32> {
+    let (lat, lon) = local_to_geo(north, east);
+    mnt_national()?.altitude(lat, lon)
+}
+
+/// Le point est-il dans la grille d'eau détaillée de la région active ?
+pub(crate) fn dans_region(north: f32, east: f32) -> bool {
+    let (e, n) = (region_e(), region_n());
+    east >= e[0] && east <= e[1] && north >= n[0] && north <= n[1]
+}
+
+/// Niveau de l'eau au point : celui de la région (fleuve, mer) dans sa grille,
+/// la mer (0 m) au-delà.
+pub(crate) fn niveau_eau_en(north: f32, east: f32) -> f32 {
+    if dans_region(north, east) { niveau_eau() } else { 0.0 }
+}
+
+impl Region {
+    /// « Brazzaville Tour ».
+    pub(crate) fn nom_tour(&'static self) -> &'static str {
+        &self.tour
+    }
+    /// « Brazzaville Sol ».
+    pub(crate) fn nom_sol(&'static self) -> &'static str {
+        &self.sol
+    }
+    /// En-tête de l'ATIS : « Brazzaville Maya-Maya ».
+    pub(crate) fn atis_entete(&self) -> String {
+        if self.terrain.is_empty() { self.atc.clone() } else { format!("{} {}", self.atc, self.terrain) }
+    }
+
+    /// Fichier de la région sur le disque (`assets/regions/<id>/<nom>`).
+    pub(crate) fn fichier(&self, nom: &str) -> std::path::PathBuf {
+        crate::fleet::asset_root().join("regions").join(&self.id).join(nom)
+    }
+}
+
+const EMB_BZV_REGION: &str = include_str!("../../../assets/regions/brazzaville/region.json");
+static EMB_BZV_EAU: &[u8] = include_bytes!("../../../assets/regions/brazzaville/eau.bin");
+const EMB_BZV_AERODROME: &str = include_str!("../../../assets/regions/brazzaville/aerodrome.json");
+static EMB_BZV_ROUTES: &[u8] = include_bytes!("../../../assets/regions/brazzaville/routes.bin");
+const EMB_BZV_MARCHES: &str = include_str!("../../../assets/regions/brazzaville/marches.json");
+
+/// Région de départ par défaut.
+pub(crate) const REGION_DEFAUT: &str = "brazzaville";
+
+static ACTIVE: AtomicPtr<Region> = AtomicPtr::new(std::ptr::null_mut());
+static CHARGEES: Mutex<Vec<&'static Region>> = Mutex::new(Vec::new());
+
+fn construire(j: RegionJson, eau_octets: Option<Vec<u8>>, aerodrome: crate::aerodrome::Geometrie, routes: Vec<u8>, marches: String, mnt: Option<Mnt>) -> Region {
+    let (eau, e0, n0, cell, nx, ny) = match (j.eau, eau_octets) {
+        (Some(e), Some(b)) if b.len() == e.nx * e.ny => (b, e.est0, e.nord0, e.cellule, e.nx, e.ny),
+        (Some(e), Some(b)) => {
+            warn!("région {} : {} ne fait pas {} × {} octets ({}) — eau ignorée", j.id, e.fichier, e.nx, e.ny, b.len());
+            (Vec::new(), 0.0, 0.0, 1.0, 0, 0)
+        }
+        _ => (Vec::new(), 0.0, 0.0, 1.0, 0, 0),
+    };
+    let piste = j
+        .piste
+        .clone()
+        .or_else(|| {
+            // La plus longue des pistes valides (OSM contient parfois des pistes
+            // fermées en surface, ou de longueur nulle).
+            aerodrome
+                .pistes
+                .iter()
+                .filter_map(|p| crate::aerodrome::PisteRegion::depuis_axe(&p.axe, p.largeur))
+                .max_by(|a, b| a.longueur.total_cmp(&b.longueur))
+        })
+        .unwrap_or_else(|| {
+            warn!("région {} : aucune piste connue, piste N-S de 2 000 m à l'origine", j.id);
+            crate::aerodrome::PisteRegion { cap_deg: 0.0, longueur: 2000.0, largeur: 30.0, centre_n: 0.0, centre_e: 0.0 }
+        });
+    let atc = if j.indicatif_atc.is_empty() { j.nom.clone() } else { j.indicatif_atc.clone() };
+    let disposition = j.disposition.clone().unwrap_or_else(|| crate::aerodrome::Disposition::deduite(&piste, &aerodrome));
+    Region {
+        mnt,
+        disposition,
+        piste,
+        aerodrome,
+        routes,
+        marches,
+        id: j.id,
+        nom: j.nom,
+        oaci: j.aeroport_principal,
+        couleur_eau: j.couleur_eau,
+        tour: format!("{atc} Tour"),
+        sol: format!("{atc} Sol"),
+        atc,
+        terrain: j.nom_terrain,
+        lat0: j.origine.latitude,
+        lon0: j.origine.longitude,
+        elev: j.origine.altitude,
+        niveau_eau: j.niveau_eau_m,
+        eau,
+        e0,
+        n0,
+        cell,
+        nx,
+        ny,
+        centres: j.centres_urbains,
+        centres_affaires: j.centres_affaires,
+    }
+}
+
+/// Lit une région sur le disque (`assets/regions/<id>/`), Brazzaville en
+/// secours depuis le binaire.
+fn lire_region(id: &str) -> Option<Region> {
+    let dir = crate::fleet::asset_root().join("regions").join(id);
+    let texte = std::fs::read_to_string(dir.join("region.json")).ok();
+    let texte = match (texte, id) {
+        (Some(t), _) => t,
+        (None, REGION_DEFAUT) => EMB_BZV_REGION.to_string(),
+        (None, _) => return None,
+    };
+    let j: RegionJson = match serde_json::from_str(&texte) {
+        Ok(j) => j,
+        Err(e) => {
+            warn!("regions/{id}/region.json illisible : {e}");
+            return None;
+        }
+    };
+    let eau = j
+        .eau
+        .as_ref()
+        .and_then(|e| std::fs::read(dir.join(&e.fichier)).ok())
+        .or_else(|| (id == REGION_DEFAUT).then(|| EMB_BZV_EAU.to_vec()));
+    let aero_txt = std::fs::read_to_string(dir.join("aerodrome.json")).ok().or_else(|| (id == REGION_DEFAUT).then(|| EMB_BZV_AERODROME.to_string()));
+    let aerodrome = match aero_txt.map(|t| serde_json::from_str(&t)) {
+        Some(Ok(g)) => g,
+        Some(Err(e)) => {
+            warn!("regions/{id}/aerodrome.json illisible : {e}");
+            Default::default()
+        }
+        None => Default::default(),
+    };
+    let bzv = id == REGION_DEFAUT;
+    let routes = std::fs::read(dir.join("routes.bin")).ok().or_else(|| bzv.then(|| EMB_BZV_ROUTES.to_vec())).unwrap_or_default();
+    let marches = std::fs::read_to_string(dir.join("marches.json"))
+        .ok()
+        .or_else(|| bzv.then(|| EMB_BZV_MARCHES.to_string()))
+        .unwrap_or_else(|| r#"{"marches": []}"#.to_string());
+    let mnt = std::fs::read(dir.join("mnt.bin")).ok().and_then(|b| {
+        let m = Mnt::lire(&b);
+        if m.is_none() {
+            warn!("regions/{id}/mnt.bin illisible : relief procédural");
+        }
+        m
+    });
+    Some(construire(j, eau, aerodrome, routes, marches, mnt))
+}
+
+/// Région chargée (lue une fois, gardée en mémoire).
+pub(crate) fn region(id: &str) -> Option<&'static Region> {
+    let mut c = CHARGEES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(r) = c.iter().find(|r| r.id == id) {
+        return Some(*r);
+    }
+    let r: &'static Region = Box::leak(Box::new(lire_region(id)?));
+    c.push(r);
+    Some(r)
+}
+
+/// Rend `id` active : le repère du jeu part de son origine. Faux si la région
+/// est introuvable (la région active ne change pas).
+pub(crate) fn activer(id: &str) -> bool {
+    match region(id) {
+        Some(r) => {
+            ACTIVE.store(r as *const Region as *mut Region, Ordering::Release);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Région active (Brazzaville tant qu'aucune autre n'a été activée ;
+/// `ACADEMIE_REGION=<id>` choisit celle du démarrage).
+pub(crate) fn r() -> &'static Region {
+    let p = ACTIVE.load(Ordering::Acquire);
+    if !p.is_null() {
+        // SAFETY : les régions sont `Box::leak` (jamais libérées).
+        return unsafe { &*p };
+    }
+    let depart = region_au_lancement();
+    if !activer(&depart) {
+        warn!("région « {depart} » introuvable : Brazzaville");
+        activer(REGION_DEFAUT);
+    }
+    // SAFETY : idem, `activer` vient de poser une région `Box::leak`.
+    unsafe { &*ACTIVE.load(Ordering::Acquire) }
+}
+
+/// Région où commence le jeu : `ACADEMIE_REGION`, sinon le choix du joueur
+/// (Paramètres → Région de départ, fichier `region_depart.txt`), sinon Brazzaville.
+pub(crate) fn region_au_lancement() -> String {
+    if let Ok(r) = std::env::var("ACADEMIE_REGION") {
+        return r;
+    }
+    std::fs::read_to_string(crate::career::data_dir().join("region_depart.txt"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| REGION_DEFAUT.to_string())
+}
+
+/// Région choisie pour le PROCHAIN lancement.
+pub(crate) fn region_choisie() -> String {
+    std::fs::read_to_string(crate::career::data_dir().join("region_depart.txt"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| r().id.clone())
+}
+
+/// Enregistre la région du prochain lancement.
+pub(crate) fn choisir_region_depart(id: &str) -> std::io::Result<()> {
+    let d = crate::career::data_dir();
+    std::fs::create_dir_all(&d)?;
+    std::fs::write(d.join("region_depart.txt"), id)
+}
+
+/// En-tête d'une région installée : id, nom, origine (lat, lon).
+#[derive(Clone, Debug)]
+pub(crate) struct Entete {
+    pub(crate) id: String,
+    pub(crate) nom: String,
+    pub(crate) lat0: f64,
+    pub(crate) lon0: f64,
+}
+
+/// Régions jouables installées (un region.json avec sa grille d'eau), lues
+/// une fois et SANS charger leurs données (eau, relief, routes) : la liste sert
+/// aux Paramètres et, chaque seconde en vol, à la bascule de région.
+pub(crate) fn entetes() -> &'static [Entete] {
+    static E: std::sync::OnceLock<Vec<Entete>> = std::sync::OnceLock::new();
+    E.get_or_init(|| {
+        #[derive(serde::Deserialize)]
+        struct J {
+            id: String,
+            nom: String,
+            origine: OrigineJson,
+        }
+        let mut v: Vec<Entete> = std::fs::read_dir(crate::fleet::asset_root().join("regions"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.path().join("eau.bin").is_file())
+            .filter_map(|e| {
+                let t = std::fs::read_to_string(e.path().join("region.json")).ok()?;
+                let j: J = serde_json::from_str(&t).ok()?;
+                Some(Entete { id: j.id, nom: j.nom, lat0: j.origine.latitude, lon0: j.origine.longitude })
+            })
+            .collect();
+        if !v.iter().any(|x| x.id == REGION_DEFAUT) {
+            let b = region(REGION_DEFAUT).expect("Brazzaville embarquée");
+            v.push(Entete { id: b.id.clone(), nom: b.nom.clone(), lat0: b.lat0, lon0: b.lon0 });
+        }
+        v.sort_by_key(|x| (x.id != REGION_DEFAUT, x.id.clone()));
+        v
+    })
+}
+
+/// Régions jouables installées (id, nom).
+pub(crate) fn regions_pretes() -> Vec<(String, String)> {
+    entetes().iter().map(|e| (e.id.clone(), e.nom.clone())).collect()
+}
+
+/// Niveau du fleuve / de la mer de la région active (m).
+pub(crate) fn niveau_eau() -> f32 {
+    r().niveau_eau
+}
+
+/// Étendue du relief détaillé (m) : [ouest, est] — grille de l'eau de la région
+/// active, à défaut 48 km autour de l'origine.
+pub(crate) fn region_e() -> [f32; 2] {
+    let r = r();
+    if r.nx == 0 {
+        [-24_000.0, 24_000.0]
+    } else {
+        [r.e0, r.e0 + r.cell * r.nx as f32]
+    }
+}
+
+/// Étendue du relief détaillé (m) : [sud, nord].
+pub(crate) fn region_n() -> [f32; 2] {
+    let r = r();
+    if r.ny == 0 {
+        [-18_000.0, 18_000.0]
+    } else {
+        [r.n0, r.n0 + r.cell * r.ny as f32]
+    }
+}
+
+/// (latitude, longitude) en degrés → (nord, est) en mètres depuis l'origine de
+/// la région active.
 pub(crate) fn geo_to_local(lat: f64, lon: f64) -> (f32, f32) {
-    let north = (lat - LAT0) * 110_574.0;
-    let east = (lon - LON0) * 111_320.0 * LAT0.to_radians().cos();
+    let r = r();
+    let north = (lat - r.lat0) * 110_574.0;
+    let east = (lon - r.lon0) * 111_320.0 * r.lat0.to_radians().cos();
     (north as f32, east as f32)
 }
 
-fn grid_at(i: usize, j: usize) -> f32 {
-    WATER_GRID[j * NX + i] as f32 * 8.0 - 500.0
+/// (nord, est) en mètres dans la région active → (latitude, longitude).
+pub(crate) fn local_to_geo(north: f32, east: f32) -> (f64, f64) {
+    let r = r();
+    (r.lat0 + north as f64 / 110_574.0, r.lon0 + east as f64 / (111_320.0 * r.lat0.to_radians().cos()))
 }
 
 /// Distance signée au rivage (m) : > 0 sur terre, < 0 dans l'eau. Hors de la
-/// grille : terre lointaine.
+/// grille (ou région sans eau) : terre lointaine.
 pub(crate) fn shore_distance(north: f32, east: f32) -> f32 {
-    debug_assert_eq!(WATER_GRID.len(), NX * NY, "eau.bin ne correspond pas à la grille");
-    let x = (east - E0) / CELL - 0.5;
-    let y = (north - N0) / CELL - 0.5;
-    if x < 0.0 || y < 0.0 || x >= (NX - 1) as f32 || y >= (NY - 1) as f32 {
+    let r = r();
+    let x = (east - r.e0) / r.cell - 0.5;
+    let y = (north - r.n0) / r.cell - 0.5;
+    if r.nx < 2 || x < 0.0 || y < 0.0 || x >= (r.nx - 1) as f32 || y >= (r.ny - 1) as f32 {
         return 1540.0;
     }
+    let g = |i: usize, j: usize| r.eau[j * r.nx + i] as f32 * 8.0 - 500.0;
     let (i, j) = (x as usize, y as usize);
     let (fx, fy) = (x - i as f32, y - j as f32);
-    let a = grid_at(i, j) + (grid_at(i + 1, j) - grid_at(i, j)) * fx;
-    let b = grid_at(i, j + 1) + (grid_at(i + 1, j + 1) - grid_at(i, j + 1)) * fx;
+    let a = g(i, j) + (g(i + 1, j) - g(i, j)) * fx;
+    let b = g(i, j + 1) + (g(i + 1, j + 1) - g(i, j + 1)) * fx;
     a + (b - a) * fy
+}
+
+/// Rivage d'un relief RÉEL (falaises comprises) : le sol garde son altitude,
+/// seulement relevé à 1 m au-dessus de l'eau sur la berge (60 m) et creusé
+/// sous la surface dans l'eau.
+pub(crate) fn avec_rivage(naturel: f32, north: f32, east: f32) -> f32 {
+    let s = shore_distance(north, east);
+    let eau = niveau_eau();
+    if s >= 0.0 {
+        let berge = eau + 1.0;
+        naturel.max(berge - (berge - eau) * smoothstep(0.0, 60.0, s) + 0.0).max(eau + 0.3)
+    } else {
+        (eau - 2.0 - (-s).min(400.0) * 0.02).min(naturel)
+    }
 }
 
 /// Applique le fleuve à une altitude « naturelle » : berges qui descendent sur
@@ -68,43 +582,16 @@ pub(crate) fn shore_distance(north: f32, east: f32) -> f32 {
 pub(crate) fn with_river(natural: f32, north: f32, east: f32) -> f32 {
     let s = shore_distance(north, east);
     if s >= 0.0 {
-        let shore = WATER_LEVEL_M + 1.0;
+        let shore = niveau_eau() + 1.0;
         shore + (natural - shore) * smoothstep(0.0, 1200.0, s)
     } else {
-        WATER_LEVEL_M - 2.0 - (-s).min(400.0) * 0.02
+        niveau_eau() - 2.0 - (-s).min(400.0) * 0.02
     }
 }
 
 // ---------------------------------------------------------------------------
 // Villes.
 // ---------------------------------------------------------------------------
-
-/// Centre urbain : position réelle (lat, lon), rayon (m), densité au centre.
-struct Centre {
-    lat: f64,
-    lon: f64,
-    rayon: f32,
-    densite: f32,
-}
-
-/// Quartiers (positions publiques approximatives) : Brazzaville Plateau
-/// (tour Nabemba), Poto-Poto/Moungali, Ouenzé, Bacongo/Makélékélé au sud,
-/// Mfilou à l'ouest, Talangaï au nord — l'aéroport est enclavé dans la
-/// ville ; Kinshasa Gombe (Wikipedia), Kinshasa centre-sud, Limete/Masina.
-const CENTRES: &[Centre] = &[
-    Centre { lat: -4.2721, lon: 15.2891, rayon: 4500.0, densite: 1.0 },
-    Centre { lat: -4.2600, lon: 15.2750, rayon: 3500.0, densite: 0.9 },
-    Centre { lat: -4.2450, lon: 15.2750, rayon: 3000.0, densite: 0.9 },
-    Centre { lat: -4.2900, lon: 15.2550, rayon: 3500.0, densite: 0.9 },
-    Centre { lat: -4.2550, lon: 15.2250, rayon: 3000.0, densite: 0.75 },
-    Centre { lat: -4.2150, lon: 15.2950, rayon: 4000.0, densite: 0.7 },
-    Centre { lat: -4.3031, lon: 15.3033, rayon: 3500.0, densite: 1.0 },
-    Centre { lat: -4.3600, lon: 15.3100, rayon: 9000.0, densite: 0.95 },
-    Centre { lat: -4.3800, lon: 15.3900, rayon: 8000.0, densite: 0.85 },
-];
-
-/// Centres d'affaires (immeubles hauts) : Plateau de Brazzaville, Gombe.
-const CENTRES_AFFAIRES: &[(f64, f64)] = &[(-4.2700, 15.2850), (-4.3031, 15.3033)];
 
 /// Tour Nabemba (Brazzaville) : 106 m (Wikipedia « Nabemba Tower ») — repère des tests.
 #[cfg(test)]
@@ -123,7 +610,7 @@ pub(crate) fn urban_density(north: f32, east: f32) -> f32 {
         return 0.0;
     }
     let mut d: f32 = 0.0;
-    for c in CENTRES {
+    for c in &r().centres {
         let (cn, ce) = geo_to_local(c.lat, c.lon);
         let r = ((north - cn).powi(2) + (east - ce).powi(2)).sqrt() / c.rayon;
         if r < 1.0 {
@@ -136,7 +623,7 @@ pub(crate) fn urban_density(north: f32, east: f32) -> f32 {
 }
 
 fn near_business(north: f32, east: f32) -> f32 {
-    CENTRES_AFFAIRES
+    r().centres_affaires
         .iter()
         .map(|&(lat, lon)| {
             let (cn, ce) = geo_to_local(lat, lon);
@@ -208,77 +695,121 @@ pub(crate) struct TuileProcedurale(pub(crate) i32, pub(crate) i32);
 /// Pas de la grille de placement des bâtiments (m).
 const LOT: f32 = 50.0;
 
-/// Construit Brazzaville et Kinshasa (pavés regroupés par tuile) et la tour Nabemba.
+/// Pavés d'une tuile de ville procédurale (cx, cy) ; None si elle est vide.
+fn tuile_ville(tx: i32, ty: i32) -> Option<(Mesh, usize)> {
+    let (e_min, n_min) = (tx as f32 * TILE, ty as f32 * TILE);
+    let mut b = Blocks::default();
+    let lots = (TILE / LOT) as i32;
+    let mut count = 0usize;
+    for lj in 0..lots {
+        for li in 0..lots {
+            let (gi, gj) = (tx * lots + li, ty * lots + lj);
+            let east = e_min + (li as f32 + 0.2 + 0.6 * hash(gi, gj, 1)) * LOT;
+            let north = n_min + (lj as f32 + 0.2 + 0.6 * hash(gi, gj, 2)) * LOT;
+            let dens = urban_density(north, east);
+            if dens <= 0.0 || hash(gi, gj, 3) > dens * 0.95 {
+                continue;
+            }
+            let biz = near_business(north, east);
+            // Quelques immeubles seulement (le Plateau compte peu de tours).
+            let tall = hash(gi, gj, 4) < biz * 0.15;
+            let mut h = if tall { 12.0 + 23.0 * hash(gi, gj, 5) } else { 3.5 + 4.0 * hash(gi, gj, 5) };
+            if in_approach_funnel(north, east) {
+                h = h.min(8.0);
+            }
+            let (w, d) = if tall {
+                (18.0 + 14.0 * hash(gi, gj, 6), 18.0 + 14.0 * hash(gi, gj, 7))
+            } else {
+                (8.0 + 12.0 * hash(gi, gj, 6), 8.0 + 10.0 * hash(gi, gj, 7))
+            };
+            let ground = terrain_height(north, east);
+            let yaw = (hash(gi, gj, 8) - 0.5) * 0.3;
+            let wall = WALLS[(hash(gi, gj, 9) * WALLS.len() as f32) as usize % WALLS.len()];
+            let roof = if tall { [0.55, 0.57, 0.60, 1.0] } else { ROOFS[(hash(gi, gj, 10) * ROOFS.len() as f32) as usize % ROOFS.len()] };
+            b.add(Vec3::new(east, ground - 0.5, -north), Vec3::new(w, h + 0.5, d), yaw, wall, roof);
+            count += 1;
+        }
+    }
+    (!b.idx.is_empty()).then(|| (b.mesh(), count))
+}
+
+/// Tuiles de ville procédurale encore à construire (les plus proches en fin).
+#[derive(Resource, Default)]
+pub(crate) struct VilleEnAttente {
+    tuiles: Vec<(i32, i32)>,
+    mat: Handle<StandardMaterial>,
+}
+
+fn poser_tuile_ville(commands: &mut Commands, meshes: &mut Assets<Mesh>, mat: &Handle<StandardMaterial>, tx: i32, ty: i32) -> usize {
+    let Some((m, n)) = tuile_ville(tx, ty) else { return 0 };
+    commands.spawn((
+        crate::monde::Regional,
+        Mesh3d(meshes.add(m)),
+        MeshMaterial3d(mat.clone()),
+        NotShadowCaster,
+        TuileProcedurale(tx, ty),
+        Name::new("Ville procédurale"),
+    ));
+    n
+}
+
+/// Construit quelques tuiles de ville procédurale en attente par image.
+pub(crate) fn construire_ville_progressive(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, file: Option<ResMut<VilleEnAttente>>) {
+    let Some(mut file) = file else { return };
+    for _ in 0..6 {
+        let Some((tx, ty)) = file.tuiles.pop() else { return };
+        let mat = file.mat.clone();
+        poser_tuile_ville(&mut commands, &mut meshes, &mat, tx, ty);
+    }
+}
+
+/// Construit la ville procédurale de la région (pavés regroupés par tuile) :
+/// les tuiles à moins de 6 km de l'avion tout de suite, les autres au fil des
+/// images (`construire_ville_progressive`).
 pub(crate) fn setup_region(
+    avion: Option<Res<crate::flight::Sim>>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut eaux: ResMut<Assets<crate::eau::MatEau>>,
 ) {
     let city_mat = materials.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.85, ..default() });
-    let (tx0, tx1) = ((REGION_E[0] / TILE).floor() as i32, (REGION_E[1] / TILE).ceil() as i32);
-    let (ty0, ty1) = ((REGION_N[0] / TILE).floor() as i32, (REGION_N[1] / TILE).ceil() as i32);
+    let (tx0, tx1) = ((region_e()[0] / TILE).floor() as i32, (region_e()[1] / TILE).ceil() as i32);
+    let (ty0, ty1) = ((region_n()[0] / TILE).floor() as i32, (region_n()[1] / TILE).ceil() as i32);
     let mut count = 0usize;
     // Outil de dev : `ACADEMIE_VILLE_PROC=0` désactive la ville procédurale.
     let (ty0, ty1) = if std::env::var("ACADEMIE_VILLE_PROC").as_deref() == Ok("0") { (0, 0) } else { (ty0, ty1) };
+    let (an, ae) = avion.map_or((0.0, 0.0), |s| (s.0.state.position.x, s.0.state.position.y));
+    let mut file: Vec<(f32, i32, i32)> = Vec::new();
     for ty in ty0..ty1 {
         for tx in tx0..tx1 {
-            let (e_min, n_min) = (tx as f32 * TILE, ty as f32 * TILE);
-            let mut b = Blocks::default();
-            let lots = (TILE / LOT) as i32;
-            for lj in 0..lots {
-                for li in 0..lots {
-                    let (gi, gj) = (tx * lots + li, ty * lots + lj);
-                    let east = e_min + (li as f32 + 0.2 + 0.6 * hash(gi, gj, 1)) * LOT;
-                    let north = n_min + (lj as f32 + 0.2 + 0.6 * hash(gi, gj, 2)) * LOT;
-                    let dens = urban_density(north, east);
-                    if dens <= 0.0 || hash(gi, gj, 3) > dens * 0.95 {
-                        continue;
-                    }
-                    let biz = near_business(north, east);
-                    // Quelques immeubles seulement (le Plateau compte peu de tours).
-                    let tall = hash(gi, gj, 4) < biz * 0.15;
-                    let mut h = if tall { 12.0 + 23.0 * hash(gi, gj, 5) } else { 3.5 + 4.0 * hash(gi, gj, 5) };
-                    if in_approach_funnel(north, east) {
-                        h = h.min(8.0);
-                    }
-                    let (w, d) = if tall {
-                        (18.0 + 14.0 * hash(gi, gj, 6), 18.0 + 14.0 * hash(gi, gj, 7))
-                    } else {
-                        (8.0 + 12.0 * hash(gi, gj, 6), 8.0 + 10.0 * hash(gi, gj, 7))
-                    };
-                    let ground = terrain_height(north, east);
-                    let yaw = (hash(gi, gj, 8) - 0.5) * 0.3;
-                    let wall = WALLS[(hash(gi, gj, 9) * WALLS.len() as f32) as usize % WALLS.len()];
-                    let roof = if tall { [0.55, 0.57, 0.60, 1.0] } else { ROOFS[(hash(gi, gj, 10) * ROOFS.len() as f32) as usize % ROOFS.len()] };
-                    b.add(Vec3::new(east, ground - 0.5, -north), Vec3::new(w, h + 0.5, d), yaw, wall, roof);
-                    count += 1;
-                }
-            }
-            if !b.idx.is_empty() {
-                commands.spawn((
-                    Mesh3d(meshes.add(b.mesh())),
-                    MeshMaterial3d(city_mat.clone()),
-                    NotShadowCaster,
-                    TuileProcedurale(tx, ty),
-                    Name::new("Ville procédurale"),
-                ));
-            }
+            let c = Vec2::new((tx as f32 + 0.5) * TILE, (ty as f32 + 0.5) * TILE);
+            file.push((c.distance(Vec2::new(ae, an)), tx, ty));
         }
     }
+    file.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut attente = VilleEnAttente { tuiles: Vec::new(), mat: city_mat.clone() };
+    for (d, tx, ty) in file {
+        if d < 6_000.0 {
+            count += poser_tuile_ville(&mut commands, &mut meshes, &city_mat, tx, ty);
+        } else {
+            attente.tuiles.push((tx, ty));
+        }
+    }
+    commands.insert_resource(attente);
 
     // (Les monuments, dont la tour Nabemba, sont placés par `carte.rs` d'après pois.json.)
-    info!("région : {count} bâtiments procéduraux (Brazzaville, Kinshasa)");
+    info!("région {} : {count} bâtiments procéduraux autour de l'avion, le reste au fil des images", r().nom);
 
     // Fleuve et Pool Malebo : un grand plan d'eau au niveau du fleuve ; le
     // relief le recouvre partout ailleurs.
     // Eau animée (vagues qui suivent le vent) : voir `eau.rs`.
     let water = eaux.add(crate::eau::materiau_eau());
-    let (cx, cz) = ((REGION_E[0] + REGION_E[1]) / 2.0, -(REGION_N[0] + REGION_N[1]) / 2.0);
+    let (cx, cz) = ((region_e()[0] + region_e()[1]) / 2.0, -(region_n()[0] + region_n()[1]) / 2.0);
     commands.spawn((
-        Mesh3d(meshes.add(Plane3d::default().mesh().size(REGION_E[1] - REGION_E[0], REGION_N[1] - REGION_N[0]))),
+        Mesh3d(meshes.add(Plane3d::default().mesh().size(region_e()[1] - region_e()[0], region_n()[1] - region_n()[0]))),
         MeshMaterial3d(water),
-        Transform::from_xyz(cx, WATER_LEVEL_M, cz),
+        Transform::from_xyz(cx, niveau_eau(), cz),
         NotShadowCaster,
     ));
 }
@@ -307,7 +838,11 @@ mod tests {
 
     #[test]
     fn grille_d_eau_complete() {
-        assert_eq!(WATER_GRID.len(), NX * NY);
+        let b = region(REGION_DEFAUT).unwrap();
+        assert_eq!(b.eau.len(), b.nx * b.ny);
+        assert_eq!((b.nx, b.ny), (800, 600));
+        assert!((b.elev - 319.0).abs() < 0.1 && (b.niveau_eau - 271.0).abs() < 0.1);
+        assert_eq!(b.centres.len(), 9);
     }
 
     #[test]
@@ -334,17 +869,17 @@ mod tests {
         // Au milieu du fleuve : le lit est sous l'eau, mais la physique pose
         // l'avion à la surface.
         let (n, e) = geo_to_local(-4.31, 15.42);
-        assert!(terrain_height(n, e) < WATER_LEVEL_M);
-        assert_eq!(crate::world::ground_height(n, e), WATER_LEVEL_M);
+        assert!(terrain_height(n, e) < niveau_eau());
+        assert_eq!(crate::world::ground_height(n, e), niveau_eau());
         // À FCBB, la piste reste à l'élévation du terrain.
-        assert_eq!(crate::world::ground_height(0.0, 0.0), crate::world::FIELD_ELEV_M);
+        assert_eq!(crate::world::ground_height(0.0, 0.0), crate::world::field_elev());
     }
 
     #[test]
     fn geo_vers_local() {
-        let (n, e) = geo_to_local(LAT0, LON0);
+        let (n, e) = geo_to_local(r().lat0, r().lon0);
         assert!(n.abs() < 1e-3 && e.abs() < 1e-3);
-        let (n, e) = geo_to_local(LAT0 + 0.01, LON0 + 0.01);
+        let (n, e) = geo_to_local(r().lat0 + 0.01, r().lon0 + 0.01);
         assert!((n - 1105.7).abs() < 1.0 && (e - 1110.1).abs() < 2.0, "{n} {e}");
     }
 
@@ -354,4 +889,38 @@ mod tests {
         let (n, e) = geo_to_local(-4.27, 15.27);
         assert!(urban_density(n, e) > 0.2);
     }
+
+    #[test]
+    fn regions_chargees_sans_changer_la_region_active() {
+        // Les tests tournent avec Brazzaville active ; on lit Pointe-Noire à part.
+        let p = region("pointe-noire").expect("pointe-noire");
+        assert_eq!(p.oaci, "FCPP");
+        assert_eq!((p.nx, p.ny), (1000, 1000));
+        assert_eq!(p.eau.len(), p.nx * p.ny);
+        assert!(p.niveau_eau.abs() < 0.01);
+        assert_eq!(p.nom_tour(), "Pointe-Noire Tour");
+        // Relief réel : FCPP vers 15 m, plateau plus haut à l'est.
+        let m = p.mnt.as_ref().expect("mnt.bin");
+        let h0 = m.altitude(0.0, 0.0).unwrap();
+        assert!((5.0..40.0).contains(&h0), "{h0}");
+        // L'océan à 15 km à l'ouest de l'aéroport.
+        let g = |n: f32, e: f32| {
+            let (x, y) = ((e - p.e0) / p.cell, (n - p.n0) / p.cell);
+            p.eau[y as usize * p.nx + x as usize] as f32 * 8.0 - 500.0
+        };
+        assert!(g(0.0, -15_000.0) < 0.0 && g(0.0, 3_000.0) > 0.0);
+        assert_eq!(region(REGION_DEFAUT).unwrap().nom_tour(), "Brazzaville Tour");
+    }
+
+    #[test]
+    fn numeros_de_piste_selon_le_cap() {
+        use crate::aerodrome::qfu;
+        assert_eq!(qfu(50.07), "05");
+        assert_eq!(qfu(230.07), "23");
+        assert_eq!(qfu(355.0), "36");
+        assert_eq!(qfu(4.0), "36");
+        assert_eq!(qfu(6.0), "01");
+        assert_eq!(qfu(172.0), "17");
+    }
 }
+

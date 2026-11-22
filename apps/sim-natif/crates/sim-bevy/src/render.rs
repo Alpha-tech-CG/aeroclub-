@@ -147,7 +147,7 @@ fn lerp(a: Color, b: Color, t: f32) -> Color {
 
 /// Caméra HDR + portée longue + brume ; dôme de ciel ; sol lointain ; ombres.
 #[allow(clippy::too_many_arguments)]
-fn setup_render(
+pub(crate) fn setup_render(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -159,7 +159,7 @@ fn setup_render(
     mut images: ResMut<Assets<Image>>,
     mut ciel_mats: ResMut<Assets<crate::atmosphere::CielMat>>,
 ) {
-    use crate::region::{REGION_E, REGION_N};
+    use crate::region::{region_e, region_n};
     // Couleur moyenne de l'image satellite si elle existe (raccord sans couture).
     let lointain = tex.as_ref().and_then(|t| t.sol.as_ref().map(|(_, c)| *c)).unwrap_or(Color::srgb(0.30, 0.43, 0.25));
     // Éclairage d'ambiance par le ciel (remplace l'ambiance uniforme).
@@ -234,12 +234,14 @@ fn setup_render(
         perceptual_roughness: 1.0,
         ..default()
     });
-    let (w, s, e, n) = (REGION_E[0], REGION_N[0], REGION_E[1], REGION_N[1]);
-    for (x0, x1, n0, n1) in [(-FAR, w, -FAR, FAR), (e, FAR, -FAR, FAR), (w, e, -FAR, s), (w, e, n, FAR)] {
+    let (w, s, e, n) = (region_e()[0], region_n()[0], region_e()[1], region_n()[1]);
+    // Avec le relief national (vol de ville en ville), `relief_lointain.rs` le remplace.
+    let bandes = if crate::relief_lointain::actif() { Vec::new() } else { vec![(-FAR, w, -FAR, FAR), (e, FAR, -FAR, FAR), (w, e, -FAR, s), (w, e, n, FAR)] };
+    for (x0, x1, n0, n1) in bandes {
         commands.spawn((
             Mesh3d(meshes.add(Plane3d::default().mesh().size(x1 - x0, n1 - n0))),
             MeshMaterial3d(ground_mat.clone()),
-            Transform::from_xyz((x0 + x1) / 2.0, crate::world::FIELD_ELEV_M - 0.6, -(n0 + n1) / 2.0),
+            Transform::from_xyz((x0 + x1) / 2.0, crate::world::field_elev() - 0.6, -(n0 + n1) / 2.0),
             NotShadowCaster,
         ));
     }
@@ -309,7 +311,7 @@ fn update_sky(
     use crate::atmosphere as atmo;
     let soleil = atmo::soleil_vrai(clock.hours);
     let nuit = atmo::nuit(soleil);
-    let alt = cams.get_single().map(|c| c.translation().y).unwrap_or(crate::world::FIELD_ELEV_M).max(1.0);
+    let alt = cams.get_single().map(|c| c.translation().y).unwrap_or(crate::world::field_elev()).max(1.0);
     let voile = gfx.voile.clamp(0.0, 1.0);
     let teinte = atmo::teinte_horizon(soleil, alt);
 

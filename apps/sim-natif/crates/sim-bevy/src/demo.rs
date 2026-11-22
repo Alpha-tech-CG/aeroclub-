@@ -15,7 +15,7 @@ use bevy::prelude::*;
 
 use crate::flight::{FlightInput, Sim};
 use crate::pages::AppState;
-use crate::world::FIELD_ELEV_M;
+use crate::world::field_elev;
 
 /// Points tournants (lat, lon) et leur nom.
 const PARCOURS: &[(&str, f64, f64)] = &[
@@ -69,7 +69,7 @@ fn piloter(time: Res<Time>, sim: Res<Sim>, mut input: ResMut<FlightInput>, mut d
     let st = &sim.0.state;
     let tel = &sim.0.telemetry;
     let kt = tel.airspeed * 1.943_84;
-    let hauteur_ft = (st.altitude() - FIELD_ELEV_M) * 3.280_84;
+    let hauteur_ft = (st.altitude() - field_elev()) * 3.280_84;
     let (cap, tangage, roulis) = (st.heading_deg(), st.pitch_deg(), st.roll_deg());
     let q = (tangage - d.tangage_prec) / dt;
     let p = (roulis - d.roulis_prec) / dt;
@@ -86,7 +86,7 @@ fn piloter(time: Res<Time>, sim: Res<Sim>, mut input: ResMut<FlightInput>, mut d
     let cap_vise = if au_sol || hauteur_ft < 500.0 {
         let (_, lat) = crate::aerodrome::ned_to_rwy(n, e);
         // Revenir sur l'axe : on vise un peu à gauche si l'on est à droite.
-        crate::aerodrome::RWY_HDG_DEG - (lat * 0.6).clamp(-10.0, 10.0)
+        crate::aerodrome::rwy_hdg_deg() - (lat * 0.6).clamp(-10.0, 10.0)
     } else {
         let i = d.point.min(PARCOURS.len() - 1);
         let (nm, la, lo) = PARCOURS[i];
@@ -229,7 +229,7 @@ mod essais {
     /// Simule la loi de vol sur le modèle : cap 090 pendant 40 s, puis 000.
     /// Renvoie (inclinaison max, écart de cap final, inclinaison max des 15 dernières s, hauteur finale ft).
     fn simuler(g: Gains) -> (f32, f32, f32, f32) {
-        let mut sim = fdm::Simulation::new(fdm::Aircraft::cessna_172(), fdm::State::level_flight(FIELD_ELEV_M + 366.0, 44.0));
+        let mut sim = fdm::Simulation::new(fdm::Aircraft::cessna_172(), fdm::State::level_flight(field_elev() + 366.0, 44.0));
         let (mut tp, mut rp, mut cp) = (0.0f32, 0.0f32, 0.0f32);
         let (mut max_incl, mut fin_incl) = (0.0f32, 0.0f32);
         let dt = 1.0 / 60.0;
@@ -242,7 +242,7 @@ mod essais {
             err = ecart_cap(vise, cap);
             let l = Lecture {
                 kt: sim.telemetry.airspeed * 1.943_84,
-                hauteur_ft: (st.altitude() - FIELD_ELEV_M) * 3.280_84,
+                hauteur_ft: (st.altitude() - field_elev()) * 3.280_84,
                 tangage: tg,
                 roulis: rl,
                 q: (tg - tp) / dt,
@@ -262,7 +262,7 @@ mod essais {
                 fin_incl = fin_incl.max(rl.abs());
             }
         }
-        (max_incl, err, fin_incl, (sim.state.altitude() - FIELD_ELEV_M) * 3.280_84)
+        (max_incl, err, fin_incl, (sim.state.altitude() - field_elev()) * 3.280_84)
     }
 
     #[test]

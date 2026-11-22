@@ -13,7 +13,7 @@ use crate::carte_nav::{image, Toile, Vue};
 use crate::flight::Sim;
 use crate::input::SimCommand;
 use crate::pages::{AppState, UiFonts};
-use crate::world::{terrain_height, FIELD_ELEV_M};
+use crate::world::{terrain_height, field_elev};
 
 const FT_PAR_M: f32 = 3.280_84;
 /// Portée affichée devant l'avion (m) — échelle fixe (≈ 15 NM).
@@ -210,7 +210,7 @@ fn maj(
 
     // Bandeau de texte.
     let (dn, de) = direction(st);
-    let mut relief_max = FIELD_ELEV_M;
+    let mut relief_max = field_elev();
     for i in 0..=30 {
         let d = PORTEE_M * i as f32 / 30.0;
         relief_max = relief_max.max(terrain_height(pos[0] + dn * d, pos[1] + de * d));
@@ -315,7 +315,7 @@ mod tests {
     #[test]
     fn pas_d_alerte_en_palier_tres_haut() {
         // 3 000 m au-dessus du terrain, en palier : aucune menace de relief.
-        let st = fdm::State::level_flight(FIELD_ELEV_M + 3000.0, 50.0);
+        let st = fdm::State::level_flight(field_elev() + 3000.0, 50.0);
         let s = Sim(fdm::Simulation::new(crate::fleet::aircraft("C172"), st));
         assert!(garde_min(&s, PORTEE_M) > GARDE_ATTENTION);
     }
@@ -323,7 +323,7 @@ mod tests {
     #[test]
     fn garde_faible_proche_du_sol() {
         // 20 m au-dessus du terrain, en palier : garde très faible.
-        let st = fdm::State::level_flight(FIELD_ELEV_M + 20.0, 50.0);
+        let st = fdm::State::level_flight(field_elev() + 20.0, 50.0);
         let s = Sim(fdm::Simulation::new(crate::fleet::aircraft("C172"), st));
         assert!(garde_min(&s, 5000.0) < GARDE_RELIEF);
     }

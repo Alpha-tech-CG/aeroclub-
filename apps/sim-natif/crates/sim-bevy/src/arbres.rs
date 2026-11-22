@@ -191,7 +191,7 @@ pub(crate) fn maj_arbres(
         arbres.taches.remove(&k);
         match res {
             Some((m, liste)) => {
-                let e = commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mat.clone()), NotShadowCaster, Name::new("Arbres"))).id();
+                let e = commands.spawn((crate::monde::Regional, Mesh3d(meshes.add(m)), MeshMaterial3d(mat.clone()), NotShadowCaster, Name::new("Arbres"))).id();
                 arbres.charges.insert(k, e);
                 arbres.listes.insert(k, liste);
             }

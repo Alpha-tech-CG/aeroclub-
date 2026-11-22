@@ -206,8 +206,9 @@ pub(crate) fn credits() -> Vec<String> {
     let mut c: Vec<String> =
         liste().iter().filter_map(|(_, code)| modele(code)).map(|m| m.credit).filter(|c| !c.is_empty()).collect();
     // Données géographiques de la région (obligatoire, licence ODbL).
-    c.push("Fleuve Congo, Pool Malebo, bâtiments et routes : © contributeurs OpenStreetMap (ODbL 1.0)".into());
-    c.push("Sol vu du ciel : Contains modified Copernicus Sentinel data 2022".into());
+    c.push("Fleuves, côte, aérodromes, bâtiments et routes : © contributeurs OpenStreetMap (ODbL 1.0)".into());
+    c.push("Sol vu du ciel : Contains modified Copernicus Sentinel data 2022–2026".into());
+    c.push("Relief : Copernicus DEM GLO-90 © DLR e.V. 2010-2014 et © Airbus Defence and Space GmbH 2014-2018, fourni par COPERNICUS (Union européenne, ESA)".into());
     c.push("Aérodromes d'Afrique centrale : OurAirports (domaine public) · frontières et fleuves : Natural Earth (domaine public)".into());
     c.push("Personnages : pack « Ultimate Modular Men » de Quaternius (CC0)".into());
     c.push("Polices : Inter (The Inter Project Authors), Fira Mono (Mozilla Foundation, Telefonica), JetBrains Mono (JetBrains) — SIL Open Font License 1.1".into());

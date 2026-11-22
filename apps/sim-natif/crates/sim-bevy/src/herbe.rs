@@ -162,7 +162,14 @@ fn maj_herbe(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
+    generation: Res<crate::monde::Generation>,
+    mut vue: Local<crate::monde::Generation>,
 ) {
+    // Bascule de région : les tuiles ont été retirées avec le décor régional.
+    if *vue != *generation {
+        *vue = *generation;
+        herbe.tuiles.clear();
+    }
     let Ok(cam) = cams.get_single() else { return };
     let p = cam.translation();
     let (east, north) = (p.x, -p.z);
@@ -226,10 +233,10 @@ fn maj_herbe(
         faits += 1;
         let e = match maillage_tuile(k.0, k.1, n) {
             Some(m) => commands
-                .spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mat.clone()), Transform::default(), NotShadowCaster, NotShadowReceiver, TuileHerbe, Name::new("Herbe")))
+                .spawn((crate::monde::Regional, Mesh3d(meshes.add(m)), MeshMaterial3d(mat.clone()), Transform::default(), NotShadowCaster, NotShadowReceiver, TuileHerbe, Name::new("Herbe")))
                 .id(),
             // Tuile sans herbe (piste, ville) : on retient qu'elle est faite.
-            None => commands.spawn((Transform::default(), TuileHerbe)).id(),
+            None => commands.spawn((crate::monde::Regional, Transform::default(), TuileHerbe)).id(),
         };
         herbe.tuiles.insert(k, e);
     }

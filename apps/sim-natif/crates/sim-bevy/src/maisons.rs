@@ -217,9 +217,9 @@ pub(crate) fn poser_niveaux(
         end_margin: b - m..b + m,
         use_aabb: false,
     };
-    let e0 = commands.spawn((Mesh3d(ty.pres.0.clone()), mat(&ty.pres.1), tr, r(0.0, paliers[0]), MaisonModele, Name::new("Maison proche"))).id();
-    let e1 = commands.spawn((Mesh3d(ty.moyen.0.clone()), mat(&ty.moyen.1), tr, r(paliers[0], paliers[1]), MaisonModele, Name::new("Maison moyenne"))).id();
-    let mut e2 = commands.spawn((Mesh3d(ty.loin.0.clone()), mat(&ty.loin.1), tr, r(paliers[1], 1.0e6), MaisonModele, Name::new("Maison lointaine")));
+    let e0 = commands.spawn((crate::monde::Regional, Mesh3d(ty.pres.0.clone()), mat(&ty.pres.1), tr, r(0.0, paliers[0]), MaisonModele, Name::new("Maison proche"))).id();
+    let e1 = commands.spawn((crate::monde::Regional, Mesh3d(ty.moyen.0.clone()), mat(&ty.moyen.1), tr, r(paliers[0], paliers[1]), MaisonModele, Name::new("Maison moyenne"))).id();
+    let mut e2 = commands.spawn((crate::monde::Regional, Mesh3d(ty.loin.0.clone()), mat(&ty.loin.1), tr, r(paliers[1], 1.0e6), MaisonModele, Name::new("Maison lointaine")));
     if !ombre_loin {
         e2.insert(bevy::pbr::NotShadowCaster);
     }
@@ -240,7 +240,7 @@ pub(crate) struct Empreinte {
 impl MaisonsVille {
     /// Relevé seul (sans modèles 3D), lu depuis `maisons.bin`.
     pub(crate) fn depuis_fichier() -> Self {
-        let maisons = std::fs::read(crate::fleet::asset_root().join("regions/brazzaville/maisons.bin")).map(|b| lire_maisons(&b)).unwrap_or_default();
+        let maisons = std::fs::read(crate::region::r().fichier("maisons.bin")).map(|b| lire_maisons(&b)).unwrap_or_default();
         let mut grille: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
         for (i, m) in maisons.iter().enumerate() {
             grille.entry(cle(m.est, m.nord)).or_default().push(i as u32);

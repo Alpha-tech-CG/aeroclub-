@@ -2,9 +2,79 @@
   "id": "pointe-noire",
   "nom": "Pointe-Noire",
   "pays": "République du Congo",
-  "origine": { "latitude": -4.81333, "longitude": 11.88583, "altitude": 17.0, "source": "Wikipedia « Agostinho-Neto International Airport »" },
+  "origine": {
+    "latitude": -4.81333,
+    "longitude": 11.88583,
+    "altitude": 17.0,
+    "source": "Wikipedia « Agostinho-Neto International Airport »"
+  },
   "aeroport_principal": "FCPP",
   "taille_chunk_m": 3000.0,
   "niveau_eau_m": 0.0,
-  "licence": "Données géographiques © contributeurs OpenStreetMap, ODbL 1.0"
+  "licence": "Données géographiques © contributeurs OpenStreetMap, ODbL 1.0",
+  "eau": {
+    "fichier": "eau.bin",
+    "est0": -30000.0,
+    "nord0": -24000.0,
+    "cellule": 60.0,
+    "nx": 1000,
+    "ny": 1000
+  },
+  "centres_urbains": [
+    {
+      "lat": -4.795,
+      "lon": 11.85,
+      "rayon": 3000.0,
+      "densite": 1.0,
+      "nom": "Centre-ville"
+    },
+    {
+      "lat": -4.788,
+      "lon": 11.878,
+      "rayon": 3000.0,
+      "densite": 0.95,
+      "nom": "Lumumba / Tié-Tié"
+    },
+    {
+      "lat": -4.77,
+      "lon": 11.88,
+      "rayon": 3500.0,
+      "densite": 0.9,
+      "nom": "Mvoumvou / Loandjili"
+    },
+    {
+      "lat": -4.75,
+      "lon": 11.89,
+      "rayon": 3500.0,
+      "densite": 0.75,
+      "nom": "Loandjili nord"
+    },
+    {
+      "lat": -4.825,
+      "lon": 11.905,
+      "rayon": 3500.0,
+      "densite": 0.75,
+      "nom": "Ngoyo"
+    },
+    {
+      "lat": -4.755,
+      "lon": 11.835,
+      "rayon": 2000.0,
+      "densite": 0.5,
+      "nom": "Raffinerie / zone industrielle"
+    }
+  ],
+  "centres_affaires": [
+    [
+      -4.796,
+      11.848
+    ]
+  ],
+  "indicatif_atc": "Pointe-Noire",
+  "nom_terrain": "Agostinho-Neto",
+  "couleur_eau": [
+    0.1,
+    0.2,
+    0.24
+  ]
 }

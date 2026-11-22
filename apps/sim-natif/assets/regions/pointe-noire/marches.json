@@ -1,0 +1,54 @@
+{
+ "region": "pointe-noire",
+ "source": "OpenStreetMap (ODbL)",
+ "marches": [
+  {
+   "nom": "Marche de Tchimbamba",
+   "est": -1001.6,
+   "nord": -1489.2,
+   "rayon": 15.3
+  },
+  {
+   "nom": "Marché",
+   "est": -2045.4,
+   "nord": -231.6,
+   "rayon": 47.2
+  },
+  {
+   "nom": "Marché OUI",
+   "est": -1468.4,
+   "nord": 2165.0,
+   "rayon": 75.6
+  },
+  {
+   "nom": "Marché Frontière",
+   "est": -2458.4,
+   "nord": 2812.5,
+   "rayon": 27.2
+  },
+  {
+   "nom": "marché de la Gendarmerie",
+   "est": -3238.1,
+   "nord": 975.5,
+   "rayon": 15.0
+  },
+  {
+   "nom": "Marché",
+   "est": -3614.6,
+   "nord": 1515.3,
+   "rayon": 20.7
+  },
+  {
+   "nom": "VORADE",
+   "est": -3096.0,
+   "nord": 2760.4,
+   "rayon": 15.0
+  },
+  {
+   "nom": "Marché de la Liberté",
+   "est": 1468.1,
+   "nord": 1196.2,
+   "rayon": 55.0
+  }
+ ]
+}

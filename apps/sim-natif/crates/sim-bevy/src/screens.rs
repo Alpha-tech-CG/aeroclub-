@@ -86,6 +86,8 @@ pub(crate) enum Act {
     RechargerMissions,
     OuvrirDossier(u8),
     BasculerMeteoReelle,
+    /// Paramètres : région de départ suivante (prise en compte au prochain lancement).
+    ChangerRegionDepart,
     BasculerPilote,
     ChangerGraphismes,
     /// Paramètres : changer la touche (false) ou le bouton de manette (true) de la commande `i`.
@@ -628,6 +630,19 @@ fn traiter_actes(
                 ecrans.rev += 1;
             }
             Act::BasculerMeteoReelle => opts.meteo_reelle = !opts.meteo_reelle,
+            Act::ChangerRegionDepart => {
+                let regions = crate::region::regions_pretes();
+                let actuelle = crate::region::region_choisie();
+                let i = regions.iter().position(|(id, _)| *id == actuelle).map_or(0, |i| (i + 1) % regions.len().max(1));
+                if let Some((id, nom)) = regions.get(i) {
+                    ecrans.message = Some(match crate::region::choisir_region_depart(id) {
+                        Ok(()) if *id == crate::region::r().id => format!("Départ : {nom}."),
+                        Ok(()) => format!("Départ : {nom} — pris en compte au prochain lancement du jeu."),
+                        Err(e) => format!("Impossible d'enregistrer la région : {e}"),
+                    });
+                }
+                ecrans.rev += 1;
+            }
             Act::BasculerPilote => {
                 let femme = !career.pilote_femme;
                 career.choisir_pilote(femme);
@@ -2078,6 +2093,15 @@ fn page_parametres(c: &mut ChildBuilder, f: &Fonts, d: &Donnees) {
         if d.opts.meteo_reelle { "Réelle" } else { "Simulée" },
         Act::BasculerMeteoReelle,
     );
+    let choisie = crate::region::region_choisie();
+    let nom_choisie = crate::region::regions_pretes().into_iter().find(|(id, _)| *id == choisie).map_or(choisie.clone(), |(_, n)| n);
+    reglage(
+        c,
+        "Région de départ",
+        "Ville et aéroport où commencent tes vols (Brazzaville Maya-Maya, Pointe-Noire Agostinho-Neto…). Le changement s'applique au prochain lancement du jeu.",
+        &nom_choisie,
+        Act::ChangerRegionDepart,
+    );
     reglage(
         c,
         "Pilote",
@@ -2533,7 +2557,7 @@ fn carte_vac(k: &mut ChildBuilder, f: &Fonts, cartes: &crate::carte_nav::Cartes)
         f.r(14.0),
         MUTED,
     );
-    let v = crate::carte_nav::VAC;
+    let v = crate::carte_nav::vac();
     carte_avec_textes(k, f, cartes.vac.clone(), &v, crate::carte_nav::etiquettes_vac(), false, 760.0);
     let bloc = |k: &mut ChildBuilder, titre: &str, lignes: &[&str]| {
         text(k, titre, f.b(15.0), GOLD);

@@ -76,7 +76,7 @@ fn phenomenes(m: &Metar) -> Option<String> {
 pub(crate) fn message(meteo: &Meteo, n: u32, temp_c: f32, qnh: f32, piste: crate::aerodrome::Piste) -> String {
     let l = lettre(n);
     let r = meteo.reglages();
-    let mut parties = vec![format!("Brazzaville Maya-Maya, information {l}")];
+    let mut parties = vec![format!("{}, information {l}", crate::region::r().atis_entete())];
     match &meteo.reel {
         Some(m) => {
             if let Some(h) = heure_metar(m) {

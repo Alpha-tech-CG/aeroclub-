@@ -11,7 +11,6 @@
 //! La voiture du joueur ne traverse pas le terre-plein (`trajet.rs`).
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
 
 use bevy::prelude::*;
 use bevy::render::mesh::{Indices, PrimitiveTopology};
@@ -115,10 +114,17 @@ pub(crate) fn iles(voies: &[crate::trafic::Voie]) -> Vec<Ile> {
     out
 }
 
-/// Terre-pleins de Brazzaville (calculés une fois).
+/// Terre-pleins de la région active (calculés une fois par région).
 pub(crate) fn toutes() -> &'static [Ile] {
-    static ILES: OnceLock<Vec<Ile>> = OnceLock::new();
-    ILES.get_or_init(|| iles(&crate::trafic::lire_routes(crate::trafic::ROUTES)))
+    static ILES: std::sync::Mutex<Vec<(&'static str, &'static [Ile])>> = std::sync::Mutex::new(Vec::new());
+    let id: &'static str = &crate::region::r().id;
+    let mut c = ILES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, v)) = c.iter().find(|(i, _)| *i == id) {
+        return v;
+    }
+    let v: &'static [Ile] = Box::leak(iles(&crate::trafic::lire_routes(crate::trafic::routes())).into_boxed_slice());
+    c.push((id, v));
+    v
 }
 
 /// Terre-pleins (centre, rayon) à moins de `r` m de `p` : obstacles de la voiture.

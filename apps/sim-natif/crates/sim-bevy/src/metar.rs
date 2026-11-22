@@ -18,7 +18,10 @@ use bevy::prelude::*;
 use crate::meteo::{Ciel, Reglages};
 
 /// Station et adresse du service.
-const STATION: &str = "FCBB";
+/// Station METAR : l'aérodrome principal de la région active.
+fn station() -> &'static str {
+    &crate::region::r().oaci
+}
 const URL: &str = "https://aviationweather.gov/api/data/metar?format=raw&ids=";
 /// Intervalle entre deux lectures (s).
 const PERIODE_S: f32 = 15.0 * 60.0;
@@ -68,7 +71,7 @@ pub(crate) fn analyser(brut: &str) -> Option<Metar> {
         if matches!(tok, "BECMG" | "TEMPO" | "NOSIG" | "RMK") {
             break;
         }
-        if i < 3 && (tok == "METAR" || tok == "SPECI" || tok == STATION || tok.ends_with('Z')) {
+        if i < 3 && (tok == "METAR" || tok == "SPECI" || tok == station() || tok.ends_with('Z')) {
             continue;
         }
         // Vent : 21007KT, 21007G18KT, VRB03KT, 00000KT.
@@ -259,17 +262,17 @@ fn lire_periodiquement(time: Res<Time<Real>>, opts: Res<crate::pages::GameOption
     let partage = recu.0.clone();
     std::thread::spawn(move || {
         let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(10)).user_agent("academie-pilotage-sim").build();
-        match agent.get(&format!("{URL}{STATION}")).call().ok().and_then(|r| r.into_string().ok()) {
+        match agent.get(&format!("{URL}{}", station())).call().ok().and_then(|r| r.into_string().ok()) {
             Some(texte) => match analyser(&texte) {
                 Some(m) => {
-                    info!("METAR {STATION} : {}", m.brut);
+                    info!("METAR {} : {}", station(), m.brut);
                     if let Ok(mut r) = partage.lock() {
                         *r = Some(m);
                     }
                 }
-                None => warn!("METAR {STATION} illisible : {texte:?}"),
+                None => warn!("METAR {} illisible : {texte:?}", station()),
             },
-            None => info!("METAR {STATION} injoignable : météo simulée"),
+            None => info!("METAR {} injoignable : météo simulée", station()),
         }
     });
 }

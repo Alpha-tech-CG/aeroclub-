@@ -654,7 +654,7 @@ pub(crate) fn evaluer(kind: ObjKind, su: &mut Suivi, me: &Mesure, dt: f32) -> bo
         ObjKind::Radio(bits) => me.radio & bits == bits,
         ObjKind::PointArret => {
             let (along, lat) = crate::aerodrome::ned_to_rwy(me.nord, me.est);
-            me.au_sol && lat.abs() < 130.0 && along.abs() < crate::aerodrome::RWY_LEN / 2.0 + 60.0
+            me.au_sol && lat.abs() < 130.0 && along.abs() < crate::aerodrome::rwy_len() / 2.0 + 60.0
         }
         ObjKind::Eloignement(m) => vol && crate::aerodrome::airfield_distance(me.nord, me.est) > m,
         ObjKind::Land(_) => false, // évalué au toucher des roues
@@ -834,8 +834,8 @@ fn launch_requested_flight(
             kt / MS_TO_KT,
             2.0,
             0.2,
-            crate::world::FIELD_ELEV_M + 1500.0,
-            crate::world::FIELD_ELEV_M + 2800.0,
+            crate::world::field_elev() + 1500.0,
+            crate::world::field_elev() + 2800.0,
             0.5,
         ),
         None => crate::default_weather(),
@@ -960,7 +960,7 @@ fn track_mission(
     let me = Mesure {
         au_sol: on_ground,
         alt_ft: sim.0.indicated_altitude() * M_TO_FT,
-        hauteur_ft: (alt_m - crate::world::FIELD_ELEV_M) * M_TO_FT,
+        hauteur_ft: (alt_m - crate::world::field_elev()) * M_TO_FT,
         kt: sim.0.telemetry.airspeed * MS_TO_KT,
         vario: sim.0.state.vertical_speed() * MS_TO_FPM,
         cap: sim.0.state.heading_deg(),

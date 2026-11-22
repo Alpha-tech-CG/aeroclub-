@@ -59,6 +59,10 @@ pub(crate) struct Situation {
     pub(crate) gaz: f32,
     pub(crate) volets: f32,
     pub(crate) frein_parking: bool,
+    /// Région dont l'origine sert de repère à `position` (vide : Brazzaville,
+    /// pour les fichiers enregistrés avant le monde « Congo continu »).
+    #[serde(default)]
+    pub(crate) region: String,
 }
 
 impl Situation {
@@ -82,6 +86,7 @@ impl Situation {
             gaz: input.throttle,
             volets: input.flaps,
             frein_parking: input.parking,
+            region: crate::region::r().id.clone(),
         }
     }
 
@@ -89,6 +94,18 @@ impl Situation {
     pub(crate) fn appliquer(&self, sim: &mut fdm::Simulation, input: &mut FlightInput) {
         let st = &mut sim.state;
         st.position = Vec3::from_array(self.position);
+        // Position notée dans une autre région : on passe par la latitude et la
+        // longitude pour la remettre dans le repère de la région active.
+        let origine = if self.region.is_empty() { crate::region::REGION_DEFAUT } else { self.region.as_str() };
+        if origine != crate::region::r().id {
+            if let Some(o) = crate::region::region(origine) {
+                let lat = o.lat0 + self.position[0] as f64 / 110_574.0;
+                let lon = o.lon0 + self.position[1] as f64 / (111_320.0 * o.lat0.to_radians().cos());
+                let (n, e) = crate::region::geo_to_local(lat, lon);
+                st.position.x = n;
+                st.position.y = e;
+            }
+        }
         st.velocity = Vec3::from_array(self.vitesse);
         st.orientation = Quat::from_array(self.orientation).normalize();
         st.ang_vel = Vec3::from_array(self.rotation);
@@ -123,6 +140,13 @@ impl Situation {
     pub(crate) fn lire(chemin: &Path) -> Result<Self, String> {
         let texte = std::fs::read_to_string(chemin).map_err(|e| format!("{}: {e}", chemin.display()))?;
         toml::from_str(&texte).map_err(|e| format!("{}: {e}", chemin.display()))
+    }
+
+    pub(crate) fn ecrire(&self, chemin: &Path) -> std::io::Result<()> {
+        if let Some(d) = chemin.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        std::fs::write(chemin, self.texte())
     }
 
     fn texte(&self) -> String {
@@ -176,7 +200,7 @@ fn charger(
     s.appliquer(&mut sim.0, input);
     clock.hours = s.heure.rem_euclid(24.0);
     meteo.ciel = s.ciel();
-    let titre = if s.titre.is_empty() { "Situation reprise".to_string() } else { s.titre.clone() };
+    let titre = if s.titre.is_empty() { format!("Situation reprise — {}", crate::region::r().nom) } else { s.titre.clone() };
     annonce.dire(titre);
     if !s.consigne.is_empty() {
         ins.consigne_exercice(&s.consigne);
@@ -228,7 +252,7 @@ fn touches(
         let dir = dossier();
         let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let chemin = dir.join(format!("situation-{secs}.toml"));
-        match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&chemin, s.texte())) {
+        match s.ecrire(&chemin) {
             Ok(()) => annonce.dire("Situation enregistrée (F11 pour la reprendre)"),
             Err(e) => {
                 warn!("enregistrement de la situation : {e}");

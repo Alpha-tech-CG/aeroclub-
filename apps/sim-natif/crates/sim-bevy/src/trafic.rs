@@ -18,7 +18,10 @@ use bevy::prelude::*;
 use crate::camera::ChaseCam;
 use crate::world::{terrain_mesh_height, GameClock};
 
-pub(crate) static ROUTES: &[u8] = include_bytes!("../../../assets/regions/brazzaville/routes.bin");
+/// Réseau routier de la région active (`routes.bin`).
+pub(crate) fn routes() -> &'static [u8] {
+    &crate::region::r().routes
+}
 
 /// Véhicules au maximum (heure de pointe).
 const N_MAX: usize = 1500;
@@ -219,7 +222,7 @@ pub(crate) struct Reseau {
 
 impl Default for Reseau {
     fn default() -> Self {
-        let (voies, noms) = lire_reseau(ROUTES);
+        let (voies, noms) = lire_reseau(routes());
         let voies = hors_aerodrome(voies);
         let mut noeuds: HashMap<_, Vec<_>> = HashMap::new();
         let mut mailles: HashMap<_, Vec<u32>> = HashMap::new();
@@ -963,7 +966,7 @@ mod tests {
 
     #[test]
     fn reseau_de_brazzaville_lisible() {
-        let voies = lire_routes(ROUTES);
+        let voies = lire_routes(routes());
         assert!(voies.len() > 1000, "{}", voies.len());
         let km: f32 = voies.iter().map(|v| v.longueur()).sum::<f32>() / 1000.0;
         assert!(km > 500.0, "{km} km");
@@ -973,7 +976,7 @@ mod tests {
 
     #[test]
     fn noms_ronds_points_et_revetement() {
-        let (voies, noms) = lire_reseau(ROUTES);
+        let (voies, noms) = lire_reseau(routes());
         assert!(noms.len() > 300 && noms.iter().any(|n| n.starts_with("Avenue")), "{}", noms.len());
         assert!(voies.iter().filter(|v| v.nom != SANS_NOM).all(|v| (v.nom as usize) < noms.len()));
         // Ronds-points : toujours à sens unique ; les anneaux fermés tournent
@@ -992,8 +995,8 @@ mod tests {
 
     #[test]
     fn aucune_voiture_sur_le_terrain_d_aviation() {
-        let brut = lire_routes(ROUTES);
-        let voies = hors_aerodrome(lire_routes(ROUTES));
+        let brut = lire_routes(routes());
+        let voies = hors_aerodrome(lire_routes(routes()));
         // Les rues hors de l'aéroport restent : on ne perd que quelques km.
         let km = |v: &[Voie]| v.iter().map(|v| v.longueur()).sum::<f32>() / 1000.0;
         assert!(km(&voies) > 0.97 * km(&brut), "{} / {} km", km(&voies), km(&brut));

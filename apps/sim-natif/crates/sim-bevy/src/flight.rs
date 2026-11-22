@@ -23,7 +23,7 @@ pub(crate) fn dev_start_state() -> State {
         if let [lat, lon, h, cap] = x[..] {
             let (n, e) = crate::region::geo_to_local(lat, lon);
             // `ACADEMIE_DEPART_SOL=1` : hauteur comptée depuis le sol local (vues de rue).
-            let zero = if std::env::var("ACADEMIE_DEPART_SOL").is_ok() { crate::world::terrain_height(n, e) } else { FIELD_ELEV_M };
+            let zero = if std::env::var("ACADEMIE_DEPART_SOL").is_ok() { crate::world::terrain_height(n, e) } else { field_elev() };
             let mut s = State::level_flight(zero + h as f32, 50.0);
             let psi = (cap as f32).to_radians();
             s.position.x = n;
@@ -84,7 +84,7 @@ pub(crate) fn dev_start_input() -> FlightInput {
 /// et le rechargement d'avion depuis le menu.
 pub(crate) fn default_weather() -> Weather {
     // Couche givrante = couche des cumulus de `decor.rs` (base 1 500 m sol).
-    Weather::from_bearing(230.0, 3.0, 4.0, 0.12, FIELD_ELEV_M + 1500.0, FIELD_ELEV_M + 2800.0, 0.5)
+    Weather::from_bearing(230.0, 3.0, 4.0, 0.12, field_elev() + 1500.0, field_elev() + 2800.0, 0.5)
 }
 
 // ---------------------------------------------------------------------------

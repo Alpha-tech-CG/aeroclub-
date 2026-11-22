@@ -13,7 +13,7 @@ use crate::carte_nav::Cartes;
 use crate::flight::Sim;
 use crate::input::SimCommand;
 use crate::pages::{AppState, UiFonts};
-use crate::world::FIELD_ELEV_M;
+use crate::world::field_elev;
 
 const FT_PAR_M: f32 = 3.280_84;
 const M_PAR_NM: f32 = 1852.0;
@@ -148,7 +148,7 @@ fn condition_auto(sim: &Sim) -> bool {
     let s = &sim.0.state;
     let pos = s.position_arr();
     let app = approach05(pos[0], pos[1], s.altitude());
-    let agl_ft = (s.altitude() - FIELD_ELEV_M) * FT_PAR_M;
+    let agl_ft = (s.altitude() - field_elev()) * FT_PAR_M;
     let a_portee = app.to_td < 46_000.0 && app.to_td > -2_000.0 && app.lat.abs() < 9_000.0 && agl_ft < 6_000.0;
     // Vitesse projetée le long de l'axe, positive vers le seuil 23 (= on atterrit en 05).
     let v = s.velocity;
@@ -236,7 +236,8 @@ fn maj(
         Color::srgb(0.85, 1.0, 0.85)
     };
     for mut t in &mut titre {
-        let s = format!("APPROCHE ILS Z RWY 05 — FCBB Maya-Maya [{}]  (touche A)", carte.mode.label());
+        let r = crate::region::r();
+        let s = format!("APPROCHE ILS Z RWY {} — {} {} [{}]  (touche A)", crate::aerodrome::Piste::P05.numero(), r.oaci, r.terrain, carte.mode.label());
         if t.0 != s {
             t.0 = s;
         }
@@ -264,7 +265,7 @@ mod tests {
     #[test]
     fn pas_auto_loin() {
         // Très loin (40 km à l'ouest, en palier haut) : pas d'affichage auto.
-        let mut st = fdm::State::level_flight(FIELD_ELEV_M + 2500.0, 50.0);
+        let mut st = fdm::State::level_flight(field_elev() + 2500.0, 50.0);
         let (n, e) = crate::region::geo_to_local(-4.25, 14.90);
         st.position.x = n;
         st.position.y = e;

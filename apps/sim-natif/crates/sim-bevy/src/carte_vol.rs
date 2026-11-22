@@ -132,9 +132,9 @@ pub(crate) fn espace_aerien(pos: [f32; 2], hauteur_m: f32) -> (String, bool) {
     }
     let v = crate::instruments::VOR_NE;
     if (pos[0] - v[0]).hypot(pos[1] - v[1]) < CTR_RAYON_M && hauteur_m < 900.0 {
-        return ("CTR BRAZZAVILLE (D) · TWR 118.7".into(), false);
+        return (format!("CTR {} (D) · TWR 118.7", crate::region::r().atc.to_uppercase()), false);
     }
-    ("Classe G · BRAZZAVILLE INFO".into(), false)
+    (format!("Classe G · {} INFO", crate::region::r().atc.to_uppercase()), false)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -200,7 +200,7 @@ fn maj_carte(
     }
     // Bandeau de données.
     let alt_ft = sim.0.indicated_altitude() * 3.280_84;
-    let hauteur = s.altitude() - crate::world::FIELD_ELEV_M;
+    let hauteur = s.altitude() - crate::world::field_elev();
     let suivant = match route.guidage(pos) {
         Some((nom, rv, d)) => {
             let ete = if gs_kt > 20.0 { d / gs_kt * 60.0 } else { 0.0 };

@@ -17,7 +17,7 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, T
 use bevy::render::view::RenderLayers;
 use bevy::sprite::Anchor;
 
-use crate::aerodrome::{RWY_CENTER_E, RWY_CENTER_N, RWY_HDG_DEG, RWY_LEN, RWY_WIDTH};
+use crate::aerodrome::{rwy_center_e, rwy_center_n, rwy_hdg_deg, rwy_len, rwy_width};
 use crate::flight::Sim;
 
 /// Couche de rendu réservée au GPS (1 = instruments et personnage).
@@ -165,7 +165,7 @@ fn setup_gps(
     commands
         .spawn((Transform::default(), Visibility::default(), couche.clone(), Terrain))
         .with_children(|p| {
-            p.spawn((texte("FCBB", 13.0, Color::srgb(0.95, 0.45, 0.90)), Anchor::CenterLeft, Transform::from_xyz(14.0, 10.0, 0.0), couche.clone()));
+            p.spawn((texte(&crate::region::r().oaci, 13.0, Color::srgb(0.95, 0.45, 0.90)), Anchor::CenterLeft, Transform::from_xyz(14.0, 10.0, 0.0), couche.clone()));
         });
     for (i, (nom, _, _)) in REPERES.iter().enumerate() {
         commands
@@ -197,7 +197,7 @@ fn setup_gps(
         ("GS", Champ::Gs, 0, 0),
         ("TRK", Champ::Trk, 1, 0),
         ("ALT", Champ::Alt, 2, 0),
-        ("FCBB", Champ::Dist, 0, 1),
+        (crate::region::r().oaci.as_str(), Champ::Dist, 0, 1),
         ("ETE", Champ::Ete, 2, 1),
     ];
     for (titre, champ, col, lig) in champs {
@@ -285,7 +285,7 @@ fn maj_gps(
     let v = Vec2::new(s.velocity.x, s.velocity.y);
     let gs_kt = v.length() * 1.943_84;
     let trk = if gs_kt > 3.0 { v.y.atan2(v.x).to_degrees().rem_euclid(360.0) } else { s.heading_deg().rem_euclid(360.0) };
-    let (dn, de) = (RWY_CENTER_N - n0, RWY_CENTER_E - e0);
+    let (dn, de) = (rwy_center_n() - n0, rwy_center_e() - e0);
     let dist_m = (dn * dn + de * de).sqrt();
     let brg = de.atan2(dn).to_degrees().rem_euclid(360.0);
 
@@ -304,18 +304,18 @@ fn maj_gps(
         }
     }
 
-    let hdg = RWY_HDG_DEG.to_radians();
+    let hdg = rwy_hdg_deg().to_radians();
     for mut tr in &mut objets.p0() {
-        let c = carte(RWY_CENTER_N, RWY_CENTER_E, n0, e0, m_px);
+        let c = carte(rwy_center_n(), rwy_center_e(), n0, e0, m_px);
         tr.translation = c.extend(2.0);
         tr.rotation = Quat::from_rotation_z(-hdg);
-        tr.scale = Vec3::new((RWY_WIDTH * 2.0 / m_px).max(3.0), RWY_LEN / m_px, 1.0);
+        tr.scale = Vec3::new((rwy_width() * 2.0 / m_px).max(3.0), rwy_len() / m_px, 1.0);
     }
     for mut tr in &mut objets.p1() {
-        tr.translation = carte(RWY_CENTER_N, RWY_CENTER_E, n0, e0, m_px).extend(3.0);
+        tr.translation = carte(rwy_center_n(), rwy_center_e(), n0, e0, m_px).extend(3.0);
     }
     for mut tr in &mut objets.p2() {
-        tr.translation = carte(RWY_CENTER_N, RWY_CENTER_E, n0, e0, m_px).extend(1.0);
+        tr.translation = carte(rwy_center_n(), rwy_center_e(), n0, e0, m_px).extend(1.0);
         tr.scale = Vec3::splat(CTR_M / m_px);
     }
     for (r, mut tr) in &mut objets.p3() {

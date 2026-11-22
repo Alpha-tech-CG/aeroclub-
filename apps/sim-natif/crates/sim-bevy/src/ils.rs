@@ -10,16 +10,16 @@
 
 use bevy::prelude::*;
 
-use crate::aerodrome::{AIM_FROM_THR, GS_DEG, RWY_CENTER_E, RWY_CENTER_N, RWY_HDG_DEG, RWY_LEN};
+use crate::aerodrome::{AIM_FROM_THR, GS_DEG, rwy_center_e, rwy_center_n, rwy_hdg_deg, rwy_len};
 use crate::carte_nav::{Etiquette, Style, Toile, Vue};
-use crate::world::FIELD_ELEV_M;
+use crate::world::field_elev;
 
 const M_PAR_NM: f32 = 1852.0;
 const FT_PAR_M: f32 = 3.280_84;
 
 /// Altitude du terrain et de la zone de toucher (ft).
 pub(crate) fn elev_ft() -> f32 {
-    (FIELD_ELEV_M * FT_PAR_M).round()
+    (field_elev() * FT_PAR_M).round()
 }
 
 /// Altitude (ft QNH) sur le plan de descente à `d_nm` NM du seuil 05.
@@ -40,7 +40,7 @@ pub(crate) fn tch_ft() -> f32 {
 
 /// Axe d'approche finale (magnétique, déclinaison 2° W).
 pub(crate) fn axe_final() -> f32 {
-    crate::instruments::magnetique(RWY_HDG_DEG).round()
+    crate::instruments::magnetique(rwy_hdg_deg()).round()
 }
 
 /// Altitude d'interception du plan de descente au point d'approche finale (ft).
@@ -68,9 +68,9 @@ const NDB_M: f32 = 5500.0;
 
 /// Point sur l'axe prolongé, à `d_m` mètres avant le seuil 05 (nord, est).
 fn sur_axe(d_m: f32) -> [f32; 2] {
-    let c = RWY_HDG_DEG.to_radians();
-    let s = -RWY_LEN / 2.0 - d_m;
-    [RWY_CENTER_N + c.cos() * s, RWY_CENTER_E + c.sin() * s]
+    let c = rwy_hdg_deg().to_radians();
+    let s = -rwy_len() / 2.0 - d_m;
+    [rwy_center_n() + c.cos() * s, rwy_center_e() + c.sin() * s]
 }
 
 /// Taux de descente (ft/min) sur un plan à 3° pour une vitesse sol (kt).
@@ -157,7 +157,7 @@ pub(crate) fn carte_ils() -> Vec<u8> {
         }
     }
     // Routes principales (repères visuels, gris clair).
-    for v in crate::trafic::lire_routes(crate::trafic::ROUTES).iter().filter(|v| v.classe == 0) {
+    for v in crate::trafic::lire_routes(crate::trafic::routes()).iter().filter(|v| v.classe == 0) {
         for w in v.pts.windows(2) {
             let (a, b) = (pv([w[0].y, w[0].x]), pv([w[1].y, w[1].x]));
             if a.y > Y_PLAN && b.y > Y_PLAN && a.y < Y_PROFIL && b.y < Y_PROFIL {
@@ -172,10 +172,10 @@ pub(crate) fn carte_ils() -> Vec<u8> {
     }
     // Piste.
     let thr = sur_axe(0.0);
-    let fin = sur_axe(-RWY_LEN);
+    let fin = sur_axe(-rwy_len());
     t.trait_(pv(thr), pv(fin), 7.0, NOIR, 1.0, None);
     // Faisceau du localizer : flèche allongée, moitié grisée.
-    let c = RWY_HDG_DEG.to_radians();
+    let c = rwy_hdg_deg().to_radians();
     let perp = [-c.sin(), c.cos()];
     let (a, b) = (sur_axe(0.0), sur_axe(8.0 * M_PAR_NM));
     let largeur = 0.9 * M_PAR_NM;
@@ -203,7 +203,7 @@ pub(crate) fn carte_ils() -> Vec<u8> {
     t.disque(vor, 2.5, BLEU, 1.0);
     cadre(&mut t, vor.x - 12.0, vor.y - 12.0, vor.x + 12.0, vor.y + 12.0, 1.4);
     // Approche interrompue : montée dans l'axe, virage à gauche vers BZ (tireté).
-    let depart = sur_axe(-RWY_LEN - 2500.0);
+    let depart = sur_axe(-rwy_len() - 2500.0);
     t.trait_(pv(fin), pv(depart), 2.2, NOIR, 1.0, Some((10.0, 6.0)));
     let virage = [depart[0] + perp[0] * 2500.0, depart[1] + perp[1] * 2500.0];
     t.trait_(pv(depart), pv(virage), 2.2, NOIR, 1.0, Some((10.0, 6.0)));
@@ -317,8 +317,8 @@ pub(crate) fn etiquettes() -> Vec<Etiquette> {
     let e = elev_ft();
     let [(n_iaf, _, d_iaf, a_iaf), (n_if, _, d_if, a_if), (n_fap, _, d_fap, a_fap)] = reperes();
     // Titre.
-    px!(14.0, 10.0, "FCBB / BZV\nBRAZZAVILLE Maya-Maya".into(), Style::PlaqueTitre);
-    px!(wf - 330.0, 10.0, "ILS Z  RWY 05\nCONGO · carte du jeu".into(), Style::PlaqueTitre);
+    px!(14.0, 10.0, format!("{}\n{}", crate::region::r().oaci, crate::region::r().atis_entete().to_uppercase()), Style::PlaqueTitre);
+    px!(wf - 330.0, 10.0, format!("ILS Z  RWY {}\nCONGO · carte du jeu", crate::aerodrome::Piste::P05.numero()), Style::PlaqueTitre);
     // Fréquences.
     for (x, t) in [
         (12.0, "BRAZZAVILLE Approach\n127.1  128.9"),
@@ -365,7 +365,7 @@ pub(crate) fn etiquettes() -> Vec<Etiquette> {
     plan!(sur_axe(NDB_M), -120.0, 6.0, "NDB  BV 345".into(), Style::Plaque);
     plan!(crate::instruments::VOR_NE, 18.0, -18.0, "VOR-DME BZ 113.1\nCH 78X".into(), Style::Plaque);
     plan!(sur_axe(5.5 * M_PAR_NM), -150.0, 24.0, format!("{:03.0}°  ILS IBZ 110.30", axe_final()), Style::PlaqueTitre);
-    plan!(sur_axe(-RWY_LEN - 2500.0), -40.0, -40.0, "Interrompue\n1600'".into(), Style::Plaque);
+    plan!(sur_axe(-rwy_len() - 2500.0), -40.0, -40.0, "Interrompue\n1600'".into(), Style::Plaque);
     for (n, ee, ft) in points_cotes() {
         plan!([n, ee], 4.0, -6.0, format!("{ft:.0}"), Style::PlaquePetit);
     }
@@ -383,7 +383,7 @@ pub(crate) fn etiquettes() -> Vec<Etiquette> {
     px!(q.x, q.y + 4.0, format!("LOC seul : MDA {:.0}'", mda_loc_ft()), Style::PlaquePetit);
     let q = pt(0.0, elev_ft());
     px!(q.x - 30.0, q.y + 8.0, format!("TCH {:.0}'", tch_ft()), Style::PlaquePetit);
-    px!(q.x + 40.0, q.y - 40.0, format!("RWY 05\n{e:.0}'"), Style::PlaquePetit);
+    px!(q.x + 40.0, q.y - 40.0, format!("RWY {}\n{e:.0}'", crate::aerodrome::Piste::P05.numero()), Style::PlaquePetit);
     px!(pt(6.5, a_if).x, pt(6.5, a_if).y - 22.0, format!("{:03.0}°", axe_final()), Style::PlaqueGras);
     px!(pt(2.6, altitude_glide_ft(2.6)).x, pt(2.6, altitude_glide_ft(2.6)).y - 26.0, format!("GS {:.2}°", GS_DEG), Style::PlaquePetit);
     // Distances / altitudes sur le plan de descente.

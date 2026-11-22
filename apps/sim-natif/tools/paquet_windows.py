@@ -28,7 +28,7 @@ ASSETS = os.path.join(RACINE, "assets")
 
 # Dossiers (relatifs à assets/) jamais distribués.
 EXCLUS_DOSSIERS = {"dev-only", "_dev-only-mesure"}
-EXCLUS_NOMS = {"cache", "packs", "__pycache__"}
+EXCLUS_NOMS = {"cache", "packs", "__pycache__", "_mnt_cache"}
 EXCLUS_MOTIFS = [re.compile(r"\.sauvegarde\."), re.compile(r"\.tmp$"), re.compile(r"~$")]
 
 

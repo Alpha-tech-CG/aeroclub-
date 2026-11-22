@@ -196,7 +196,7 @@ pub(crate) fn rehausse_aerodrome(pos: Vec3) -> f32 {
     if crate::aerodrome::airfield_distance(n, e) > 0.0 {
         return 0.0;
     }
-    let h = pos.y - crate::world::FIELD_ELEV_M;
+    let h = pos.y - crate::world::field_elev();
     crate::aerodrome::REVETEMENT * (1.0 - ((h - 3.0) / 12.0).clamp(0.0, 1.0))
 }
 

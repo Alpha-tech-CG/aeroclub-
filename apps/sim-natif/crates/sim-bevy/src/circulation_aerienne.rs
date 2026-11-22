@@ -21,9 +21,9 @@
 
 use bevy::prelude::*;
 
-use crate::aerodrome::{approach05, ned_to_rwy, rwy_dir_to_ned, rwy_to_ned, RWY_LEN, THR05};
+use crate::aerodrome::{approach05, ned_to_rwy, rwy_dir_to_ned, rwy_to_ned, rwy_len, thr05};
 use crate::flight::Sim;
-use crate::world::FIELD_ELEV_M;
+use crate::world::field_elev;
 
 /// Point de trajectoire : repère piste (m), hauteur au-dessus du terrain (m),
 /// vitesse (kt) en ce point.
@@ -311,7 +311,7 @@ impl Plugin for CirculationAeriennePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<EtatTrafic>()
             .init_resource::<Reservation>()
-            .add_systems(Startup, creer_trafic)
+            .add_systems(crate::monde::ConstruireMonde, creer_trafic)
             .add_systems(Update, (avancer_trafic, preparer_scenes, portee_ia));
     }
 }
@@ -320,8 +320,15 @@ fn creer_trafic(mut commands: Commands, assets: Res<AssetServer>) {
     if std::env::var("ACADEMIE_SANS").unwrap_or_default().split(',').any(|x| x == "avions") {
         return;
     }
+    // Trajectoires (finale, alignement, bretelles, roulage par A/B) relevées sur
+    // la piste de Maya-Maya : ailleurs, pas de trafic tant qu'elles ne sont pas
+    // calculées pour chaque aérodrome (étape M5 de docs/monde-congo.md).
+    if crate::region::r().id != crate::region::REGION_DEFAUT {
+        info!("trafic aérien : pas encore de trajectoires pour {}", crate::region::r().oaci);
+        return;
+    }
     let Some(spec) = crate::fleet::modele("C172") else { return };
-    let pl = crate::aerodrome::PLACES_PARKING;
+    let pl = crate::aerodrome::places_parking();
     // (indicatif, mode, place, phase de départ, indice de départ dans la route, attente s)
     let avions = [
         ("TN-AEA", Mode::Local, pl[1], Phase::Parking, 0usize, 40.0),
@@ -471,7 +478,7 @@ fn avancer(av: &mut AvionIA, dt: f32) -> (P, Vec2, bool) {
 
 /// Vrai si un avion au sol est sur la piste.
 fn sur_piste(q: &P) -> bool {
-    q.h < 3.0 && q.l.abs() < 30.0 && q.a.abs() < RWY_LEN / 2.0 + 60.0
+    q.h < 3.0 && q.l.abs() < 30.0 && q.a.abs() < rwy_len() / 2.0 + 60.0
 }
 
 /// En étape de base ou en finale (prioritaire pour l'atterrissage).
@@ -499,6 +506,8 @@ fn avancer_trafic(
     mut avions: Query<(Entity, &mut AvionIA, &mut Transform, &mut Visibility)>,
     mut piste_avant: Local<Option<Piste>>,
 ) {
+    let tour_ = crate::region::r().nom_tour();
+    let sol_ = crate::region::r().nom_sol();
     let dt = time.delta_secs().min(0.1);
     let pi = *piste;
     let num = pi.numero();
@@ -517,10 +526,10 @@ fn avancer_trafic(
     let (n, e) = (s.position.x, s.position.y);
     let (pa, pl) = ned_to_rwy(n, e);
     let au_sol = sim.0.telemetry.on_ground;
-    let eleve_sur_piste = in_flight.0 && au_sol && pl.abs() < 30.0 && pa.abs() < RWY_LEN / 2.0 + 60.0;
+    let eleve_sur_piste = in_flight.0 && au_sol && pl.abs() < 30.0 && pa.abs() < rwy_len() / 2.0 + 60.0;
     let (n5, e5) = pi.vers_05(n, e);
     let app = approach05(n5, e5, s.altitude());
-    let eleve_en_finale = in_flight.0 && !au_sol && (0.0..4_000.0).contains(&app.to_td) && app.lat.abs() < 300.0 && s.altitude() - FIELD_ELEV_M < 450.0;
+    let eleve_en_finale = in_flight.0 && !au_sol && (0.0..4_000.0).contains(&app.to_td) && app.lat.abs() < 300.0 && s.altitude() - field_elev() < 450.0;
     let eleve_sol = (in_flight.0 && au_sol).then_some(Vec2::new(pa, pl));
 
     // Photo du trafic avant de bouger (pour décider qui attend).
@@ -538,7 +547,7 @@ fn avancer_trafic(
             ia_sur_piste = Some(av.indicatif);
         }
         if av.phase == Phase::Finale {
-            let d = THR05 - pi.local(av.pos.a, av.pos.l).0;
+            let d = thr05() - pi.local(av.pos.a, av.pos.l).0;
             if ia_finale.is_none_or(|(_, x)| d < x) {
                 ia_finale = Some((av.indicatif, d));
             }
@@ -585,7 +594,7 @@ fn avancer_trafic(
                 nouvelle(&mut av, pour(pi, ARRIVEE), Phase::Arrivee);
                 *vis = Visibility::Inherited;
                 radio.trafic(
-                    Some(format!("Brazzaville Tour, {ind}, Diam's PI 01, à 10 kilomètres, 2500 pieds, pour un atterrissage")),
+                    Some(format!("{tour_}, {ind}, Diam's PI 01, à 10 kilomètres, 2500 pieds, pour un atterrissage")),
                     format!("{ind}, intégrez vent arrière main gauche piste {num}, rappelez vent arrière."),
                 );
             }
@@ -595,10 +604,10 @@ fn avancer_trafic(
                     let place = av.place;
                     if pi == Piste::P23 {
                         nouvelle(&mut av, roulage_aller_23(place), Phase::RoulageAller);
-                        radio.trafic(None, format!("{ind}, Brazzaville Sol, roulez point d'arrêt A3 piste 23 via B2 et B, remontée de piste autorisée."));
+                        radio.trafic(None, format!("{ind}, {sol_}, roulez point d'arrêt A3 piste 23 via B2 et B, remontée de piste autorisée."));
                     } else {
                         nouvelle(&mut av, roulage_aller(place), Phase::RoulageAller);
-                        radio.trafic(None, format!("{ind}, Brazzaville Sol, roulez point d'arrêt A1 piste 05 via B, B1 et A."));
+                        radio.trafic(None, format!("{ind}, {sol_}, roulez point d'arrêt A1 piste 05 via B, B1 et A."));
                     }
                 }
             }
@@ -622,7 +631,7 @@ fn avancer_trafic(
         }
         // --- Courte finale : piste occupée → remise de gaz. ---
         if av.phase == Phase::Finale {
-            let dist = THR05 - pi.local(av.pos.a, av.pos.l).0;
+            let dist = thr05() - pi.local(av.pos.a, av.pos.l).0;
             let occupee = eleve_sur_piste || ia_sur_piste.is_some_and(|i| i != ind) || res.0.is_some_and(|r| r != ent);
             if dist < 1_500.0 && occupee {
                 radio.trafic(Some(format!("{ind}, remise de gaz")), format!("{ind}, reçu, piste occupée, refaites un circuit."));
@@ -762,7 +771,7 @@ fn poser(av: &mut AvionIA, t: &mut Transform, dt: f32, dir: Option<Vec2>) {
         0.0
     };
     av.assiette += (assiette_cible - av.assiette) * (dt * 2.0).min(1.0);
-    let sol = FIELD_ELEV_M + crate::aerodrome::REVETEMENT * (1.0 - ((q.h - 3.0) / 12.0).clamp(0.0, 1.0));
+    let sol = field_elev() + crate::aerodrome::REVETEMENT * (1.0 - ((q.h - 3.0) / 12.0).clamp(0.0, 1.0));
     let y = sol + q.h + hauteur_cg();
     t.translation = Vec3::new(e, y, -n);
     t.rotation = Quat::from_rotation_y(-av.cap.to_radians()) * Quat::from_rotation_x(av.assiette.to_radians()) * Quat::from_rotation_z(-av.incl.to_radians());
@@ -874,13 +883,13 @@ mod tests {
         let f = pour(Piste::P23, FINALE);
         assert!((f.last().unwrap().a - 1246.0).abs() < 1.0);
         // Roulage vers A3, alignement qui finit au seuil 23, décollage vers −along.
-        let r = roulage_aller_23(crate::aerodrome::PLACES_PARKING[1]);
+        let r = roulage_aller_23(crate::aerodrome::places_parking()[1]);
         assert_eq!((r.last().unwrap().a, r.last().unwrap().l), (ALIGNEMENT_23[0].a, ALIGNEMENT_23[0].l));
         let d = pour(Piste::P23, DECOLLAGE);
         assert_eq!((ALIGNEMENT_23.last().unwrap().a, ALIGNEMENT_23.last().unwrap().l), (d[0].a, d[0].l));
         assert!(d[2].a < d[0].a);
         // Dégagement 23 → roulage retour : continuité.
-        let rr = roulage_retour_23(crate::aerodrome::PLACES_PARKING[1]);
+        let rr = roulage_retour_23(crate::aerodrome::places_parking()[1]);
         assert_eq!((DEGAGEMENT_23.last().unwrap().a, DEGAGEMENT_23.last().unwrap().l), (rr[0].a, rr[0].l));
         assert_eq!((pour(Piste::P23, FINALE).last().unwrap().a), DEGAGEMENT_23[0].a);
     }
@@ -905,9 +914,9 @@ mod tests {
 
     #[test]
     fn roulage_passe_par_le_point_arret() {
-        let r = roulage_aller(crate::aerodrome::PLACES_PARKING[1]);
+        let r = roulage_aller(crate::aerodrome::places_parking()[1]);
         let fin = r.last().unwrap();
-        assert!(crate::aerodrome::POINTS_ARRET.iter().any(|(a, l)| (fin.a - a).abs() < 1.0 && (fin.l - l).abs() < 3.0));
+        assert!(crate::aerodrome::points_arret().iter().any(|(a, l)| (fin.a - a).abs() < 1.0 && (fin.l - l).abs() < 3.0));
         assert_eq!((ALIGNEMENT[0].a, ALIGNEMENT[0].l), (fin.a, fin.l));
     }
 

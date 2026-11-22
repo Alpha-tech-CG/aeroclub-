@@ -18,7 +18,10 @@ use crate::world::terrain_mesh_height;
 const PLAFOND: f32 = 400.0;
 const PORTEE: f32 = 900.0;
 
-static MARCHES: &str = include_str!("../../../assets/regions/brazzaville/marches.json");
+/// Marchés de la région active (`marches.json`).
+fn marches_json() -> &'static str {
+    &crate::region::r().marches
+}
 
 #[derive(Deserialize)]
 struct Marche {
@@ -211,7 +214,7 @@ pub(crate) fn setup_pietons(
     };
 
     // --- Marchés : étals bâchés + foule. ---
-    let marches: FichierMarches = serde_json::from_str(MARCHES).expect("marches.json");
+    let marches: FichierMarches = serde_json::from_str(marches_json()).expect("marches.json");
     for m in &marches.marches {
         // Foule dans les rues jusqu'à 80 m autour du marché.
         let pts = trottoirs(&reseau, Vec2::new(m.est, m.nord), m.rayon + 80.0);
@@ -483,7 +486,7 @@ mod tests {
 
     #[test]
     fn marches_lisibles() {
-        let f: FichierMarches = serde_json::from_str(MARCHES).unwrap();
+        let f: FichierMarches = serde_json::from_str(marches_json()).unwrap();
         assert!(!f.marches.is_empty());
         assert!(f.marches.iter().all(|m| m.rayon > 0.0));
     }

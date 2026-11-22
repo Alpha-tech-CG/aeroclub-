@@ -59,7 +59,7 @@ impl Etat {
             au_sol: t.on_ground,
             moteur: t.engine_running,
             kt: t.airspeed * 1.943_84,
-            hauteur_ft: ((sim.state.altitude() - crate::world::FIELD_ELEV_M) * 3.280_84 - 4.9).max(0.0),
+            hauteur_ft: ((sim.state.altitude() - crate::world::field_elev()) * 3.280_84 - 4.9).max(0.0),
             vario_fpm: sim.state.vertical_speed() * 196.85,
             volets: input.flaps,
             gaz: input.throttle,

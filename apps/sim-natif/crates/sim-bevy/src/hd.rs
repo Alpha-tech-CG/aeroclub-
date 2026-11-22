@@ -26,7 +26,7 @@ use bevy::tasks::{block_on, futures_lite::future, AsyncComputeTaskPool, Task};
 
 use crate::camera::ChaseCam;
 use crate::carte::{Carte, ChunkOsm};
-use crate::region::WATER_LEVEL_M;
+use crate::region::niveau_eau;
 use crate::world::{terrain_height, terrain_mesh_height};
 
 /// Distance (m) jusqu'à laquelle un chunk reçoit son imagerie HD.
@@ -140,7 +140,7 @@ fn maillage_rect(e0: f32, n0: f32, t: f32, pas: f32, marge: f32, dessus: f32) ->
             let (e, no) = (e0 + i as f32 * pas, n0 + j as f32 * pas);
             // Au-dessus du fleuve aussi : l'image montre la vraie eau et les berges.
             // Sur le maillage AFFICHÉ du relief (+0,6 m) : ne le traverse jamais.
-            let h = terrain_mesh_height(no, e).max(WATER_LEVEL_M);
+            let h = terrain_mesh_height(no, e).max(niveau_eau());
             // Sur l'aérodrome, la photo est plaquée presque au sol (+12/14 cm).
             let sur_aerodrome = crate::aerodrome::airfield_distance(no, e) <= 0.0;
             let d = match (sur_aerodrome, dessus > 0.65) {
@@ -235,7 +235,7 @@ pub(crate) fn maj_hd(
         let (ce, cn) = ((k.0 as f32 + 0.5) * t, (k.1 as f32 + 0.5) * t);
         let sol = sols.add(if crate::region::urban_density(cn, ce) > 0.3 { detail.sol_ville(base) } else { detail.sol(base) });
         let e = commands
-            .spawn((Mesh3d(meshes.add(maillage_sol(k.0, k.1, t))), MeshMaterial3d(sol), SolHd, NotShadowCaster))
+            .spawn((crate::monde::Regional, Mesh3d(meshes.add(maillage_sol(k.0, k.1, t))), MeshMaterial3d(sol), SolHd, NotShadowCaster))
             .id();
         hd.materiaux.insert(k, mat);
         hd.sols.insert(k, e);
@@ -292,7 +292,7 @@ pub(crate) fn maj_hd(
         });
         let (e0, n0) = (k.0 as f32 * t + k.2 as f32 * c, k.1 as f32 * t + k.3 as f32 * c);
         let e = commands
-            .spawn((Mesh3d(meshes.add(maillage_rect(e0, n0, c, 20.0, MARGE_FIN, 0.7))), MeshMaterial3d(mat), SolHd, NotShadowCaster))
+            .spawn((crate::monde::Regional, Mesh3d(meshes.add(maillage_rect(e0, n0, c, 20.0, MARGE_FIN, 0.7))), MeshMaterial3d(mat), SolHd, NotShadowCaster))
             .id();
         hd.fin_sols.insert(k, e);
         hd.fin_toits.insert(k, toits);

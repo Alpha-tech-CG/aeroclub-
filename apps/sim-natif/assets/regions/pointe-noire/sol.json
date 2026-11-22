@@ -1,0 +1,21 @@
+{
+  "scenes": [
+    "S2C_32MRV_20260721_0_L2A",
+    "S2A_32MQV_20250718_0_L2A",
+    "S2C_32MRA_20250507_0_L2A",
+    "S2B_32MQA_20240706_0_L2A"
+  ],
+  "annee": "2026",
+  "pas_m": 15.0,
+  "etendue_m": {
+    "est": [
+      -30000.0,
+      30000.0
+    ],
+    "nord": [
+      -24000.0,
+      36000.0
+    ]
+  },
+  "mention": "Contains modified Copernicus Sentinel data 2026"
+}

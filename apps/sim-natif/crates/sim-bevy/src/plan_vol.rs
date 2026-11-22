@@ -82,8 +82,8 @@ pub(crate) const CTR_RAYON_M: f32 = 25_000.0;
 
 /// (nord, est) → (latitude, longitude).
 pub(crate) fn vers_geo(p: [f32; 2]) -> (f64, f64) {
-    let lat = crate::region::LAT0 + p[0] as f64 / 110_574.0;
-    let lon = crate::region::LON0 + p[1] as f64 / (111_320.0 * crate::region::LAT0.to_radians().cos());
+    let lat = crate::region::r().lat0 + p[0] as f64 / 110_574.0;
+    let lon = crate::region::r().lon0 + p[1] as f64 / (111_320.0 * crate::region::r().lat0.to_radians().cos());
     (lat, lon)
 }
 

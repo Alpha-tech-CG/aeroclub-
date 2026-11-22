@@ -52,11 +52,38 @@ impl FromWorld for Textures {
     }
 }
 
-/// Lit `assets/regions/brazzaville/sol.jpg` (produit par `tools/sentinel_sol.py`)
+/// Lit `assets/regions/<région active>/sol.jpg` (produit par `tools/sentinel_sol.py`)
 /// et lui ajoute ses mipmaps (sinon le sol scintille vu de haut).
+/// Sols satellite déjà décodés en arrière-plan (bascule de région), par région.
+static SOLS_PRETS: std::sync::Mutex<Vec<(String, Option<(Image, Color)>)>> = std::sync::Mutex::new(Vec::new());
+
+/// Décode le sol satellite de la région `id` dans un fil à part (décodage JPEG
+/// et mipmaps : ~1 s), pour que la bascule n'ait plus qu'à l'envoyer au GPU.
+pub(crate) fn precharger_sol(id: &str) {
+    let sol = charger_sol_de(id);
+    SOLS_PRETS.lock().unwrap_or_else(|e| e.into_inner()).push((id.to_string(), sol));
+}
+
+/// Remplace le sol satellite par celui de la région active (bascule de région).
+pub(crate) fn remplacer_sol(world: &mut World) {
+    let sol = charger_sol();
+    let sol = sol.map(|(img, c)| (world.resource_mut::<Assets<Image>>().add(img), c));
+    world.resource_mut::<Textures>().sol = sol;
+}
+
 fn charger_sol() -> Option<(Image, Color)> {
+    let id = crate::region::r().id.clone();
+    let mut prets = SOLS_PRETS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(i) = prets.iter().position(|(r, _)| *r == id) {
+        return prets.swap_remove(i).1;
+    }
+    drop(prets);
+    charger_sol_de(&id)
+}
+
+fn charger_sol_de(id: &str) -> Option<(Image, Color)> {
     use bevy::image::{CompressedImageFormats, ImageType};
-    let path = crate::fleet::asset_root().join("regions/brazzaville/sol.jpg");
+    let path = crate::fleet::asset_root().join("regions").join(id).join("sol.jpg");
     let bytes = std::fs::read(&path).ok()?;
     let img = Image::from_buffer(
         &bytes,

@@ -8,12 +8,12 @@
 
 use bevy::prelude::*;
 
-use crate::aerodrome::{rwy_to_ned, AIM_FROM_THR, RWY_HDG_DEG, THR05};
+use crate::aerodrome::{rwy_to_ned, AIM_FROM_THR, rwy_hdg_deg, thr05};
 use crate::aircraft_view::AircraftRoot;
 use crate::camera::ChaseCam;
 use crate::flight::{ned_to_bevy, FlightInput};
 use crate::pages::AppState;
-use crate::world::{smoothstep, GameClock, FIELD_ELEV_M};
+use crate::world::{smoothstep, GameClock, field_elev};
 
 pub(crate) struct CinematiquePlugin;
 
@@ -111,12 +111,12 @@ impl Cinematique {
         self.lisse = None;
         match scene {
             Scene::Decollage => {
-                self.along = THR05 + 40.0;
+                self.along = thr05() + 40.0;
                 self.h = 0.0;
                 self.v = 0.0;
             }
             Scene::Atterrissage => {
-                let vise = THR05 + AIM_FROM_THR;
+                let vise = thr05() + AIM_FROM_THR;
                 self.along = vise - FINALE_M;
                 self.h = FINALE_M * PENTE;
                 self.v = 33.0;
@@ -143,7 +143,7 @@ impl Cinematique {
                 8f32.to_radians() * smoothstep(tr - 0.3, tr + 1.5, self.s)
             }
             Scene::Atterrissage => {
-                let vise = THR05 + AIM_FROM_THR;
+                let vise = thr05() + AIM_FROM_THR;
                 if let Some(t0) = self.toucher {
                     // Roulage : freinage jusqu'à 8 m/s, puis nouvelle boucle.
                     self.v = (self.v - 2.2 * dt).max(8.0);
@@ -177,7 +177,7 @@ impl Cinematique {
 /// Point (le long de l'axe, latéral, hauteur sol) → repère Bevy.
 pub(crate) fn monde(along: f32, lat: f32, h: f32) -> Vec3 {
     let (n, e) = rwy_to_ned(along, lat);
-    ned_to_bevy([n, e, -(FIELD_ELEV_M + h)])
+    ned_to_bevy([n, e, -(field_elev() + h)])
 }
 
 /// Hauteur du centre de gravité au-dessus du sol, avion posé.
@@ -236,7 +236,7 @@ fn avion(time: Res<Time>, mut c: ResMut<Cinematique>, mut q: Query<&mut Transfor
     } else {
         c.avancer(time.delta_secs().min(0.1))
     };
-    let cap = RWY_HDG_DEG.to_radians();
+    let cap = rwy_hdg_deg().to_radians();
     let (sh, ch) = cap.sin_cos();
     let (sp, cp) = assiette.sin_cos();
     let avant = ned_to_bevy([ch * cp, sh * cp, -sp]);
@@ -276,7 +276,7 @@ fn camera(
             let tr = VR / ACCEL;
             if s < 5.5 {
                 // 1. Plan large au ras de la piste, l'avion aligné.
-                (monde(THR05 + 260.0, -32.0, 2.2), 38.0, false)
+                (monde(thr05() + 260.0, -32.0, 2.2), 38.0, false)
             } else if s < tr + 5.0 {
                 // 2. Travelling le long de l'avion (roulage, rotation).
                 (monde(c.along - 16.0, 17.0, 2.0 + 0.6 * c.h), 50.0, true)
@@ -291,7 +291,7 @@ fn camera(
             }
         }
         Scene::Atterrissage => {
-            let vise = THR05 + AIM_FROM_THR;
+            let vise = thr05() + AIM_FROM_THR;
             match c.toucher {
                 // 3. Roulage : travelling latéral.
                 Some(t0) if s > t0 + 2.5 => (monde(c.along - 12.0, -22.0, 2.6), 44.0, true),
@@ -325,10 +325,10 @@ fn camera(
 /// Renvoie (caméra, point visé, champ en degrés).
 /// Dev : `ACADEMIE_PLAN_T=s` fige le temps du plan (captures).
 pub(crate) fn plan_aerogare(t: f32) -> (Vec3, Vec3, f32) {
-    use crate::aeroclub::{AEROCLUB, AEROGARE};
+    use crate::aeroclub::{aeroclub, aerogare};
     let t = std::env::var("ACADEMIE_PLAN_T").ok().and_then(|v| v.parse().ok()).unwrap_or(t);
     let u = t.rem_euclid(60.0);
-    let (ca, cl) = AEROCLUB;
+    let (ca, cl) = aeroclub();
     if u < 30.0 {
         // Approche de l'aéroclub, de trois quarts, au ras du sol.
         let k = smoothstep(0.0, 30.0, u);
@@ -339,7 +339,7 @@ pub(crate) fn plan_aerogare(t: f32) -> (Vec3, Vec3, f32) {
         // Plan large : aéroclub à gauche, tour au centre, aérogare à droite ;
         // lente dérive latérale.
         let k = smoothstep(30.0, 60.0, u);
-        let milieu = 0.5 * (ca + AEROGARE.0);
+        let milieu = 0.5 * (ca + aerogare().0);
         let pos = monde(milieu + 120.0 - 70.0 * k, 530.0, 12.0);
         (pos, monde(milieu + 90.0 - 40.0 * k, 700.0, 12.0), 66.0)
     }
@@ -362,7 +362,7 @@ mod tests {
         }
         assert!(monte, "l'avion doit monter avant la coupe");
         // Finale puis toucher près du point visé, puis retour au décollage.
-        let vise = THR05 + AIM_FROM_THR;
+        let vise = thr05() + AIM_FROM_THR;
         let mut toucher = None;
         while c.scene == Scene::Atterrissage {
             c.avancer(dt);

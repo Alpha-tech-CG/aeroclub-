@@ -23,7 +23,7 @@ use bevy::render::render_asset::RenderAssetUsages;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
 use bevy::render::view::RenderLayers;
 
-use crate::aerodrome::{approach05, heading_delta, GS_DEG, RWY_HDG_DEG};
+use crate::aerodrome::{approach05, heading_delta, GS_DEG, rwy_hdg_deg};
 use crate::flight::*;
 use crate::pages;
 
@@ -219,13 +219,13 @@ pub(crate) struct Avionique {
 
 impl Default for Avionique {
     fn default() -> Self {
-        Self { obs: [RWY_HDG_DEG + 2.0, RWY_HDG_DEG + 2.0], cap_bug: RWY_HDG_DEG + 2.0, adf_carte: 0.0, compas: RWY_HDG_DEG + 2.0,
+        Self { obs: [rwy_hdg_deg() + 2.0, rwy_hdg_deg() + 2.0], cap_bug: rwy_hdg_deg() + 2.0, adf_carte: 0.0, compas: rwy_hdg_deg() + 2.0,
             huile_t: 86.0,
             huile_p: 0.0,
             init: false,
             vsi: 0.0,
-            dg: RWY_HDG_DEG + 2.0,
-            hdg_prec: RWY_HDG_DEG,
+            dg: rwy_hdg_deg() + 2.0,
+            hdg_prec: rwy_hdg_deg(),
             gyro: 1.0,
             horizon: [0.0, 0.0],
             panne_vide: false,
@@ -1191,7 +1191,7 @@ pub(crate) fn update_instruments(
     let loc_ok = avio && devant && app.to_loc < 33_000.0;
     let gs_ok = loc_ok && app.to_td > 40.0 && app.to_td < 18_500.0 && !t.on_ground;
     // Le HUD garde son guidage « approche établie » (cap vers la piste).
-    let inbound = heading_delta(hdg, RWY_HDG_DEG).abs() < 60.0;
+    let inbound = heading_delta(hdg, rwy_hdg_deg()).abs() < 60.0;
     ils.active = gs_ok && inbound;
     ils.dev_loc = dev_loc;
     ils.dev_gs = dev_gs;

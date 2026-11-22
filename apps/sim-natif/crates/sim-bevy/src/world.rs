@@ -8,7 +8,7 @@ use bevy::render::render_asset::RenderAssetUsages;
 
 use crate::aerodrome::airfield_distance;
 use crate::decor::{Textures, GRASS_TILE_M};
-use crate::region::{ground_tint, with_river, REGION_E, REGION_N, WATER_LEVEL_M};
+use crate::region::{ground_tint, with_river, region_e, region_n};
 
 // ---------------------------------------------------------------------------
 // Terrain (engine/world) : relief procédural, MÊME fonction que la physique.
@@ -18,25 +18,39 @@ pub(crate) fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Élévation de l'aérodrome FCBB (m) : 319 m / 1 048 ft. Toutes les altitudes
-/// de la simulation sont des altitudes au-dessus du niveau de la mer.
-pub(crate) const FIELD_ELEV_M: f32 = 319.0;
+/// Élévation de l'aérodrome principal de la région active (m) — FCBB : 319 m /
+/// 1 048 ft. Toutes les altitudes de la simulation sont au-dessus de la mer.
+pub(crate) fn field_elev() -> f32 {
+    crate::region::r().elev
+}
 
 /// Altitude du sol (m, au-dessus de la mer) à une position horizontale (nord,
 /// est) : plateau à l'altitude du terrain + collines procédurales, vallée du
 /// fleuve Congo (données réelles, `region.rs`), aérodrome aplani.
 pub(crate) fn terrain_height(north: f32, east: f32) -> f32 {
-    let h = 28.0 * (north * 0.0016).sin() * (east * 0.0013).cos()
-        + 12.0 * ((north + east) * 0.0032).sin()
-        + 6.0 * (north * 0.006).cos() * (east * 0.005).sin();
-    // Le relief s'efface au bord de la région détaillée : au-delà, le « sol
-    // lointain » de render.rs prend le relais sans falaise.
-    let border = (east - REGION_E[0]).min(REGION_E[1] - east).min(north - REGION_N[0]).min(REGION_N[1] - north);
+    // Au bord de la région détaillée (3 km), son relief se fond dans le relief
+    // national (Copernicus DEM, entre les villes) ; sans lui, dans un plateau à
+    // l'altitude du terrain.
+    let border = (east - region_e()[0]).min(region_e()[1] - east).min(north - region_n()[0]).min(region_n()[1] - north);
     let edge = smoothstep(0.0, 3000.0, border);
-    let natural = with_river(FIELD_ELEV_M + h.max(0.0) * edge, north, east);
-    // Aérodrome plat (piste 05/23, taxiway, aire de trafic), raccord en 500 m.
+    let loin = || crate::region::relief_national(north, east).unwrap_or_else(field_elev);
+    let natural = if edge <= 0.0 {
+        loin()
+    } else if let Some(dem) = crate::region::mnt(north, east) {
+        // Relief réel de la ville (Copernicus DEM, 90 m).
+        let ici = crate::region::avec_rivage(dem, north, east);
+        if edge >= 1.0 { ici } else { loin() + (ici - loin()) * edge }
+    } else {
+        // Brazzaville : relief procédural autour du plateau, fleuve réel.
+        let h = 28.0 * (north * 0.0016).sin() * (east * 0.0013).cos()
+            + 12.0 * ((north + east) * 0.0032).sin()
+            + 6.0 * (north * 0.006).cos() * (east * 0.005).sin();
+        let ici = with_river(field_elev() + h.max(0.0) * edge, north, east);
+        if edge >= 1.0 { ici } else { loin() + (ici - loin()) * edge }
+    };
+    // Aérodrome plat (piste, taxiways, aire de trafic), raccord en 500 m.
     let flat = smoothstep(0.0, 500.0, airfield_distance(north, east));
-    FIELD_ELEV_M + (natural - FIELD_ELEV_M) * flat
+    field_elev() + (natural - field_elev()) * flat
 }
 
 /// Écrit le relief de la région dans un fichier, pour que les outils hors jeu
@@ -51,18 +65,18 @@ pub(crate) fn export_relief(path: &str) -> std::io::Result<()> {
     // la plaine à 319 m), passe jusqu'à ~1 m sous le maillage : la photo
     // recouvrait alors la chaussée.
     const STEP: f32 = TERRAIN_CELL / 4.0;
-    let nx = ((REGION_E[1] - REGION_E[0]) / STEP) as u32 + 1;
-    let ny = ((REGION_N[1] - REGION_N[0]) / STEP) as u32 + 1;
+    let nx = ((region_e()[1] - region_e()[0]) / STEP) as u32 + 1;
+    let ny = ((region_n()[1] - region_n()[0]) / STEP) as u32 + 1;
     let mut buf = Vec::with_capacity(24 + (nx * ny * 4) as usize);
     buf.extend_from_slice(b"RELF");
     buf.extend_from_slice(&nx.to_le_bytes());
     buf.extend_from_slice(&ny.to_le_bytes());
-    for v in [REGION_E[0], REGION_N[0], STEP] {
+    for v in [region_e()[0], region_n()[0], STEP] {
         buf.extend_from_slice(&v.to_le_bytes());
     }
     for j in 0..ny {
         for i in 0..nx {
-            let h = terrain_mesh_height(REGION_N[0] + j as f32 * STEP, REGION_E[0] + i as f32 * STEP);
+            let h = terrain_mesh_height(region_n()[0] + j as f32 * STEP, region_e()[0] + i as f32 * STEP);
             buf.extend_from_slice(&h.to_le_bytes());
         }
     }
@@ -75,7 +89,7 @@ pub(crate) fn export_relief(path: &str) -> std::io::Result<()> {
 /// Sol pour la physique : le relief, ou la surface du fleuve (amerrissage)
 /// là où il est plus bas que l'eau.
 pub(crate) fn ground_height(north: f32, east: f32) -> f32 {
-    terrain_height(north, east).max(WATER_LEVEL_M)
+    terrain_height(north, east).max(crate::region::niveau_eau_en(north, east))
 }
 
 pub(crate) fn terrain_color(elev: f32) -> [f32; 4] {
@@ -98,11 +112,11 @@ pub(crate) const TERRAIN_CELL: f32 = 80.0;
 /// non la fonction lisse) : ce qu'on pose dessus ne le traverse pas.
 pub(crate) fn terrain_mesh_height(north: f32, east: f32) -> f32 {
     let c = TERRAIN_CELL;
-    let x = ((east - REGION_E[0]) / c).max(0.0);
-    let y = ((north - REGION_N[0]) / c).max(0.0);
+    let x = ((east - region_e()[0]) / c).max(0.0);
+    let y = ((north - region_n()[0]) / c).max(0.0);
     let (i, j) = (x.floor(), y.floor());
     let (fx, fy) = (x - i, y - j);
-    let node = |di: f32, dj: f32| terrain_height(REGION_N[0] + (j + dj) * c, REGION_E[0] + (i + di) * c);
+    let node = |di: f32, dj: f32| terrain_height(region_n()[0] + (j + dj) * c, region_e()[0] + (i + di) * c);
     let (a, b, cc, d) = (node(0.0, 0.0), node(1.0, 0.0), node(0.0, 1.0), node(1.0, 1.0));
     // Mêmes triangles que build_terrain_mesh : (a, b, c) puis (b, d, c).
     if fx + fy <= 1.0 {
@@ -119,8 +133,8 @@ pub(crate) fn terrain_mesh_height(north: f32, east: f32) -> f32 {
 /// texture de savane répétée (UV 1).
 #[allow(dead_code)] // maillage complet d'un seul tenant (outils, tests)
 pub(crate) fn build_terrain_mesh(satellite: bool) -> Mesh {
-    let nx = ((REGION_E[1] - REGION_E[0]) / TERRAIN_CELL) as usize;
-    let ny = ((REGION_N[1] - REGION_N[0]) / TERRAIN_CELL) as usize;
+    let nx = ((region_e()[1] - region_e()[0]) / TERRAIN_CELL) as usize;
+    let ny = ((region_n()[1] - region_n()[0]) / TERRAIN_CELL) as usize;
     build_terrain_tile(satellite, 0, 0, nx, ny)
 }
 
@@ -135,21 +149,21 @@ pub(crate) fn build_terrain_tile(satellite: bool, i0: usize, j0: usize, nx: usiz
     let mut colors = Vec::with_capacity(n_verts);
     let mut uvs = Vec::with_capacity(n_verts);
     let mut uvs_tuile = Vec::with_capacity(n_verts);
-    let (w, h) = (REGION_E[1] - REGION_E[0], REGION_N[1] - REGION_N[0]);
+    let (w, h) = (region_e()[1] - region_e()[0], region_n()[1] - region_n()[0]);
 
     for j in 0..=ny {
         for i in 0..=nx {
-            let east = REGION_E[0] + (i0 + i) as f32 * CELL;
-            let north = REGION_N[0] + (j0 + j) as f32 * CELL;
+            let east = region_e()[0] + (i0 + i) as f32 * CELL;
+            let north = region_n()[0] + (j0 + j) as f32 * CELL;
             let elev = terrain_height(north, east);
             positions.push([east, elev, -north]); // z Bevy = Sud
             colors.push(if satellite {
                 [1.0, 1.0, 1.0, 1.0]
             } else {
-                ground_tint(north, east, terrain_color(elev - FIELD_ELEV_M))
+                ground_tint(north, east, terrain_color(elev - field_elev()))
             });
             // Image satellite : Nord en haut (v = 0 au bord nord).
-            uvs.push([(east - REGION_E[0]) / w, (REGION_N[1] - north) / h]);
+            uvs.push([(east - region_e()[0]) / w, (region_n()[1] - north) / h]);
             uvs_tuile.push([east / GRASS_TILE_M, north / GRASS_TILE_M]);
             // Normale par gradient du relief (différences finies).
             let d = 2.0;
@@ -212,20 +226,55 @@ pub(crate) fn nuit(h: f32) -> f32 {
 // ---------------------------------------------------------------------------
 // Monde (engine/world + renderer).
 // ---------------------------------------------------------------------------
-pub(crate) fn setup_world(
+pub(crate) fn setup_world(mut commands: Commands) {
+    // Soleil (commun à toutes les régions).
+    commands.spawn((
+        DirectionalLight { illuminance: 11000.0, shadows_enabled: true, ..default() },
+        Transform::from_rotation(Quat::from_euler(EulerRot::XYZ, -0.9, 0.6, 0.0)),
+        Sun,
+    ));
+}
+
+/// Tuiles de relief encore à construire (les plus proches de l'avion en fin de liste).
+#[derive(Resource, Default)]
+pub(crate) struct ReliefEnAttente {
+    tuiles: Vec<(usize, usize, usize, usize)>,
+    mat: Option<Handle<crate::sol_detail::MatSol>>,
+    satellite: bool,
+}
+
+fn tuile_relief(meshes: &mut Assets<Mesh>, r: &ReliefEnAttente, i0: usize, j0: usize, w: usize, h: usize) -> impl Bundle {
+    (
+        crate::monde::Regional,
+        Mesh3d(meshes.add(build_terrain_tile(r.satellite, i0, j0, w, h))),
+        MeshMaterial3d(r.mat.clone().unwrap_or_default()),
+        Transform::default(),
+        Name::new("Relief"),
+        // Le relief (collines douces) ne projette pas d'ombre visible :
+        // le redessiner dans chaque cascade coûtait cher pour rien.
+        bevy::pbr::NotShadowCaster,
+    )
+}
+
+/// Construit quelques tuiles de relief en attente par image.
+pub(crate) fn construire_relief_progressif(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, file: Option<ResMut<ReliefEnAttente>>) {
+    let Some(mut file) = file else { return };
+    for _ in 0..4 {
+        let Some((i0, j0, w, h)) = file.tuiles.pop() else { return };
+        let b = tuile_relief(&mut meshes, &file, i0, j0, w, h);
+        commands.spawn(b);
+    }
+}
+
+/// Relief détaillé de la région active (planning `monde::ConstruireMonde`).
+pub(crate) fn setup_relief(
+    avion: Option<Res<crate::flight::Sim>>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     tex: Res<Textures>,
     mut sols: ResMut<Assets<crate::sol_detail::MatSol>>,
     detail: Res<crate::sol_detail::Detail>,
 ) {
-    // Soleil.
-    commands.spawn((
-        DirectionalLight { illuminance: 11000.0, shadows_enabled: true, ..default() },
-        Transform::from_rotation(Quat::from_euler(EulerRot::XYZ, -0.9, 0.6, 0.0)),
-        Sun,
-    ));
-
     // Terrain en relief : image satellite Sentinel-2 si elle est installée,
     // sinon couleurs par sommet × texture de savane répétée.
     let satellite = tex.sol.as_ref().map(|(h, _)| h.clone());
@@ -240,22 +289,31 @@ pub(crate) fn setup_world(
     // Relief en tuiles de ~3 km : le moteur n'envoie au GPU que les tuiles
     // dans le champ de la caméra (un seul maillage de 540 000 triangles était
     // toujours dessiné en entier).
-    let nx = ((REGION_E[1] - REGION_E[0]) / TERRAIN_CELL) as usize;
-    let ny = ((REGION_N[1] - REGION_N[0]) / TERRAIN_CELL) as usize;
+    let nx = ((region_e()[1] - region_e()[0]) / TERRAIN_CELL) as usize;
+    let ny = ((region_n()[1] - region_n()[0]) / TERRAIN_CELL) as usize;
     let pas = (3000.0 / TERRAIN_CELL) as usize;
+    // Tuiles à moins de 12 km de l'avion : tout de suite (départ au sol) ; les
+    // autres, quelques-unes par image (`construire_relief_progressif`) : à la
+    // bascule de région en vol, la ville est loin et l'image ne gèle pas.
+    let (an, ae) = avion.map_or((0.0, 0.0), |s| (s.0.state.position.x, s.0.state.position.y));
+    let mut file = Vec::new();
     for j0 in (0..ny).step_by(pas) {
         for i0 in (0..nx).step_by(pas) {
-            commands.spawn((
-                Mesh3d(meshes.add(build_terrain_tile(satellite.is_some(), i0, j0, pas.min(nx - i0), pas.min(ny - j0)))),
-                MeshMaterial3d(terrain_mat.clone()),
-                Transform::default(),
-                Name::new("Relief"),
-                // Le relief (collines douces) ne projette pas d'ombre visible :
-                // le redessiner dans chaque cascade coûtait cher pour rien.
-                bevy::pbr::NotShadowCaster,
-            ));
+            let (w, h) = (pas.min(nx - i0), pas.min(ny - j0));
+            let c = Vec2::new(region_e()[0] + (i0 as f32 + w as f32 / 2.0) * TERRAIN_CELL, region_n()[0] + (j0 as f32 + h as f32 / 2.0) * TERRAIN_CELL);
+            file.push((c.distance(Vec2::new(ae, an)), i0, j0, w, h));
         }
     }
+    file.sort_by(|a, b| b.0.total_cmp(&a.0)); // les plus proches à la fin (pop)
+    let mut en_attente = ReliefEnAttente { tuiles: Vec::new(), mat: Some(terrain_mat.clone()), satellite: satellite.is_some() };
+    for (d, i0, j0, w, h) in file {
+        if d < 12_000.0 {
+            commands.spawn(tuile_relief(&mut meshes, &en_attente, i0, j0, w, h));
+        } else {
+            en_attente.tuiles.push((i0, j0, w, h));
+        }
+    }
+    commands.insert_resource(en_attente);
 
     // L'aérodrome (piste 05/23, bâtiments) est construit par `aerodrome.rs`.
 }
@@ -287,7 +345,7 @@ pub(crate) fn update_daynight(
         t.look_to(-toward_sun, Vec3::Y); // la lumière voyage à l'opposé du soleil
         // Couleur et force : la lumière qui traverse l'atmosphère (même modèle
         // que le ciel) — blanche à midi, dorée puis rouge au ras de l'horizon.
-        let tr = crate::atmosphere::transmission_soleil(crate::atmosphere::soleil_vrai(clock.hours), FIELD_ELEV_M);
+        let tr = crate::atmosphere::transmission_soleil(crate::atmosphere::soleil_vrai(clock.hours), field_elev());
         let m = tr.max_element().max(1e-4);
         light.illuminance = 11000.0 * elev * (0.4 + 0.6 * m);
         light.color = Color::linear_rgb(tr.x / m, tr.y / m, tr.z / m);

@@ -482,7 +482,88 @@ def gare_pointe_noire():
     boite(11, 0, 0, 3, 50, 4, "creme")  # marquise
 
 
+def tourner(obs, angle_deg):
+    """Tourne un groupe d'objets autour de l'origine (axe Z), sens trigonométrique."""
+    a = math.radians(angle_deg)
+    c, s = math.cos(a), math.sin(a)
+    for ob in obs:
+        x, y, z = ob.location
+        ob.location = (x * c - y * s, x * s + y * c, z)
+        ob.rotation_euler[2] += a
+
+
+def aerogare_agostinho_neto():
+    """Aérogare de Pointe-Noire (empreinte OSM 92 × 144 m, tournée de 14°) :
+    hall vitré bas, grand toit plat débordant en tôle claire, tour de contrôle
+    à côté. Création originale d'après l'empreinte et l'allure générale."""
+    avant = set(bpy.context.scene.objects)
+    boite(0, 0, 0, 80, 132, 9, "verre_bleu")
+    boite(0, 0, 9, 92, 144, 1.2, "toit_argent")
+    boite(0, 0, 10.2, 40, 70, 4, "creme")          # étage technique central
+    boite(-44, 0, 0, 6, 120, 4, "creme")            # passerelle côté aire
+    for y in range(-60, 61, 20):
+        boite(48, y, 0, 1.0, 1.0, 9, "blanc")        # poteaux de l'auvent côté ville
+    tourner([o for o in bpy.context.scene.objects if o not in avant], 14)
+
+
+def hotel_de_ville_pnr():
+    """Hôtel de ville (point OSM) : bâtiment administratif blanc à étages,
+    galerie à arcades au rez-de-chaussée, corps central plus haut avec horloge."""
+    boite(0, 0, 0, 56, 18, 11, "blanc")
+    for x in range(-24, 25, 6):
+        boite(x, -9.4, 0, 1.2, 1.0, 4.5, "creme")  # piliers de la galerie
+    boite(0, -1, 0, 14, 21, 17, "creme")
+    boite(0, -1, 17, 6, 6, 6, "blanc")              # campanile
+    cylindre(0, -4.2, 19.5, 1.4, 0.3, "bande_sombre")
+    boite(0, -1, 23, 6.6, 6.6, 0.6, "tuiles_rouges")
+
+
+def stade_franco_anselmi():
+    """Stade municipal (point OSM) : pelouse, piste, deux tribunes couvertes
+    le long du terrain, petits gradins aux virages."""
+    boite(0, 0, 0, 68, 105, 0.15, "pelouse")
+    anneau_ellipse(40, 60, 47, 67, 0.1, 0.1, 48, "piste")
+    for cote in (-1, 1):
+        boite(cote * 58, 0, 0, 14, 100, 6 + (cote > 0) * 4, "beton_gris")
+        v = [(cote * 50, -50, 12), (cote * 50, 50, 12), (cote * 66, 50, 15), (cote * 66, -50, 15)]
+        maillage("toit_tribune", v, [(0, 1, 2, 3), (3, 2, 1, 0)], "blanc")
+    for cote in (-1, 1):
+        boite(0, cote * 74, 0, 70, 8, 4, "siege_bleu")
+
+
+def raffinerie_coraf():
+    """Raffinerie CORAF (zone OSM 630 × 910 m) : bacs de stockage blancs,
+    colonne de distillation, torchère, sur une dalle de béton."""
+    boite(0, 0, 0, 260, 320, 0.3, "beton_gris")
+    for i, (x, y, r) in enumerate([(-80, -100, 22), (-30, -100, 22), (20, -100, 22), (-80, -40, 18), (-30, -40, 18),
+                                   (20, -40, 18), (-80, 30, 26), (-20, 30, 26)]):
+        cylindre(x, y, 0, r, 14 if r < 25 else 17, "blanc")
+    cylindre(80, 60, 0, 3.5, 48, "metal")              # colonne
+    cylindre(95, 70, 0, 2.5, 36, "metal")
+    boite(88, 40, 0, 30, 14, 12, "metal")              # unité
+    cylindre(110, 120, 0, 0.8, 60, "metal")            # torchère
+    cylindre(110, 120, 60, 1.6, 2, "bande_sombre")
+
+
+def grues_port_pnr():
+    """Trois portiques à conteneurs du port (repère du port, création originale) :
+    pieds, poutre horizontale en porte-à-faux vers la mer (Ouest), cabine."""
+    for k, y in enumerate((-60, 0, 60)):
+        coul = "siege_bleu" if k != 1 else "siege_jaune"
+        for dx in (-9, 9):
+            for dy in (-6, 6):
+                boite(dx, y + dy, 0, 1.6, 1.6, 34, coul)
+        boite(-14, y, 34, 70, 3, 3, coul)               # flèche (vers l'ouest)
+        boite(6, y, 37, 10, 7, 6, coul)                 # machinerie
+        boite(-2, y - 3.5, 28, 3, 2.5, 3, "blanc")      # cabine
+
+
 MONUMENTS = {
+    "aerogare-agostinho-neto": aerogare_agostinho_neto,
+    "hotel-de-ville-pnr": hotel_de_ville_pnr,
+    "stade-franco-anselmi": stade_franco_anselmi,
+    "raffinerie-coraf": raffinerie_coraf,
+    "grues-port-pnr": grues_port_pnr,
     "tour-nabemba": tour_nabemba,
     "basilique-sainte-anne": basilique_sainte_anne,
     "mausolee-marien-ngouabi": mausolee_marien_ngouabi,

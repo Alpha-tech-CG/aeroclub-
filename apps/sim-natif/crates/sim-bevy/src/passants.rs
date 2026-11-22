@@ -255,7 +255,7 @@ mod tests {
 
     #[test]
     fn passant_sur_le_trottoir_ou_au_bord_de_la_piste() {
-        let (voies, _) = crate::trafic::lire_reseau(crate::trafic::ROUTES);
+        let (voies, _) = crate::trafic::lire_reseau(crate::trafic::routes());
         let goudron = voies.iter().find(|v| v.goudronnee && v.classe <= 3 && v.longueur() > 50.0).unwrap();
         let terre = voies.iter().find(|v| !v.goudronnee && v.classe == 3 && v.longueur() > 50.0).unwrap();
         for v in [goudron, terre] {

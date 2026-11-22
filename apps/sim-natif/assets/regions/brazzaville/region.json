@@ -2,9 +2,177 @@
   "id": "brazzaville",
   "nom": "Brazzaville",
   "pays": "République du Congo",
-  "origine": { "latitude": -4.25167, "longitude": 15.25306, "altitude": 319.0, "source": "Wikipedia « Maya-Maya Airport »" },
+  "origine": {
+    "latitude": -4.25167,
+    "longitude": 15.25306,
+    "altitude": 319.0,
+    "source": "Wikipedia « Maya-Maya Airport »"
+  },
   "aeroport_principal": "FCBB",
   "taille_chunk_m": 3000.0,
   "niveau_eau_m": 271.0,
-  "licence": "Données géographiques © contributeurs OpenStreetMap, ODbL 1.0"
+  "licence": "Données géographiques © contributeurs OpenStreetMap, ODbL 1.0",
+  "eau": {
+    "fichier": "eau.bin",
+    "est0": -14000.0,
+    "nord0": -18000.0,
+    "cellule": 60.0,
+    "nx": 800,
+    "ny": 600
+  },
+  "centres_urbains": [
+    {
+      "lat": -4.2721,
+      "lon": 15.2891,
+      "rayon": 4500.0,
+      "densite": 1.0,
+      "nom": "Plateau"
+    },
+    {
+      "lat": -4.26,
+      "lon": 15.275,
+      "rayon": 3500.0,
+      "densite": 0.9,
+      "nom": "Poto-Poto / Moungali"
+    },
+    {
+      "lat": -4.245,
+      "lon": 15.275,
+      "rayon": 3000.0,
+      "densite": 0.9,
+      "nom": "Ouenzé"
+    },
+    {
+      "lat": -4.29,
+      "lon": 15.255,
+      "rayon": 3500.0,
+      "densite": 0.9,
+      "nom": "Bacongo / Makélékélé"
+    },
+    {
+      "lat": -4.255,
+      "lon": 15.225,
+      "rayon": 3000.0,
+      "densite": 0.75,
+      "nom": "Mfilou"
+    },
+    {
+      "lat": -4.215,
+      "lon": 15.295,
+      "rayon": 4000.0,
+      "densite": 0.7,
+      "nom": "Talangaï"
+    },
+    {
+      "lat": -4.3031,
+      "lon": 15.3033,
+      "rayon": 3500.0,
+      "densite": 1.0,
+      "nom": "Kinshasa Gombe"
+    },
+    {
+      "lat": -4.36,
+      "lon": 15.31,
+      "rayon": 9000.0,
+      "densite": 0.95,
+      "nom": "Kinshasa centre-sud"
+    },
+    {
+      "lat": -4.38,
+      "lon": 15.39,
+      "rayon": 8000.0,
+      "densite": 0.85,
+      "nom": "Limete / Masina"
+    }
+  ],
+  "centres_affaires": [
+    [
+      -4.27,
+      15.285
+    ],
+    [
+      -4.3031,
+      15.3033
+    ]
+  ],
+  "piste": {
+    "cap_deg": 50.07,
+    "longueur": 3292.0,
+    "largeur": 45.0,
+    "centre_n": 275.5,
+    "centre_e": -0.8,
+    "source": "mesurée sur l'imagerie 30 cm (axe OSM décalé de 2 m, seuils à ±1 646 m)"
+  },
+  "disposition": {
+    "places_parking": [
+      [
+        -420.0,
+        590.0
+      ],
+      [
+        -470.0,
+        590.0
+      ],
+      [
+        -370.0,
+        590.0
+      ],
+      [
+        -520.0,
+        590.0
+      ],
+      [
+        -570.0,
+        590.0
+      ],
+      [
+        -620.0,
+        590.0
+      ],
+      [
+        -670.0,
+        590.0
+      ]
+    ],
+    "points_arret": [
+      [
+        -1637.0,
+        90.0
+      ],
+      [
+        -226.0,
+        90.0
+      ],
+      [
+        691.0,
+        90.0
+      ],
+      [
+        -232.0,
+        -90.0
+      ],
+      [
+        692.0,
+        -90.0
+      ]
+    ],
+    "tour": [
+      640.0,
+      -560.0
+    ],
+    "hangars": [
+      -330.0,
+      [
+        330.0,
+        390.0,
+        450.0
+      ]
+    ],
+    "pompiers": [
+      300.0,
+      0.0
+    ]
+  },
+  "indicatif_atc": "Brazzaville",
+  "nom_terrain": "Maya-Maya"
 }

@@ -10,7 +10,7 @@ use bevy::prelude::*;
 
 use crate::aerodrome::{rwy_to_ned, REVETEMENT};
 use crate::circulation_aerienne::{AvionIA, Phase};
-use crate::world::FIELD_ELEV_M;
+use crate::world::field_elev;
 
 /// Dépôt carburant (along, lat), derrière la rangée de places de l'aéroclub.
 const DEPOT: (f32, f32) = (-730.0, 645.0);
@@ -50,13 +50,13 @@ pub(crate) struct CiternePlugin;
 
 impl Plugin for CiternePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, creer).add_systems(Update, conduire);
+        app.add_systems(crate::monde::ConstruireMonde, creer).add_systems(Update, conduire);
     }
 }
 
 fn monde(p: Vec2, h: f32) -> Vec3 {
     let (n, e) = rwy_to_ned(p.x, p.y);
-    Vec3::new(e, FIELD_ELEV_M + REVETEMENT + h, -n)
+    Vec3::new(e, field_elev() + REVETEMENT + h, -n)
 }
 
 fn creer(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {

@@ -23,7 +23,7 @@ use crate::camera::ChaseCam;
 use crate::decor::fbm;
 use crate::flight::Sim;
 use crate::pages::AppState;
-use crate::world::FIELD_ELEV_M;
+use crate::world::field_elev;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) enum Ciel {
@@ -48,6 +48,11 @@ pub(crate) struct Reglages {
     pub(crate) base_m: f32,
     /// Plafond couvert (couche continue) au-dessus du terrain (m).
     pub(crate) plafond_m: Option<f32>,
+    /// Sommet de la couche (nuages ou brume) au-dessus du terrain (m) : au-dessus,
+    /// ciel bleu dégagé et mer de nuages (ou brume) sous l'avion.
+    pub(crate) sommet_m: Option<f32>,
+    /// Part de trouées dans la couche (0 couvert … 0,5 fragmenté).
+    pub(crate) trous: f32,
     pub(crate) pluie: bool,
     pub(crate) cumulonimbus: bool,
     /// Vent au sol : provenance (°) et force (kt), turbulence (0..1).
@@ -75,6 +80,8 @@ impl Ciel {
             voile: 0.0,
             base_m: 1_500.0,
             plafond_m: None,
+            sommet_m: None,
+            trous: 0.0,
             pluie: false,
             cumulonimbus: false,
             vent: (230.0, 6.0),
@@ -82,14 +89,29 @@ impl Ciel {
         };
         match self {
             Ciel::Beau => r,
-            Ciel::Brume => Reglages { visibilite_m: 6_000.0, couverture: 0.15, voile: 0.18, vent: (200.0, 4.0), turbulence: 0.05, ..r },
-            Ciel::Nuageux => Reglages { visibilite_m: 12_000.0, couverture: 0.95, voile: 0.38, base_m: 1_100.0, vent: (240.0, 10.0), turbulence: 0.25, ..r },
+            // Brume de saison sèche : couche laiteuse jusqu'à ~1 500 m, air pur au-dessus.
+            Ciel::Brume => Reglages { visibilite_m: 6_000.0, couverture: 0.15, voile: 0.18, sommet_m: Some(1_500.0), vent: (200.0, 4.0), turbulence: 0.05, ..r },
+            // Stratocumulus fragmentés : couche de 1 100 à 1 800 m avec des trouées.
+            Ciel::Nuageux => Reglages {
+                visibilite_m: 12_000.0,
+                couverture: 0.95,
+                voile: 0.38,
+                base_m: 1_100.0,
+                plafond_m: Some(1_100.0),
+                sommet_m: Some(1_800.0),
+                trous: 0.38,
+                vent: (240.0, 10.0),
+                turbulence: 0.25,
+                ..r
+            },
             Ciel::Orageux => Reglages {
                 visibilite_m: 5_000.0,
                 couverture: 1.0,
                 voile: 0.7,
                 base_m: 700.0,
                 plafond_m: Some(900.0),
+                sommet_m: Some(3_200.0),
+                trous: 0.0,
                 pluie: true,
                 cumulonimbus: true,
                 vent: (260.0, 18.0),
@@ -183,7 +205,7 @@ pub(crate) fn thermiques(heure: f32, ciel: Ciel, hauteur_sol_m: f32) -> f32 {
 
 /// Écart ISA (°C) du jour au terrain.
 pub(crate) fn ecart_isa_c(heure: f32, ciel: Ciel) -> f32 {
-    temperature_sol_c(heure, ciel) - fdm::isa_temperature_c(FIELD_ELEV_M)
+    temperature_sol_c(heure, ciel) - fdm::isa_temperature_c(field_elev())
 }
 
 #[derive(Resource, Default)]
@@ -230,6 +252,7 @@ impl Plugin for MeteoPlugin {
                     orienter_bouffees,
                     teinter_nuages,
                     suivre_plafond,
+                    couche_nuageuse,
                     pluie,
                     temperature,
                     maj_annonce,
@@ -283,12 +306,40 @@ fn texture_soleil() -> Image {
     })
 }
 
-/// Plafond couvert vu de dessous : nappe grise bosselée, qui se répète.
-fn texture_plafond() -> Image {
+/// Couche nuageuse (se répète) : dessous gris bosselé, ou dessus blanc moutonné
+/// (ombré dans les creux). `trous` : part de trouées (bords fondus).
+fn texture_couche(trous: f32, dessus: bool) -> Image {
+    use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
+    let mut img = texture_couche_brute(trous, dessus);
+    // Répétée sur des dizaines de km : sans ce mode, l'échantillonneur étire le
+    // bord de l'image et la couche paraît d'une seule couleur.
+    img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        ..ImageSamplerDescriptor::linear()
+    });
+    img
+}
+
+fn texture_couche_brute(trous: f32, dessus: bool) -> Image {
     image_rgba(256, |u, v| {
         let n = fbm(u, v, 4, 6, 77);
-        let l = 0.55 + (n - 0.5) * 0.35;
-        [l, l * 1.01, l * 1.05, (0.82 + (n - 0.5) * 0.4).clamp(0.6, 1.0)]
+        let fin = fbm(u * 4.0, v * 4.0, 3, 6, 91);
+        let a = if trous <= 0.0 {
+            (0.82 + (n - 0.5) * 0.4).clamp(0.6, 1.0).max(if dessus { 1.0 } else { 0.0 })
+        } else {
+            let t = ((n - trous - 0.04) / 0.08).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        if dessus {
+            // Dessus : sommets éclatants, creux légèrement bleutés.
+            // Bourrelets : sommets éclatants, creux ombrés (le soleil vient de haut).
+            let l = 0.78 + (n - 0.5) * 0.70 + (fin - 0.5) * 0.25;
+            [l, l, l * 1.02, a]
+        } else {
+            let l = 0.55 + (n - 0.5) * 0.35;
+            [l, l * 1.01, l * 1.05, a]
+        }
     })
 }
 
@@ -303,13 +354,16 @@ struct Soleil;
 #[derive(Component)]
 struct Bouffee {
     nuage: usize,
-    centre: Vec2,
     dessus_base: f32,
     tour: bool,
 }
 
 #[derive(Component)]
 struct Plafond;
+
+/// Dessus de la couche nuageuse (mer de nuages).
+#[derive(Component)]
+struct DessusCouche;
 
 #[derive(Component)]
 struct Goutte(Vec3);
@@ -319,6 +373,9 @@ struct MateriauxMeteo {
     nuage: Vec<Handle<StandardMaterial>>,
     sombre: Handle<StandardMaterial>,
     soleil: Handle<StandardMaterial>,
+    /// Dessous et dessus de la couche nuageuse.
+    plafond: Handle<StandardMaterial>,
+    dessus: Handle<StandardMaterial>,
 }
 
 /// Nombre de nuages du champ.
@@ -381,19 +438,19 @@ fn setup_meteo(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mat
             commands.spawn((
                 Mesh3d(quad.clone()),
                 MeshMaterial3d(mat),
-                Transform::from_xyz(ce + off.x, FIELD_ELEV_M + 1_500.0 + h, -cn + off.y).with_scale(Vec3::new(t * 1.4, t, 1.0)),
+                Transform::from_xyz(ce + off.x, field_elev() + 1_500.0 + h, -cn + off.y).with_scale(Vec3::new(t * 1.4, t, 1.0)),
                 Visibility::Hidden,
                 Name::new("Nuage"),
                 NotShadowCaster,
                 NotShadowReceiver,
-                Bouffee { nuage: i, centre: Vec2::new(ce + off.x, -cn + off.y), dessus_base: h, tour },
+                Bouffee { nuage: i, dessus_base: h, tour },
             ));
         }
     }
 
     // Plafond couvert : grande nappe horizontale, vue de dessous comme de dessus.
-    let tex = images.add(texture_plafond());
-    let plafond = materials.add(StandardMaterial {
+    let tex = images.add(texture_couche(0.0, false));
+    let plafond_handle = materials.add(StandardMaterial {
         base_color: Color::srgb(0.75, 0.77, 0.80),
         base_color_texture: Some(tex),
         alpha_mode: AlphaMode::Blend,
@@ -404,12 +461,32 @@ fn setup_meteo(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mat
     });
     commands.spawn((
         Mesh3d(meshes.add(Plane3d::default().mesh().size(60_000.0, 60_000.0))),
-        MeshMaterial3d(plafond),
+        MeshMaterial3d(plafond_handle.clone()),
         Transform::default(),
         Visibility::Hidden,
         NotShadowCaster,
         NotShadowReceiver,
         Plafond,
+    ));
+    // Dessus de la couche : mer de nuages blanche, très étendue (au-dessus, la
+    // visibilité porte loin et le bord ne doit pas se voir).
+    let dessus = materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        base_color_texture: Some(images.add(texture_couche(0.0, true))),
+        alpha_mode: AlphaMode::Opaque,
+        unlit: true,
+        cull_mode: None,
+        uv_transform: bevy::math::Affine2::from_scale(Vec2::splat(40.0)),
+        ..default()
+    });
+    commands.spawn((
+        Mesh3d(meshes.add(Plane3d::default().mesh().size(200_000.0, 200_000.0))),
+        MeshMaterial3d(dessus.clone()),
+        Transform::default(),
+        Visibility::Hidden,
+        NotShadowCaster,
+        NotShadowReceiver,
+        DessusCouche,
     ));
 
     // Pluie : traits fins autour de la caméra.
@@ -426,7 +503,8 @@ fn setup_meteo(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mat
         let p = Vec3::new(rng.range(-15.0, 15.0), rng.range(-10.0, 10.0), rng.range(-15.0, 15.0));
         commands.spawn((Mesh3d(trait_pluie.clone()), MeshMaterial3d(mat_pluie.clone()), Transform::from_translation(p), Visibility::Hidden, NotShadowCaster, NotShadowReceiver, Goutte(p)));
     }
-    commands.insert_resource(MateriauxMeteo { nuage, sombre, soleil });
+    let plafond_mat = plafond_handle;
+    commands.insert_resource(MateriauxMeteo { nuage, sombre, soleil, plafond: plafond_mat, dessus });
 }
 
 // ---------------------------------------------------------------------------
@@ -501,7 +579,9 @@ fn appliquer(
     for (b, mut t, mut v) in &mut bouffees {
         let montre = b.nuage < visibles && (!b.tour || (r.cumulonimbus && b.nuage < CB));
         v.set_if_neq(if montre { Visibility::Inherited } else { Visibility::Hidden });
-        t.translation.y = FIELD_ELEV_M + r.base_m + b.dessus_base;
+        // Sous une couche, les cumulus en percent le sommet : bosses de la mer de nuages.
+        let base = r.sommet_m.map_or(r.base_m, |s| s - 120.0);
+        t.translation.y = field_elev() + base + b.dessus_base;
     }
     for mut v in &mut plafond {
         v.set_if_neq(if r.plafond_m.is_some() { Visibility::Inherited } else { Visibility::Hidden });
@@ -513,8 +593,8 @@ fn appliquer(
             r.vent.1 / 1.943_84,
             4.0,
             r.turbulence,
-            FIELD_ELEV_M + r.base_m,
-            FIELD_ELEV_M + r.base_m + 1_300.0,
+            field_elev() + r.base_m,
+            field_elev() + r.base_m + 1_300.0,
             if r.cumulonimbus { 0.8 } else { 0.4 },
         ));
     }
@@ -534,6 +614,7 @@ fn soleil(
     let r = meteo.reglages();
     let Ok(cam) = cams.get_single() else { return };
     let Some((sun_g, mut lumiere)) = suns.iter_mut().next() else { return };
+    let r = Reglages { voile: voile_effectif(&r, cam.translation().y - field_elev()), ..r };
     // La lumière voyage vers −toward_sun : son avant (−Z local) pointe à l'opposé du soleil.
     let vers_soleil = -sun_g.forward().as_vec3();
     lumiere.illuminance *= 1.0 - 0.75 * r.voile;
@@ -577,8 +658,15 @@ fn brume(
     mut clear: ResMut<ClearColor>,
 ) {
     let r = meteo.reglages();
-    let h = cams.get_single().map(|c| c.translation().y - FIELD_ELEV_M).unwrap_or(500.0);
+    let h = cams.get_single().map(|c| c.translation().y - field_elev()).unwrap_or(500.0);
     let (vis, blanc) = visibilite(meteo.ciel, h, r.visibilite_m);
+    // Dans la couche : on est dans le nuage. Au-dessus : air limpide, la mer de
+    // nuages (ou la brume) s'étend jusqu'à l'horizon.
+    let k = dans_couche(&r, h);
+    let a = au_dessus_couche(&r, h);
+    let vis = vis + (60_000.0 - vis) * a;
+    let blanc = blanc * (1.0 - a);
+    let (vis, blanc) = (vis + (70.0 - vis) * k, blanc.max(0.95 * k));
     if (sky.blanc - blanc).abs() > 1e-3 {
         sky.blanc = blanc;
     }
@@ -639,12 +727,17 @@ pub(crate) fn visibilite(ciel: Ciel, hauteur_m: f32, vis_haut: f32) -> (f32, f32
 fn orienter_bouffees(cams: Query<&GlobalTransform, With<ChaseCam>>, mut q: Query<(&Bouffee, &mut Transform, &Visibility)>) {
     let Ok(cam) = cams.get_single() else { return };
     let p = cam.translation();
-    for (b, mut t, v) in &mut q {
+    const PAVE: f32 = 36_000.0;
+    for (_b, mut t, v) in &mut q {
+        // Le champ de cumulus se répète tous les 36 km : il suit l'avion partout.
+        let (dx, dz) = (p.x - t.translation.x, p.z - t.translation.z);
+        t.translation.x += (dx / PAVE).round() * PAVE;
+        t.translation.z += (dz / PAVE).round() * PAVE;
         if *v == Visibility::Hidden {
             continue;
         }
         // Tourne autour de la verticale vers la caméra : le dessus reste en haut.
-        let d = Vec2::new(p.x - b.centre.x, p.z - b.centre.y);
+        let d = Vec2::new(p.x - t.translation.x, p.z - t.translation.z);
         if d.length_squared() > 1.0 {
             t.rotation = Quat::from_rotation_y(d.x.atan2(d.y));
         }
@@ -675,6 +768,11 @@ fn teinter_nuages(
             m.base_color = blanc;
         }
     }
+    let dessus = nuage_eclaire(soleil, sky.horizon.to_linear(), 0.0);
+    if let Some(m) = materials.get_mut(&mats.dessus) {
+        let k = 1.25; // en plein soleil, le dessus des nuages éblouit
+        m.base_color = Color::LinearRgba(LinearRgba::new(dessus.x * k, dessus.y * k, dessus.z * k, 1.0));
+    }
     if let Some(m) = materials.get_mut(&mats.sombre) {
         // Cumulonimbus : masse sombre, à peine touchée par le soleil.
         m.base_color = Color::LinearRgba(LinearRgba::new(c.x * 0.4, c.y * 0.42, c.z * 0.48, 1.0));
@@ -686,7 +784,7 @@ fn teinter_nuages(
 /// plus la lumière diffuse du ciel ; la nuit, à peine visibles. Sous un voile,
 /// gris de même clarté.
 pub(crate) fn nuage_eclaire(soleil: Vec3, horizon: LinearRgba, voile: f32) -> Vec3 {
-    let tr = crate::atmosphere::transmission_soleil(soleil, FIELD_ELEV_M + 1_500.0);
+    let tr = crate::atmosphere::transmission_soleil(soleil, field_elev() + 1_500.0);
     let tr = tr / tr.max_element().max(1e-3);
     let jour = ((soleil.y + 0.03) / 0.12).clamp(0.0, 1.0);
     let ciel = Vec3::new(horizon.red, horizon.green, horizon.blue);
@@ -695,13 +793,82 @@ pub(crate) fn nuage_eclaire(soleil: Vec3, horizon: LinearRgba, voile: f32) -> Ve
     c.lerp(Vec3::splat(l * 0.8), voile.clamp(0.0, 1.0)).min(Vec3::splat(1.3))
 }
 
+/// Part (0..1) de la hauteur `h` (m au-dessus du terrain) AU-DESSUS du sommet
+/// de la couche (fondu sur 150 m).
+pub(crate) fn au_dessus_couche(r: &Reglages, h: f32) -> f32 {
+    r.sommet_m.map_or(0.0, |t| crate::world::smoothstep(t, t + 150.0, h))
+}
+
+/// Part (0..1) de `h` DANS la couche nuageuse (entre plafond et sommet).
+pub(crate) fn dans_couche(r: &Reglages, h: f32) -> f32 {
+    match (r.plafond_m, r.sommet_m) {
+        (Some(b), Some(t)) => crate::world::smoothstep(b - 30.0, b + 30.0, h) * (1.0 - crate::world::smoothstep(t - 30.0, t + 30.0, h)),
+        _ => 0.0,
+    }
+}
+
+/// Voile du ciel vu d'une hauteur `h` : au-dessus de la couche, ciel bleu.
+pub(crate) fn voile_effectif(r: &Reglages, h: f32) -> f32 {
+    r.voile * (1.0 - au_dessus_couche(r, h))
+}
+
+/// Couche nuageuse : trouées selon la météo, dessus qui suit la caméra au
+/// sommet de la couche, voile du ciel qui se lève quand on passe au-dessus.
+fn couche_nuageuse(
+    meteo: Res<Meteo>,
+    mats: Option<Res<MateriauxMeteo>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    mut gfx: ResMut<crate::render::Graphics>,
+    cams: Query<&GlobalTransform, With<ChaseCam>>,
+    mut dessus: Query<(&mut Transform, &mut Visibility), (With<DessusCouche>, Without<Plafond>)>,
+    mut dessous: Query<&mut Visibility, (With<Plafond>, Without<DessusCouche>)>,
+    mut trous_faits: Local<Option<f32>>,
+) {
+    let r = meteo.reglages();
+    let Some(mats) = mats else { return };
+    // Textures refaites quand la part de trouées change (changement de météo).
+    // Vu de haut, une couche fragmentée paraît plus fermée qu'en dessous (on la
+    // regarde de biais) : le dessus a moins de trouées.
+    if *trous_faits != Some(r.trous) {
+        *trous_faits = Some(r.trous);
+        if let Some(m) = materials.get_mut(&mats.plafond) {
+            m.base_color_texture = Some(images.add(texture_couche(r.trous, false)));
+        }
+        if let Some(m) = materials.get_mut(&mats.dessus) {
+            m.base_color_texture = Some(images.add(texture_couche(r.trous * 0.55, true)));
+            m.alpha_mode = if r.trous > 0.0 { AlphaMode::Blend } else { AlphaMode::Opaque };
+        }
+    }
+    let Ok(cam) = cams.get_single() else { return };
+    let p = cam.translation();
+    let h = p.y - field_elev();
+    let v = voile_effectif(&r, h);
+    if (gfx.voile - v).abs() > 0.01 {
+        gfx.voile = v;
+    }
+    let couche = r.plafond_m.zip(r.sommet_m);
+    // Au-dessus de la couche, la nappe grise du dessous ne doit pas voiler la mer
+    // de nuages (on ne voit que le dessus, et le sol par les trouées).
+    let sous_le_sommet = r.sommet_m.is_none_or(|s| h < s);
+    for mut v in &mut dessous {
+        v.set_if_neq(if r.plafond_m.is_some() && sous_le_sommet { Visibility::Inherited } else { Visibility::Hidden });
+    }
+    for (mut t, mut vis) in &mut dessus {
+        vis.set_if_neq(if couche.is_some() { Visibility::Inherited } else { Visibility::Hidden });
+        if let Some((_, sommet)) = couche {
+            t.translation = Vec3::new((p.x / 2_000.0).round() * 2_000.0, field_elev() + sommet, (p.z / 2_000.0).round() * 2_000.0);
+        }
+    }
+}
+
 fn suivre_plafond(meteo: Res<Meteo>, cams: Query<&GlobalTransform, With<ChaseCam>>, mut q: Query<&mut Transform, With<Plafond>>) {
     let Some(base) = meteo.reglages().plafond_m else { return };
     let Ok(cam) = cams.get_single() else { return };
     let p = cam.translation();
     for mut t in &mut q {
         // Accroché par pas de 2 km : la texture ne glisse pas avec la caméra.
-        t.translation = Vec3::new((p.x / 2_000.0).round() * 2_000.0, FIELD_ELEV_M + base, (p.z / 2_000.0).round() * 2_000.0);
+        t.translation = Vec3::new((p.x / 2_000.0).round() * 2_000.0, field_elev() + base, (p.z / 2_000.0).round() * 2_000.0);
     }
 }
 
@@ -715,7 +882,7 @@ fn pluie(
     let r = meteo.reglages();
     let Ok(cam) = cams.get_single() else { return };
     let p = cam.translation();
-    let sous_plafond = r.plafond_m.is_none_or(|b| p.y < FIELD_ELEV_M + b);
+    let sous_plafond = r.plafond_m.is_none_or(|b| p.y < field_elev() + b);
     let actif = r.pluie && sous_plafond && *state.get() == AppState::Flight;
     let dt = time.delta_secs();
     for (mut g, mut t, mut v) in &mut q {
@@ -757,7 +924,7 @@ fn temperature(clock: Res<crate::world::GameClock>, meteo: Res<Meteo>, sim: Opti
     let Some(mut sim) = sim else { return };
     // Température réelle (METAR) si elle est connue.
     let e = match meteo.reel.as_ref().and_then(|m| m.temp_c) {
-        Some(t) => t - fdm::isa_temperature_c(FIELD_ELEV_M),
+        Some(t) => t - fdm::isa_temperature_c(field_elev()),
         None => ecart_isa_c(clock.hours, meteo.ciel),
     };
     // Évolution lente : pas de saut quand on change de météo (F4).
@@ -771,7 +938,7 @@ fn temperature(clock: Res<crate::world::GameClock>, meteo: Res<Meteo>, sim: Opti
         sim.0.ecart_isa_c = actuel + (e - actuel).clamp(-0.02, 0.02);
     }
     sim.0.humidite = meteo.reel.as_ref().and_then(|m| m.humidite()).unwrap_or_else(|| humidite(clock.hours, meteo.ciel));
-    let hauteur = sim.0.state.altitude() - FIELD_ELEV_M;
+    let hauteur = sim.0.state.altitude() - field_elev();
     sim.0.thermique = if sim.0.telemetry.on_ground { 0.0 } else { thermiques(clock.hours, meteo.ciel, hauteur) };
 }
 
@@ -785,7 +952,7 @@ fn maj_annonce(
     let montre = meteo.annonce > 0.0;
     let t = temperature_sol_c(clock.hours, meteo.ciel);
     let txt = match &meteo.reel {
-        Some(m) => format!("Météo réelle Maya-Maya : {}   (F4 : changer)", m.en_clair()),
+        Some(m) => format!("Météo réelle {} : {}   (F4 : changer)", crate::region::r().oaci, m.en_clair()),
         None => format!("Météo : {}, {t:.0} °C   (F4 : changer)", meteo.ciel.resume()),
     };
     for (mut t, mut v) in &mut q {
@@ -858,5 +1025,14 @@ mod tests {
             c = Ciel::TOUS[(i + 1) % Ciel::TOUS.len()];
         }
         assert_eq!(c, Ciel::Beau);
+    }
+}
+
+/// Bascule de région (`monde::basculer`) : les cumulus restent au même endroit
+/// du ciel dans le nouveau repère.
+pub(crate) fn decaler_nuages(world: &mut World, d: Vec3) {
+    let mut q = world.query_filtered::<&mut Transform, With<Bouffee>>();
+    for mut t in q.iter_mut(world) {
+        t.translation += d;
     }
 }

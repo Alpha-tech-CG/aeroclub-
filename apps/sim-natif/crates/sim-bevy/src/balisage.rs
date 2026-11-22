@@ -26,9 +26,9 @@
 use bevy::pbr::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 
-use crate::aerodrome::{rwy_to_ned, Papi, RWY_LEN, RWY_WIDTH, THR05};
+use crate::aerodrome::{rwy_to_ned, Papi, rwy_len, rwy_width, thr05};
 use crate::camera::ChaseCam;
-use crate::world::{nuit, terrain_mesh_height, GameClock, FIELD_ELEV_M};
+use crate::world::{nuit, terrain_mesh_height, GameClock, field_elev};
 
 /// Feu de balisage : taille au repos (m).
 #[derive(Component)]
@@ -95,30 +95,30 @@ fn rwy(along: f32, lat: f32) -> Vec2 {
 /// Tous les feux de piste et d'approche (repère monde).
 pub(crate) fn feux_piste() -> Vec<Point> {
     let mut f = Vec::new();
-    let fin = -THR05; // extrémité (seuil 23)
+    let fin = -thr05(); // extrémité (seuil 23)
     // `c` : couleur vue dans le sens 05 ; `c23` : dans le sens 23 (None = idem).
     let mut push2 = |along: f32, lat: f32, h: f32, c: Couleur, c23: Option<Couleur>| f.push(Point { p: rwy(along, lat), h, c, c23 });
-    let bord = RWY_WIDTH / 2.0 + 1.5;
+    let bord = rwy_width() / 2.0 + 1.5;
     // Bords : 60 m, jaunes sur les 600 derniers mètres DU SENS DE ROULEMENT.
-    let n = (RWY_LEN / 60.0).round() as i32;
+    let n = (rwy_len() / 60.0).round() as i32;
     for i in 0..=n {
-        let a = THR05 + i as f32 * RWY_LEN / n as f32;
+        let a = thr05() + i as f32 * rwy_len() / n as f32;
         let c05 = if fin - a < 600.0 { Couleur::Jaune } else { Couleur::Blanc };
-        let c23 = if a - THR05 < 600.0 { Couleur::Jaune } else { Couleur::Blanc };
+        let c23 = if a - thr05() < 600.0 { Couleur::Jaune } else { Couleur::Blanc };
         push2(a, -bord, 0.35, c05, Some(c23));
         push2(a, bord, 0.35, c05, Some(c23));
     }
     // Axe : 15 m (encastrés), codage de fin de piste dans chaque sens.
-    let mut a = THR05 + 7.5;
+    let mut a = thr05() + 7.5;
     let mut k = 0;
     while a < fin {
-        push2(a, 0.0, 0.05, couleur_axe(fin - a, k), Some(couleur_axe(a - THR05, k + 1)));
+        push2(a, 0.0, 0.05, couleur_axe(fin - a, k), Some(couleur_axe(a - thr05(), k + 1)));
         a += 15.0;
         k += 1;
     }
     // Zones de toucher (05 et 23) : barrettes de 3 feux tous les 30 m sur
     // 900 m, unidirectionnelles (invisibles de dos).
-    for (seuil, sens) in [(THR05, 1.0), (fin, -1.0)] {
+    for (seuil, sens) in [(thr05(), 1.0), (fin, -1.0)] {
         let mut d = 60.0;
         while d < 900.0 {
             for s in [-1.0, 1.0] {
@@ -134,21 +134,21 @@ pub(crate) fn feux_piste() -> Vec<Point> {
     // de la piste. Venant par la 05 : vert au seuil 05, rouge au bout (23) ;
     // venant par la 23 : l'inverse.
     for k in 0..16 {
-        let lat = -RWY_WIDTH / 2.0 + 1.0 + k as f32 * (RWY_WIDTH - 2.0) / 15.0;
-        push2(THR05 - 1.0, lat, 0.3, Couleur::Vert, Some(Couleur::Rouge));
+        let lat = -rwy_width() / 2.0 + 1.0 + k as f32 * (rwy_width() - 2.0) / 15.0;
+        push2(thr05() - 1.0, lat, 0.3, Couleur::Vert, Some(Couleur::Rouge));
         push2(fin + 1.0, lat, 0.3, Couleur::Rouge, Some(Couleur::Vert));
     }
     // Barres de flanc vertes aux deux seuils (vers leur approche seulement).
     for s in [-1.0, 1.0] {
         for k in 0..5 {
-            let lat = s * (RWY_WIDTH / 2.0 + 3.0 + 3.0 * k as f32);
-            push2(THR05 - 1.0, lat, 0.4, Couleur::Vert, Some(Couleur::Eteint));
+            let lat = s * (rwy_width() / 2.0 + 3.0 + 3.0 * k as f32);
+            push2(thr05() - 1.0, lat, 0.4, Couleur::Vert, Some(Couleur::Eteint));
             push2(fin + 1.0, lat, 0.4, Couleur::Eteint, Some(Couleur::Vert));
         }
     }
     let mut push = |along: f32, lat: f32, h: f32, c: Couleur| f.push(Point { p: rwy(along, lat), h, c, c23: None });
     // Rampes d'approche : 05 (900 m + barre à 300 m), 23 (420 m).
-    for (seuil, sens, longueur) in [(THR05, 1.0, 900.0), (fin, -1.0, 420.0)] {
+    for (seuil, sens, longueur) in [(thr05(), 1.0, 900.0), (fin, -1.0, 420.0)] {
         let mut d = 30.0;
         while d <= longueur {
             for k in -2..=2 {
@@ -187,7 +187,7 @@ pub(crate) fn feux_voies() -> Vec<Point> {
             while s < l {
                 let p = a + d * s;
                 let (al, la) = crate::aerodrome::ned_to_rwy(p.y, p.x);
-                if !(al.abs() < RWY_LEN / 2.0 + 60.0 && la.abs() < RWY_WIDTH / 2.0 + 30.0) {
+                if !(al.abs() < rwy_len() / 2.0 + 60.0 && la.abs() < rwy_width() / 2.0 + 30.0) {
                     f.push(Point { p, h: 0.05, c: Couleur::Vert, c23: None });
                     if ((s_tot + s) / 30.0).round() as i32 % 2 == 0 {
                         for k in [-1.0, 1.0] {
@@ -221,7 +221,7 @@ pub(crate) fn setup_balisage(mut commands: Commands, mut meshes: ResMut<Assets<M
     for pt in feux_piste().into_iter().chain(feux_voies()) {
         let mat = mats.iter().find(|(c, _)| *c == pt.c).map(|(_, m)| m.clone()).unwrap_or_else(|| mats[0].1.clone());
         // Rampe d'approche hors de l'aérodrome : sur le relief.
-        let sol = if pt.h >= 1.0 { terrain_mesh_height(pt.p.y, pt.p.x) } else { FIELD_ELEV_M };
+        let sol = if pt.h >= 1.0 { terrain_mesh_height(pt.p.y, pt.p.x) } else { field_elev() };
         let taille = if pt.h < 0.1 { 0.35 } else { 0.45 };
         let mut e = commands.spawn((
             Mesh3d(globe.clone()),
@@ -238,7 +238,7 @@ pub(crate) fn setup_balisage(mut commands: Commands, mut meshes: ResMut<Assets<M
         }
         n += 1;
     }
-    info!("balisage FCBB : {n} feux");
+    info!("balisage {} : {n} feux", crate::region::r().oaci);
     commands.insert_resource(MateriauxFeux(mats));
 }
 
@@ -342,12 +342,12 @@ mod tests {
         let seuil = |along: f32| {
             f.iter().filter(move |p| {
                 let (a, l) = crate::aerodrome::ned_to_rwy(p.p.y, p.p.x);
-                (a - along).abs() < 1.5 && l.abs() < RWY_WIDTH / 2.0
+                (a - along).abs() < 1.5 && l.abs() < rwy_width() / 2.0
             })
         };
         // Venant par la 05 : seuil 05 vert, bout de piste rouge ; par la 23 : l'inverse.
-        assert!(seuil(THR05 - 1.0).all(|p| p.c == Couleur::Vert && p.c23 == Some(Couleur::Rouge)));
-        assert!(seuil(-THR05 + 1.0).all(|p| p.c == Couleur::Rouge && p.c23 == Some(Couleur::Vert)));
+        assert!(seuil(thr05() - 1.0).all(|p| p.c == Couleur::Vert && p.c23 == Some(Couleur::Rouge)));
+        assert!(seuil(-thr05() + 1.0).all(|p| p.c == Couleur::Rouge && p.c23 == Some(Couleur::Vert)));
         // Bords jaunes sur les 600 derniers mètres dans chaque sens.
         assert!(f.iter().any(|p| p.c == Couleur::Blanc && p.c23 == Some(Couleur::Jaune)));
         assert!(f.iter().any(|p| p.c == Couleur::Jaune && p.c23 == Some(Couleur::Blanc)));
@@ -359,7 +359,7 @@ mod tests {
         assert!(f.iter().any(|p| p.c == Couleur::Bleu) && f.iter().any(|p| p.c == Couleur::Vert));
         for p in &f {
             let (al, la) = crate::aerodrome::ned_to_rwy(p.p.y, p.p.x);
-            assert!(!(al.abs() < RWY_LEN / 2.0 && la.abs() < RWY_WIDTH / 2.0), "feu de voie sur la piste");
+            assert!(!(al.abs() < rwy_len() / 2.0 && la.abs() < rwy_width() / 2.0), "feu de voie sur la piste");
         }
     }
 

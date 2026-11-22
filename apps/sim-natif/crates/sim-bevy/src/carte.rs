@@ -34,7 +34,10 @@ use crate::region::{geo_to_local, TuileProcedurale};
 use crate::world::terrain_height;
 
 /// Région dont le monde est construit (repère d'origine FCBB).
-pub(crate) const REGION_JOUABLE: &str = "brazzaville";
+/// Région jouable : la région active (`region::r`).
+pub(crate) fn region_jouable() -> &'static str {
+    &crate::region::r().id
+}
 
 /// Distances (m) des niveaux de détail : LOD 0 < 1,2 km < LOD 1 < 3,5 km < LOD 2 < 10 km
 /// (réglées par la mesure des images/s sur GPU intégré, voir docs/carte-regions.md).
@@ -173,20 +176,26 @@ pub(crate) struct Carte {
 
 impl FromWorld for Carte {
     fn from_world(_: &mut World) -> Self {
-        let r = REGION_JOUABLE;
-        let region: RegionDef = lire(&format!("regions/{r}/region.json"), EMB_REGION);
-        let zones: ZoneFile = lire(&format!("regions/{r}/zones.json"), EMB_ZONES);
-        let pois: PoiFile = lire(&format!("regions/{r}/pois.json"), EMB_POIS);
+        let r = region_jouable();
+        // Les fichiers embarqués (secours hors disque) sont ceux de Brazzaville.
+        let (emb_r, emb_z, emb_p) = if r == crate::region::REGION_DEFAUT {
+            (EMB_REGION, EMB_ZONES, EMB_POIS)
+        } else {
+            (EMB_REGION, r#"{"region": "", "zones": []}"#, r#"{"region": "", "pois": []}"#)
+        };
+        let region: RegionDef = lire(&format!("regions/{r}/region.json"), emb_r);
+        let zones: ZoneFile = lire(&format!("regions/{r}/zones.json"), emb_z);
+        let pois: PoiFile = lire(&format!("regions/{r}/pois.json"), emb_p);
         let prog: ProgressionFile = lire("regions/progression.json", EMB_PROGRESSION);
-        debug_assert_eq!(zones.region, region.id);
-        debug_assert_eq!(pois.region, region.id);
+        debug_assert!(zones.region.is_empty() || zones.region == region.id);
+        debug_assert!(pois.region.is_empty() || pois.region == region.id);
         // Le monde est construit autour de FCBB (`region.rs`) : une origine ou un
         // niveau d'eau différents dans region.json décaleraient tout.
         let o = &region.origine;
-        if (o.latitude - crate::region::LAT0).abs() > 1e-6
-            || (o.longitude - crate::region::LON0).abs() > 1e-6
-            || (o.altitude - crate::world::FIELD_ELEV_M).abs() > 0.5
-            || (region.niveau_eau_m - crate::region::WATER_LEVEL_M).abs() > 0.5
+        if (o.latitude - crate::region::r().lat0).abs() > 1e-6
+            || (o.longitude - crate::region::r().lon0).abs() > 1e-6
+            || (o.altitude - crate::world::field_elev()).abs() > 0.5
+            || (region.niveau_eau_m - crate::region::niveau_eau()).abs() > 0.5
         {
             warn!("region.json : origine ou niveau d'eau différents du monde construit");
         }
@@ -299,6 +308,14 @@ pub(crate) fn maj_progression(career: Option<Res<Career>>, mut carte: ResMut<Car
     let p = phase_atteinte(&carte.phases, c.xp, &c.completed);
     // Outil de dev (captures, démonstrations) : `ACADEMIE_PHASE=n` débloque jusqu'à la phase n.
     let p = std::env::var("ACADEMIE_PHASE").ok().and_then(|v| v.parse::<u8>().ok()).map_or(p, |d| p.max(d));
+    // Le joueur basé ailleurs qu'à Brazzaville (Paramètres → Région de départ)
+    // voit toute sa ville : les phases de SA région sont ouvertes.
+    let ici = &crate::region::r().id;
+    let p = if *ici != crate::region::REGION_DEFAUT {
+        carte.phases.iter().filter(|ph| ph.region == *ici).map(|ph| ph.numero).fold(p, u8::max)
+    } else {
+        p
+    };
     if carte.phase != p {
         info!("carte : phase {p} atteinte");
         carte.phase = p;
@@ -432,7 +449,7 @@ pub(crate) fn streamer_chunks(
         }
         let path = format!("regions/{region}/chunks/{cx}_{cy}/lod{voulu}.glb");
         let e = commands
-            .spawn((
+            .spawn((crate::monde::Regional, 
                 SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(path))),
                 Transform::from_xyz(e0, 0.0, -n0),
                 ChunkOsm(cx, cy),
@@ -724,10 +741,10 @@ mod tests {
     #[test]
     fn origine_de_la_region_identique_au_monde() {
         let r: RegionDef = serde_json::from_str(EMB_REGION).unwrap();
-        assert_eq!(r.origine.latitude, crate::region::LAT0);
-        assert_eq!(r.origine.longitude, crate::region::LON0);
-        assert_eq!(r.origine.altitude, crate::world::FIELD_ELEV_M);
-        assert_eq!(r.niveau_eau_m, crate::region::WATER_LEVEL_M);
+        assert_eq!(r.origine.latitude, crate::region::r().lat0);
+        assert_eq!(r.origine.longitude, crate::region::r().lon0);
+        assert_eq!(r.origine.altitude, crate::world::field_elev());
+        assert_eq!(r.niveau_eau_m, crate::region::niveau_eau());
     }
 
     #[test]

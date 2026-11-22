@@ -226,8 +226,8 @@ pub(crate) fn poser_mats(
         // proche (les mâts fins sont invisibles de loin, les lanternes
         // allumées se voient plus loin la nuit).
         let portee = |d: f32| bevy::render::view::VisibilityRange { start_margin: 0.0..0.0, end_margin: d..d + 200.0, use_aabb: true };
-        commands.spawn((Mesh3d(meshes.add(maillage(m.0, m.1, m.2))), MeshMaterial3d(galva.clone()), Name::new("Mâts"), portee(2_200.0)));
-        commands.spawn((Mesh3d(meshes.add(maillage(l.0, l.1, l.2))), MeshMaterial3d(ecl.sodium.clone()), NotShadowCaster, Name::new("Lanternes"), portee(4_000.0)));
+        commands.spawn((crate::monde::Regional, Mesh3d(meshes.add(maillage(m.0, m.1, m.2))), MeshMaterial3d(galva.clone()), Name::new("Mâts"), portee(2_200.0)));
+        commands.spawn((crate::monde::Regional, Mesh3d(meshes.add(maillage(l.0, l.1, l.2))), MeshMaterial3d(ecl.sodium.clone()), NotShadowCaster, Name::new("Lanternes"), portee(4_000.0)));
     }
     info!("éclairage public : {} mâts modélisés posés ({n} tuiles)", a_poser.0.len());
 }

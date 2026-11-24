@@ -44,6 +44,7 @@ mod foret;
 mod sol_national;
 mod sol_envoi;
 mod villes;
+mod pilote_auto;
 mod carte;
 mod hd;
 mod trafic;
@@ -226,6 +227,7 @@ fn main() {
         .add_plugins(foret::ForetPlugin)
         .add_plugins(sol_envoi::SolEnvoiPlugin)
         .add_plugins(villes::VillesPlugin)
+        .add_plugins(pilote_auto::PilotePlugin)
         .add_plugins(herbe::HerbePlugin)
         .add_plugins(citerne::CiternePlugin)
         .add_plugins(ressenti::RessentiPlugin)

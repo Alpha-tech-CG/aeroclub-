@@ -1260,6 +1260,9 @@ impl Simulation {
         let world_ang = st.orientation * st.ang_vel;
         let mut on_ground = false;
         for &gp in &ac.gear {
+            // Roulette de nez orientable, conjuguée aux palonniers (±10° comme
+            // sur un Cessna ; un peu moins d'autorité en accélérant).
+            let nez = gp.x > 0.3;
             let lever = st.orientation * gp; // bras de levier roue→CG (monde)
             let contact = st.position + lever;
             // Enfoncement sous le relief : altitude du sol (nord, est) comparée à
@@ -1277,6 +1280,13 @@ impl Simulation {
                 right.z = 0.0;
                 let right = right.normalize_or_zero();
                 let slip = Vec3::new(v_wheel.x, v_wheel.y, 0.0);
+                let (fwd, right) = if nez {
+                    // Convention du modèle : direction positive = nez à gauche.
+                    let d = (-c.rudder * 10.0_f32.to_radians() * (1.15 - slip.length() / 25.0).clamp(0.3, 1.0)).sin_cos();
+                    (fwd * d.1 + right * d.0, right * d.1 - fwd * d.0)
+                } else {
+                    (fwd, right)
+                };
                 let mu_long = ac.mu_roll + ac.mu_brake * c.brake;
                 let f_long = -mu_long * normal * (slip.dot(fwd) / 2.0).tanh();
                 let f_lat = -ac.mu_side * normal * slip.dot(right).tanh();
@@ -1398,6 +1408,25 @@ mod tests_moteur {
         sim.set_mixture(0.0); // étouffoir : le démarreur tourne, rien ne prend
         pas(&mut sim, 3.0, 0.1);
         assert!(!sim.engine_running);
+    }
+
+    #[test]
+    fn roulette_de_nez_fait_tourner_au_roulage() {
+        // Au roulage (gaz réduits), pied droit à fond (direction négative dans
+        // la convention du modèle) : l'avion tourne à DROITE, sur un rayon de taxiway.
+        let mut sim = Simulation::new(Aircraft::cessna_172(), State::on_ground());
+        let cap0 = sim.state.heading_deg();
+        for _ in 0..(8.0 * 60.0) as usize {
+            sim.step(1.0 / 60.0, Controls { throttle: 0.3, ..Default::default() });
+        }
+        let p0 = sim.state.position;
+        for _ in 0..(12.0 * 60.0) as usize {
+            sim.step(1.0 / 60.0, Controls { throttle: 0.18, rudder: -1.0, ..Default::default() });
+        }
+        let vire = (sim.state.heading_deg() - cap0).rem_euclid(360.0);
+        let d = (sim.state.position - p0).length();
+        assert!(vire > 60.0 && vire < 200.0, "virage de {vire}° (attendu : à droite)");
+        assert!(d > 10.0, "avance de {d} m");
     }
 
     #[test]

@@ -29,6 +29,8 @@ pub(crate) struct Ressenti {
     pub(crate) secousse_rot: Vec2,
     v_prec: Option<Vec3>,
     au_sol_prec: bool,
+    /// Distance roulée au sol (m), pour les joints de dalles.
+    parcouru: f32,
     t: f32,
     /// Choc du toucher des roues (0..1), qui s'amortit.
     choc: f32,
@@ -125,18 +127,33 @@ fn ressentir(time: Res<Time>, sim: Res<Sim>, input: Res<FlightInput>, mut r: Res
     let turbulence = if tel.on_ground { 0.0 } else { (sim.0.turbulence + sim.0.thermique).min(1.5) };
     let p = sim.0.state.position;
     let herbe = tel.on_ground && !crate::aerodrome::sur_revetement(p.x, p.y, 0.0);
-    let roulage = if tel.on_ground { (kt / 45.0).min(1.2) * if herbe { 2.5 } else { 1.0 } } else { 0.0 };
+    // Roulage : selon la vitesse SOL (le vent ne fait pas vibrer les roues), dès
+    // qu'on avance ; joints des dalles de béton tous les 15 m, mottes sur l'herbe.
+    let gs_kt = Vec2::new(st.velocity.x, st.velocity.y).length() * 1.943_84;
+    let roulage = if tel.on_ground && gs_kt > 0.5 { (0.45 + gs_kt / 25.0).min(1.6) * if herbe { 2.0 } else { 1.0 } } else { 0.0 };
+    if tel.on_ground && gs_kt > 0.5 {
+        let avant = r.parcouru;
+        r.parcouru += gs_kt / 1.943_84 * dt;
+        let pas = if herbe { 4.0 + 3.0 * bruit(r.parcouru * 0.1, 29.0).abs() } else { 15.0 };
+        if (r.parcouru / pas).floor() != (avant / pas).floor() {
+            let joint = (0.05 + gs_kt / 120.0).min(0.25) * if herbe { 1.8 } else { 1.0 };
+            r.choc = r.choc.max(joint);
+            r.tete_v.y -= 0.12 * joint;
+        }
+    }
     let alpha_dec = sim.0.aircraft.alpha_stall;
     let buffet = if tel.on_ground { 0.0 } else { ((tel.alpha / alpha_dec - 0.85) / 0.15).clamp(0.0, 1.0) };
     let moteur = if tel.cranking { 1.0 } else if tel.engine_running { 0.15 + 0.2 * input.throttle } else { 0.0 };
 
     let lent = Vec3::new(bruit(t * 2.2, 1.0), bruit(t * 2.6, 7.0), 0.0) * 0.006 * turbulence;
-    let grondement = Vec3::new(bruit(t * 23.0, 3.0), bruit(t * 29.0, 5.0), 0.0) * 0.0025 * roulage;
+    let grondement = Vec3::new(bruit(t * 23.0, 3.0), bruit(t * 29.0, 5.0), 0.0) * 0.0045 * roulage;
     let tremble = Vec3::new(0.0, bruit(t * 41.0, 9.0), 0.0) * (0.003 * buffet + 0.0006 * moteur);
     let choc = Vec3::new(0.0, bruit(t * 37.0, 11.0), 0.0) * 0.012 * r.choc;
     r.secousse = lent + grondement + tremble + choc;
     r.secousse_rot = Vec2::new(bruit(t * 2.0, 13.0), bruit(t * 1.7, 17.0)) * 0.006 * turbulence
-        + Vec2::new(bruit(t * 19.0, 19.0), bruit(t * 17.0, 23.0)) * 0.0015 * (roulage + 2.0 * buffet);
+        + Vec2::new(bruit(t * 19.0, 19.0), bruit(t * 17.0, 23.0)) * 0.0015 * (2.0 * buffet)
+        // Au roulage, le nez pompe et l'avion se dandine sur ses amortisseurs.
+        + Vec2::new(bruit(t * 6.0, 31.0), bruit(t * 4.5, 37.0)) * 0.0035 * roulage;
 
     // `ACADEMIE_RESSENTI_JOURNAL=1` : valeurs toutes les demi-secondes (essais).
     if std::env::var("ACADEMIE_RESSENTI_JOURNAL").is_ok() && (r.t * 2.0).floor() != ((r.t - dt) * 2.0).floor() {

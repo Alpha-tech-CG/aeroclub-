@@ -872,7 +872,32 @@ fn adapter(mut a: Appel, s: &Situation, org: Organisme) -> Appel {
 
 /// Outil de test : `ACADEMIE_TOUCHES=25:F2,28:Tab,…` appuie sur les touches aux
 /// instants donnés (s depuis le début du vol), sans toucher au vrai clavier.
-fn touches_dev(time: Res<Time>, state: Res<State<AppState>>, mut keys: ResMut<ButtonInput<KeyCode>>, mut debut: Local<Option<f32>>, mut fait: Local<usize>) {
+/// Touches à presser pour le pilote automatique de démonstration (`pilote_auto.rs`).
+static TOUCHES_AUTO: std::sync::Mutex<Vec<KeyCode>> = std::sync::Mutex::new(Vec::new());
+
+/// Demande d'appuyer sur ces touches (une par image, dans l'ordre).
+pub(crate) fn touches_auto(touches: &[KeyCode]) {
+    TOUCHES_AUTO.lock().unwrap_or_else(|e| e.into_inner()).extend_from_slice(touches);
+}
+
+fn touches_dev(time: Res<Time>, state: Res<State<AppState>>, mut keys: ResMut<ButtonInput<KeyCode>>, mut debut: Local<Option<f32>>, mut fait: Local<usize>, mut pause: Local<u32>) {
+    // Touches du pilote automatique : une toutes les 20 images.
+    if *pause > 0 {
+        *pause -= 1;
+        if *pause == 19 {
+            keys.release(KeyCode::F2);
+            keys.release(KeyCode::Tab);
+        }
+    } else {
+        let k = {
+            let mut l = TOUCHES_AUTO.lock().unwrap_or_else(|e| e.into_inner());
+            (!l.is_empty()).then(|| l.remove(0))
+        };
+        if let Some(k) = k {
+            keys.press(k);
+            *pause = 20;
+        }
+    }
     let Ok(liste) = std::env::var("ACADEMIE_TOUCHES") else { return };
     if *state.get() != AppState::Flight {
         return;

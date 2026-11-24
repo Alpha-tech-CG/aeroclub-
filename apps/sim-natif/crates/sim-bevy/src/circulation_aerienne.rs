@@ -60,7 +60,7 @@ const DEBUT_BASE: usize = 6;
 /// Finale (plan de 3°) jusqu'au toucher des roues.
 const FINALE: &[P] = &[p(-3350.0, 0.0, 110.0, 70.0), p(-1646.0, 0.0, 15.0, 65.0), p(-1246.0, 0.0, 0.0, 58.0)];
 /// Point d'arrêt A1 (seuil 05) → alignement.
-const ALIGNEMENT: &[P] = &[p(-1637.0, 92.0, 0.0, 4.0), p(-1637.0, 44.0, 0.0, 8.0), p(-1615.0, 8.0, 0.0, 8.0), p(-1595.0, 0.0, 0.0, 4.0)];
+pub(crate) const ALIGNEMENT: &[P] = &[p(-1637.0, 92.0, 0.0, 4.0), p(-1637.0, 44.0, 0.0, 8.0), p(-1615.0, 8.0, 0.0, 8.0), p(-1595.0, 0.0, 0.0, 4.0)];
 /// Décollage depuis l'alignement jusqu'au début du circuit.
 const DECOLLAGE: &[P] = &[p(-1595.0, 0.0, 0.0, 4.0), p(-1200.0, 0.0, 0.0, 58.0), p(-1050.0, 0.0, 8.0, 65.0), p(-300.0, 0.0, 120.0, 72.0), p(700.0, 0.0, 250.0, 75.0)];
 /// Sortie de zone après le décollage (dans l'axe, vers le nord-est).
@@ -83,7 +83,7 @@ const DEGAGEMENT: &[P] = &[
 const REMISE_GAZ: &[P] = &[p(-1700.0, 0.0, 60.0, 70.0), p(-300.0, 0.0, 180.0, 75.0), p(700.0, 0.0, 250.0, 75.0)];
 
 /// Roulage du parking au point d'arrêt A1 (aire → B → B1 → A → A1).
-fn roulage_aller(place: (f32, f32)) -> Vec<P> {
+pub(crate) fn roulage_aller(place: (f32, f32)) -> Vec<P> {
     vec![
         p(place.0, place.1 - 2.0, 0.0, 3.0),
         p(place.0, 440.0, 0.0, 12.0),
@@ -126,7 +126,7 @@ fn pour(piste: Piste, r: &[P]) -> Vec<P> {
 }
 
 /// Roulage du parking au point d'arrêt A3 (aire → B1 → B → A3), pour la 23.
-fn roulage_aller_23(place: (f32, f32)) -> Vec<P> {
+pub(crate) fn roulage_aller_23(place: (f32, f32)) -> Vec<P> {
     vec![
         p(place.0, place.1 - 2.0, 0.0, 3.0),
         p(place.0, 440.0, 0.0, 12.0),
@@ -140,7 +140,7 @@ fn roulage_aller_23(place: (f32, f32)) -> Vec<P> {
 }
 
 /// A3 → remontée de piste jusqu'au seuil 23, demi-tour, alignement.
-const ALIGNEMENT_23: &[P] = &[
+pub(crate) const ALIGNEMENT_23: &[P] = &[
     p(691.0, 92.0, 0.0, 4.0),
     p(691.0, 44.0, 0.0, 8.0),
     p(712.0, 8.0, 0.0, 8.0),

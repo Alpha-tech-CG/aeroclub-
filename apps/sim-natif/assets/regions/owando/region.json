@@ -1,0 +1,40 @@
+{
+  "id": "owando",
+  "nom": "Owando",
+  "pays": "République du Congo",
+  "origine": {
+    "latitude": -0.52457,
+    "longitude": 15.93782,
+    "altitude": 346.0,
+    "source": "OurAirports FCOO, altitude Copernicus DEM"
+  },
+  "aeroport_principal": "FCOO",
+  "taille_chunk_m": 3000.0,
+  "niveau_eau_m": 322.5,
+  "licence": "Données géographiques © contributeurs OpenStreetMap, ODbL 1.0",
+  "eau": {
+    "fichier": "eau.bin",
+    "est0": -23520.0,
+    "nord0": -17520.0,
+    "cellule": 60.0,
+    "nx": 684,
+    "ny": 684
+  },
+  "centres_urbains": [
+    {
+      "lat": -0.4833599,
+      "lon": 15.8974175,
+      "rayon": 3600.0,
+      "densite": 0.85,
+      "nom": "Owando"
+    }
+  ],
+  "centres_affaires": [],
+  "indicatif_atc": "Owando",
+  "nom_terrain": "",
+  "couleur_eau": [
+    0.22,
+    0.23,
+    0.17
+  ]
+}

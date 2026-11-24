@@ -1,0 +1,40 @@
+{
+  "id": "ewo",
+  "nom": "Ewo",
+  "pays": "République du Congo",
+  "origine": {
+    "latitude": -0.883,
+    "longitude": 14.8,
+    "altitude": 402.0,
+    "source": "OurAirports FCOE, altitude Copernicus DEM"
+  },
+  "aeroport_principal": "FCOE",
+  "taille_chunk_m": 3000.0,
+  "niveau_eau_m": 0.0,
+  "licence": "Données géographiques © contributeurs OpenStreetMap, ODbL 1.0",
+  "eau": {
+    "fichier": "eau.bin",
+    "est0": -18840.0,
+    "nord0": -19260.0,
+    "cellule": 60.0,
+    "nx": 666,
+    "ny": 666
+  },
+  "centres_urbains": [
+    {
+      "lat": -0.8740998,
+      "lon": 14.8168515,
+      "rayon": 2700.0,
+      "densite": 0.85,
+      "nom": "Ewo"
+    }
+  ],
+  "centres_affaires": [],
+  "indicatif_atc": "Ewo",
+  "nom_terrain": "",
+  "couleur_eau": [
+    0.22,
+    0.23,
+    0.17
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "region": "impfondo",
+  "pois": [
+    {
+      "id": "aerodrome-fcoi",
+      "nom": "Impfondo Aéroport (FCOI)",
+      "type": "aeroport",
+      "latitude": 1.58997,
+      "longitude": 18.04662,
+      "altitude": null,
+      "description": "Aérodrome de Impfondo.",
+      "importance": 5,
+      "modele": null,
+      "zone": "impfondo-aeroport",
+      "interactif": true,
+      "source": "OurAirports FCOI"
+    },
+    {
+      "id": "centre-impfondo",
+      "nom": "Impfondo centre",
+      "type": "centre_ville",
+      "latitude": 1.6240906,
+      "longitude": 18.061067,
+      "altitude": null,
+      "description": "Centre de Impfondo.",
+      "importance": 4,
+      "modele": null,
+      "zone": "impfondo-ville",
+      "interactif": true,
+      "source": "osm:place"
+    }
+  ]
+}

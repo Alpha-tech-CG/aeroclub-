@@ -1,0 +1,40 @@
+{
+  "id": "impfondo",
+  "nom": "Impfondo",
+  "pays": "République du Congo",
+  "origine": {
+    "latitude": 1.58997,
+    "longitude": 18.04662,
+    "altitude": 321.0,
+    "source": "OurAirports FCOI, altitude Copernicus DEM"
+  },
+  "aeroport_principal": "FCOI",
+  "taille_chunk_m": 3000.0,
+  "niveau_eau_m": 310.5,
+  "licence": "Données géographiques © contributeurs OpenStreetMap, ODbL 1.0",
+  "eau": {
+    "fichier": "eau.bin",
+    "est0": -18600.0,
+    "nord0": -17520.0,
+    "cellule": 60.0,
+    "nx": 671,
+    "ny": 671
+  },
+  "centres_urbains": [
+    {
+      "lat": 1.6240906,
+      "lon": 18.061067,
+      "rayon": 3600.0,
+      "densite": 0.85,
+      "nom": "Impfondo"
+    }
+  ],
+  "centres_affaires": [],
+  "indicatif_atc": "Impfondo",
+  "nom_terrain": "",
+  "couleur_eau": [
+    0.22,
+    0.23,
+    0.17
+  ]
+}

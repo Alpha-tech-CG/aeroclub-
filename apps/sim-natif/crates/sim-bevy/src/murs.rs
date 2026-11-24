@@ -23,7 +23,7 @@
 use std::collections::HashMap;
 
 use bevy::prelude::*;
-use bevy::render::mesh::{Indices, PrimitiveTopology};
+use bevy::render::mesh::{Indices, MeshAabb, PrimitiveTopology};
 use bevy::render::render_asset::RenderAssetUsages;
 use bevy::render::view::VisibilityRange;
 
@@ -397,6 +397,8 @@ pub(crate) struct MursVille {
     cellules: HashMap<(i32, i32), Vec<Entity>>,
     centre: Option<Vec2>,
     a_creer: Vec<(i32, i32)>,
+    /// Cellules en calcul dans des fils à part.
+    taches: HashMap<(i32, i32), bevy::tasks::Task<[Option<(Mesh, bevy::render::primitives::Aabb)>; 3]>>,
 }
 
 /// Point d'axe de la rue la plus proche (est, nord) et sa demi-emprise.
@@ -532,9 +534,33 @@ pub(crate) fn maj_murs(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
     cam: Query<&GlobalTransform, With<ChaseCam>>,
+    generation: Res<crate::monde::Generation>,
+    mut copie: Local<Option<(u32, std::sync::Arc<MaisonsVille>, std::sync::Arc<Reseau>)>>,
+    mut textures: Local<Option<bevy::tasks::Task<[Image; 3]>>>,
+    mut pretes: Local<Option<[Handle<Image>; 3]>>,
 ) {
+    use bevy::tasks::{block_on, futures_lite::future, AsyncComputeTaskPool};
     if !v.pret() {
         return;
+    }
+    // Textures procédurales (~0,4 s de calcul) : préparées à part, une fois.
+    // (gardées d'une ville à l'autre : les murs sont remis à neuf à chaque bascule)
+    if pretes.is_none() {
+        let t = textures.get_or_insert_with(|| AsyncComputeTaskPool::get().spawn(async { [image_crepi(), image_portail(), image_cour()] }));
+        let Some([crepi, portail, cour]) = block_on(future::poll_once(t)) else { return };
+        *textures = None;
+        *pretes = Some([images.add(crepi), images.add(portail), images.add(cour)]);
+    }
+    if murs.mats.is_none() {
+        let Some([crepi, portail, cour]) = pretes.clone() else { return };
+        let crepi = materials.add(StandardMaterial { base_color_texture: Some(crepi), perceptual_roughness: 0.95, ..default() });
+        let tole = materials.add(StandardMaterial { base_color_texture: Some(portail), metallic: 0.55, perceptual_roughness: 0.5, ..default() });
+        let cour = materials.add(StandardMaterial { base_color_texture: Some(cour), perceptual_roughness: 1.0, reflectance: 0.3, ..default() });
+        murs.mats = Some((crepi, tole, cour));
+    }
+    // Copie des données de la ville pour les fils de calcul (une fois par ville).
+    if copie.as_ref().is_none_or(|c| c.0 != generation.0) {
+        *copie = Some((generation.0, std::sync::Arc::new(v.clone()), std::sync::Arc::new(reseau.clone())));
     }
     let Ok(cam) = cam.get_single() else { return };
     let p = cam.translation();
@@ -559,20 +585,34 @@ pub(crate) fn maj_murs(
     };
     if murs.centre.is_none_or(|c| c.distance(ici) > 30.0) || voulues.is_empty() != murs.cellules.is_empty() {
         murs.centre = Some(ici);
+        murs.taches.retain(|k, _| voulues.contains(k));
         let parties: Vec<_> = murs.cellules.keys().filter(|k| !voulues.contains(k)).copied().collect();
         for k in parties {
             for e in murs.cellules.remove(&k).unwrap_or_default() {
                 commands.entity(e).despawn();
             }
         }
-        let mut a_creer: Vec<_> = voulues.into_iter().filter(|k| !murs.cellules.contains_key(k)).collect();
+        let mut a_creer: Vec<_> = voulues.into_iter().filter(|k| !murs.cellules.contains_key(k) && !murs.taches.contains_key(k)).collect();
         let d = |k: &(i32, i32)| Vec2::new((k.0 as f32 + 0.5) * MAILLE, (k.1 as f32 + 0.5) * MAILLE).distance_squared(ici);
         a_creer.sort_by(|a, b| d(b).total_cmp(&d(a)));
         murs.a_creer = a_creer;
     }
 
-    // Une cellule par image (quelques millisecondes).
-    let Some(k) = murs.a_creer.pop() else { return };
+    // Cellules calculées à part (avec leurs boîtes englobantes) ; posées ici.
+    if let Some((_, mv, rs)) = copie.as_ref() {
+        let region = crate::region::r();
+        while murs.taches.len() < 3 {
+            let Some(k) = murs.a_creer.pop() else { break };
+            let (mv, rs) = (mv.clone(), rs.clone());
+            let t = AsyncComputeTaskPool::get().spawn(async move {
+                crate::region::avec_region(region, || cellule(&mv, &rs, k).map(|m| m.map(|m| { let b = m.compute_aabb().unwrap_or_default(); (m, b) })))
+            });
+            murs.taches.insert(k, t);
+        }
+    }
+    let prete = murs.taches.iter_mut().find_map(|(k, t)| block_on(future::poll_once(t)).map(|r| (*k, r)));
+    let Some((k, [crepi, tole, sols])) = prete else { return };
+    murs.taches.remove(&k);
     let (mc, mp, ms) = murs
         .mats
         .get_or_insert_with(|| {
@@ -596,14 +636,13 @@ pub(crate) fn maj_murs(
             (crepi, tole, cour)
         })
         .clone();
-    let [crepi, tole, sols] = cellule(&v, &reseau, k);
     let fin = RAYON + MAILLE * 0.75;
     let plage = VisibilityRange { start_margin: 0.0..0.0, end_margin: fin - 20.0..fin, use_aabb: false };
     let tr = Transform::from_translation(origine(k));
     let mut es = Vec::new();
     for (m, mat, nom) in [(crepi, mc, "Murs"), (tole, mp, "Portails"), (sols, ms, "Cours")] {
-        if let Some(m) = m {
-            let mut e = commands.spawn((crate::monde::Regional, Mesh3d(meshes.add(m)), MeshMaterial3d(mat), tr, plage.clone(), Name::new(nom)));
+        if let Some((m, boite)) = m {
+            let mut e = commands.spawn((crate::monde::Regional, Mesh3d(meshes.add(m)), MeshMaterial3d(mat), tr, boite, plage.clone(), Name::new(nom)));
             if nom == "Cours" {
                 e.insert(bevy::pbr::NotShadowCaster);
             }

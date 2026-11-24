@@ -1,0 +1,37 @@
+{
+  "region": "nkayi",
+  "zones": [
+    {
+      "id": "nkayi-ville",
+      "nom": "Nkayi",
+      "bbox": [
+        -4.24569,
+        13.25234,
+        -4.14792,
+        13.3244
+      ],
+      "niveau_detail": 3,
+      "terrain": "urbain",
+      "densite_batiments": 0.6,
+      "densite_vegetation": 0.4,
+      "routes_principales": [],
+      "phase": 1
+    },
+    {
+      "id": "nkayi-aeroport",
+      "nom": "Aérodrome FCBY",
+      "bbox": [
+        -4.24308,
+        13.26635,
+        -4.20308,
+        13.30635
+      ],
+      "niveau_detail": 3,
+      "terrain": "aeroport",
+      "densite_batiments": 0.1,
+      "densite_vegetation": 0.3,
+      "routes_principales": [],
+      "phase": 1
+    }
+  ]
+}

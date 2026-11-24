@@ -1,0 +1,33 @@
+{
+  "region": "djambala",
+  "pois": [
+    {
+      "id": "aerodrome-fcbd",
+      "nom": "Djambala Aéroport (FCBD)",
+      "type": "aeroport",
+      "latitude": -2.51688,
+      "longitude": 14.7544,
+      "altitude": null,
+      "description": "Aérodrome de Djambala.",
+      "importance": 5,
+      "modele": null,
+      "zone": "djambala-aeroport",
+      "interactif": true,
+      "source": "OurAirports FCBD"
+    },
+    {
+      "id": "centre-djambala",
+      "nom": "Djambala centre",
+      "type": "centre_ville",
+      "latitude": -2.5401002,
+      "longitude": 14.751844,
+      "altitude": null,
+      "description": "Centre de Djambala.",
+      "importance": 4,
+      "modele": null,
+      "zone": "djambala-ville",
+      "interactif": true,
+      "source": "osm:place"
+    }
+  ]
+}

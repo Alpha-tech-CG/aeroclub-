@@ -1,0 +1,33 @@
+{
+  "region": "gamboma",
+  "pois": [
+    {
+      "id": "aerodrome-fcog",
+      "nom": "Gamboma Aéroport (FCOG)",
+      "type": "aeroport",
+      "latitude": -1.8294,
+      "longitude": 15.88524,
+      "altitude": null,
+      "description": "Aérodrome de Gamboma.",
+      "importance": 5,
+      "modele": null,
+      "zone": "gamboma-aeroport",
+      "interactif": true,
+      "source": "OurAirports FCOG"
+    },
+    {
+      "id": "centre-gamboma",
+      "nom": "Gamboma centre",
+      "type": "centre_ville",
+      "latitude": -1.8710301,
+      "longitude": 15.8779917,
+      "altitude": null,
+      "description": "Centre de Gamboma.",
+      "importance": 4,
+      "modele": null,
+      "zone": "gamboma-ville",
+      "interactif": true,
+      "source": "osm:place"
+    }
+  ]
+}

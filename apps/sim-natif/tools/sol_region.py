@@ -53,7 +53,11 @@ def choisir(feats):
         d, t = p["datetime"][:10], p["grid:code"]
         if t not in par_date[d] or p["eo:cloud_cover"] < par_date[d][t]["properties"]["eo:cloud_cover"]:
             par_date[d][t] = f
-    completes = [(sum(x["properties"]["eo:cloud_cover"] for x in v.values()), d) for d, v in par_date.items() if len(v) == len(tuiles)]
+    def defaut(x):
+        p = x["properties"]
+        return p["eo:cloud_cover"] + p.get("s2:nodata_pixel_percentage", 0.0)
+
+    completes = [(sum(defaut(x) for x in v.values()), d) for d, v in par_date.items() if len(v) == len(tuiles)]
     if completes:
         _, d = min(completes)
         return d, list(par_date[d].values())
@@ -63,6 +67,62 @@ def choisir(feats):
         if t not in meilleures or f["properties"]["eo:cloud_cover"] < meilleures[t]["properties"]["eo:cloud_cover"]:
             meilleures[t] = f
     return "dates diverses", list(meilleures.values())
+
+
+REDUC = 4  # les corrections de teinte, très lisses, se calculent à 1/4 de la résolution
+
+
+def reduire(x):
+    h, w = x.shape
+    return np.asarray(Image.fromarray(x.astype(np.float32)).resize((max(w // REDUC, 2), max(h // REDUC, 2)), Image.BOX))
+
+
+def agrandir(x, forme):
+    return np.asarray(Image.fromarray(x.astype(np.float32)).resize((forme[1], forme[0]), Image.BILINEAR))
+
+
+def flou(x, r):
+    """Moyenne glissante (r mailles) passée deux fois, bords normalisés."""
+    r = max(int(r), 1)
+    for _ in range(2):
+        for axe in (0, 1):
+            n = x.shape[axe]
+            c = np.cumsum(x, axis=axe, dtype=np.float64)
+            c = np.concatenate([np.zeros_like(np.take(c, [0], axe)), c], axis=axe)
+            hi, lo = np.minimum(np.arange(n) + r + 1, n), np.maximum(np.arange(n) - r, 0)
+            forme = [1, 1]
+            forme[axe] = n
+            x = ((np.take(c, hi, axe) - np.take(c, lo, axe)) / (hi - lo).reshape(forme)).astype(np.float32)
+    return x
+
+
+def raccord_local(out, v, commun, pas):
+    """Corrige `v` par l'écart de teinte LOCAL avec ce qui est déjà posé.
+
+    L'écart est mesuré sur le recouvrement (sans les nuages ni ce qui a changé
+    entre les deux dates), prolongé dans la nouvelle image et estompé en
+    s'éloignant du raccord (~4 km). Rend l'image corrigée et les pixels fiables.
+    """
+    ecart = np.abs((out - v).mean(axis=-1))
+    bon = commun & (ecart < 45)
+    m = reduire(bon.astype(np.float32))
+    r1, r2 = 300 / (pas * REDUC), 4000 / (pas * REDUC)
+    m1, m2 = flou(m, r1), flou(m, r2)
+    corr = np.zeros(v.shape, np.float32)
+    for c in range(3):
+        d = reduire((out[..., c] - v[..., c]) * bon)
+        f1, f2 = flou(d, r1) / np.maximum(m1, 1e-4), flou(d, r2) / np.maximum(m2, 1e-4)
+        w = np.clip(m1 / 0.15, 0, 1)
+        corr[..., c] = agrandir((f1 * w + f2 * (1 - w)) * np.clip(m2 * 5, 0, 1), v.shape[:2])
+    v2 = np.clip(v + corr, 1, 255)
+    return v2, np.abs((out - v2).mean(axis=-1)) < 30
+
+
+def garde_ancien(rempli, pas):
+    """Part (0..1) de l'image déjà posée à garder : 1 loin du bord, 0,5 → 0 vers lui (fondu ~600 m)."""
+    t = agrandir(flou(reduire(rempli.astype(np.float32)), 600 / (pas * REDUC)), rempli.shape)
+    x = np.clip((t - 0.5) * 2, 0, 1)
+    return x * x * (3 - 2 * x)
 
 
 def main():
@@ -80,8 +140,13 @@ def main():
     E1, N1 = E0 + g["cellule"] * g["nx"], N0 + g["cellule"] * g["ny"]
     bbox = [lon0 + E0 / m_lon, lat0 + N0 / M_LAT, lon0 + E1 / m_lon, lat0 + N1 / M_LAT]
 
-    scenes = choisir(chercher(bbox, a.nuages))
-    date, choix = scenes
+    trouvees = chercher(bbox, a.nuages)
+    date, choix = choisir(trouvees)
+    # Scènes de secours : une tuile peut être à moitié vide (bord de la trace du
+    # satellite) ; on bouche les trous avec les plus complètes des autres dates.
+    ids = {f["id"] for f in choix}
+    secours = sorted((f for f in trouvees if f["id"] not in ids),
+                     key=lambda f: f["properties"].get("s2:nodata_pixel_percentage", 0.0) + f["properties"]["eo:cloud_cover"])
     print(f"{len(choix)} scène(s), {date} :", ", ".join(f"{f['id']} ({f['properties']['eo:cloud_cover']:.2f} %)" for f in choix))
 
     nx, ny = int((E1 - E0) / a.pas), int((N1 - N0) / a.pas)
@@ -92,13 +157,17 @@ def main():
     lon = lon0 + E / m_lon
     out = np.zeros((ny, nx, 3), np.float32)
     rempli = np.zeros((ny, nx), bool)
-    cache = os.path.join(a.region, "cache", "sentinel")
+    # Cache commun : des villes voisines utilisent les mêmes scènes (~200 Mo chacune).
+    cache = os.path.join(a.region, "..", "_sentinel_cache")
     os.makedirs(cache, exist_ok=True)
     annees = set()
-    for f in sorted(choix, key=lambda f: f["properties"]["eo:cloud_cover"]):
+    principales = sorted(choix, key=lambda f: f["properties"]["eo:cloud_cover"])
+    utiles = []  # scènes qui apportent vraiment des pixels (crédits, sol.json)
+    for k, f in enumerate(principales + secours[:6]):
+        if k >= len(principales) and rempli.mean() > 0.999:
+            break
         p = f["properties"]
-        annees.add(p["datetime"][:4])
-        src = os.path.join(cache, f["id"] + "_TCI.tif")
+        src =os.path.join(cache, f["id"] + "_TCI.tif")
         if not os.path.exists(src):
             print(f"téléchargement {f['id']}…", flush=True)
             urllib.request.urlretrieve(f["assets"]["visual"]["href"], src + ".part")
@@ -122,26 +191,41 @@ def main():
         # cale la nouvelle sur ce qui est déjà posé, là où elles se recouvrent
         # (terre seulement : la mer change d'une date à l'autre).
         commun = valide & rempli & (out.sum(axis=-1) > 60)
+        # Une scène qui n'apporte aucun pixel neuf ne doit pas retoucher l'image.
+        if not (dedans & valide).any():
+            print(f"  {f['id']} : rien de neuf", flush=True)
+            del img
+            continue
         if commun.sum() > 5000:
             a_, b_ = out[commun], v[commun]
             v = (v - b_.mean(0)) * (a_.std(0) / np.maximum(b_.std(0), 1.0)) + a_.mean(0)
             v = np.clip(v, 1, 255)
+            # Teinte résiduelle corrigée localement, puis fondu sur le raccord.
+            v, fiable = raccord_local(out, v, commun, a.pas)
+            k_garde = garde_ancien(rempli, a.pas)
+            fondu = commun & fiable & (k_garde < 0.999)
+            kf = k_garde[fondu][..., None]
+            out[fondu] = out[fondu] * kf + v[fondu] * (1.0 - kf)
             print(f"  raccord de couleur sur {commun.sum()} pixels communs")
         ok = dedans & valide  # 0 = hors de la trace du satellite
         out[ok] = v[ok]
         rempli |= ok
+        if ok.any():
+            utiles.append(f)
+            annees.add(p["datetime"][:4])
         print(f"  {f['id']} : {ok.mean() * 100:.1f} % de l'image", flush=True)
         del img
     if not rempli.all():
         print(f"  attention : {(~rempli).mean() * 100:.1f} % sans image (bord de trace)")
     out = 255.0 * (np.clip(out / 255.0, 0, 1) ** 0.8)
     dst = os.path.join(a.region, "sol.jpg")
-    Image.fromarray(out.astype(np.uint8)).save(dst, quality=88, optimize=True)
+    Image.fromarray(out.astype(np.uint8)).save(dst + ".tmp.jpg", quality=88, optimize=True)
+    os.replace(dst + ".tmp.jpg", dst)
     annee = max(annees)
     print(f"écrit : {os.path.normpath(dst)} ({nx}×{ny}, {os.path.getsize(dst) // 1024} Ko)")
     print(f"Mention : « Contains modified Copernicus Sentinel data {annee} »")
     meta = os.path.join(a.region, "sol.json")
-    json.dump({"scenes": [f["id"] for f in choix], "annee": annee, "pas_m": a.pas,
+    json.dump({"scenes": [f["id"] for f in utiles], "annee": annee, "pas_m": a.pas,
                "etendue_m": {"est": [E0, E1], "nord": [N0, N1]},
                "mention": f"Contains modified Copernicus Sentinel data {annee}"},
               open(meta, "w", encoding="utf-8"), ensure_ascii=False, indent=2)

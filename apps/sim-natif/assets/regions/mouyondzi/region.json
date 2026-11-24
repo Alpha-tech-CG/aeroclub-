@@ -1,0 +1,40 @@
+{
+  "id": "mouyondzi",
+  "nom": "Mouyondzi",
+  "pays": "République du Congo",
+  "origine": {
+    "latitude": -4.01487,
+    "longitude": 13.96611,
+    "altitude": 477.0,
+    "source": "OurAirports FCBM, altitude Copernicus DEM"
+  },
+  "aeroport_principal": "FCBM",
+  "taille_chunk_m": 3000.0,
+  "niveau_eau_m": 0.0,
+  "licence": "Données géographiques © contributeurs OpenStreetMap, ODbL 1.0",
+  "eau": {
+    "fichier": "eau.bin",
+    "est0": -22920.0,
+    "nord0": -18900.0,
+    "cellule": 60.0,
+    "nx": 673,
+    "ny": 673
+  },
+  "centres_urbains": [
+    {
+      "lat": -3.9954765,
+      "lon": 13.9218925,
+      "rayon": 2700.0,
+      "densite": 0.85,
+      "nom": "Mouyondzi"
+    }
+  ],
+  "centres_affaires": [],
+  "indicatif_atc": "Mouyondzi",
+  "nom_terrain": "",
+  "couleur_eau": [
+    0.22,
+    0.23,
+    0.17
+  ]
+}

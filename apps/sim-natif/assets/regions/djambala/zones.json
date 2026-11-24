@@ -1,0 +1,37 @@
+{
+  "region": "djambala",
+  "zones": [
+    {
+      "id": "djambala-ville",
+      "nom": "Djambala",
+      "bbox": [
+        -2.56723,
+        14.72487,
+        -2.49427,
+        14.77882
+      ],
+      "niveau_detail": 3,
+      "terrain": "urbain",
+      "densite_batiments": 0.6,
+      "densite_vegetation": 0.4,
+      "routes_principales": [],
+      "phase": 1
+    },
+    {
+      "id": "djambala-aeroport",
+      "nom": "Aérodrome FCBD",
+      "bbox": [
+        -2.53688,
+        14.7344,
+        -2.49688,
+        14.7744
+      ],
+      "niveau_detail": 3,
+      "terrain": "aeroport",
+      "densite_batiments": 0.1,
+      "densite_vegetation": 0.3,
+      "routes_principales": [],
+      "phase": 1
+    }
+  ]
+}

@@ -62,7 +62,7 @@ impl Zone {
 fn trottoirs(reseau: &crate::trafic::Reseau, centre: Vec2, rayon: f32) -> Vec<Vec2> {
     let mut out = Vec::new();
     let mut k = 0u32;
-    for v in &reseau.voies {
+    for v in reseau.voies.iter() {
         if !v.pts.iter().any(|p| p.distance(centre) < rayon + 200.0) {
             continue;
         }

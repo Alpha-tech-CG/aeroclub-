@@ -1,0 +1,33 @@
+{
+  "region": "mossendjo",
+  "pois": [
+    {
+      "id": "aerodrome-fcmm",
+      "nom": "Mossendjo Aéroport (FCMM)",
+      "type": "aeroport",
+      "latitude": -2.95,
+      "longitude": 12.7,
+      "altitude": null,
+      "description": "Aérodrome de Mossendjo.",
+      "importance": 5,
+      "modele": null,
+      "zone": "mossendjo-aeroport",
+      "interactif": true,
+      "source": "OurAirports FCMM"
+    },
+    {
+      "id": "centre-mossendjo",
+      "nom": "Mossendjo centre",
+      "type": "centre_ville",
+      "latitude": -2.9453966,
+      "longitude": 12.7154513,
+      "altitude": null,
+      "description": "Centre de Mossendjo.",
+      "importance": 4,
+      "modele": null,
+      "zone": "mossendjo-ville",
+      "interactif": true,
+      "source": "osm:place"
+    }
+  ]
+}

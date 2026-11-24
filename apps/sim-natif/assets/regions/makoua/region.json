@@ -1,0 +1,40 @@
+{
+  "id": "makoua",
+  "nom": "Makoua",
+  "pays": "République du Congo",
+  "origine": {
+    "latitude": -0.02084,
+    "longitude": 15.57775,
+    "altitude": 388.0,
+    "source": "OurAirports FCOM, altitude Copernicus DEM"
+  },
+  "aeroport_principal": "FCOM",
+  "taille_chunk_m": 3000.0,
+  "niveau_eau_m": 342.2,
+  "licence": "Données géographiques © contributeurs OpenStreetMap, ODbL 1.0",
+  "eau": {
+    "fichier": "eau.bin",
+    "est0": -17520.0,
+    "nord0": -18960.0,
+    "cellule": 60.0,
+    "nx": 666,
+    "ny": 666
+  },
+  "centres_urbains": [
+    {
+      "lat": -0.0065571,
+      "lon": 15.6181598,
+      "rayon": 2700.0,
+      "densite": 0.85,
+      "nom": "Makoua"
+    }
+  ],
+  "centres_affaires": [],
+  "indicatif_atc": "Makoua",
+  "nom_terrain": "",
+  "couleur_eau": [
+    0.22,
+    0.23,
+    0.17
+  ]
+}

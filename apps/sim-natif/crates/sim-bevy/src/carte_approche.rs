@@ -168,7 +168,8 @@ fn maj(
     mut guidage: Query<(&mut Text, &mut TextColor), (With<Guidage>, Without<Titre>, Without<Avion>)>,
     mut avion: Query<(&mut Node, &mut Text, &mut Visibility), (With<Avion>, Without<Racine>, Without<Titre>, Without<Guidage>)>,
 ) {
-    let visible = match carte.mode {
+    // `ACADEMIE_CARTE_APPROCHE=1` : plaque ouverte d'office (captures de test).
+    let visible = std::env::var("ACADEMIE_CARTE_APPROCHE").is_ok() || match carte.mode {
         Mode::Eteinte => false,
         Mode::Forcee => true,
         // La plaque est celle de l'ILS 05 : en service 23 (approche à vue),
@@ -206,7 +207,7 @@ fn maj(
     // Guidage : distance au seuil, écart au localizer, écart au plan de descente.
     let to_thr = app.to_td - aerodrome::AIM_FROM_THR;
     let d_nm = to_thr / M_PAR_NM;
-    let dme = if d_nm > 0.05 { format!("D {d_nm:.1} NM au seuil") } else { "au seuil 05".into() };
+    let dme = if d_nm > 0.05 { format!("D {d_nm:.1} NM au seuil") } else { format!("au seuil {}", aerodrome::Piste::P05.numero()) };
     let loc = if app.lat.abs() < 40.0 {
         "LOC : dans l'axe".into()
     } else if app.lat > 0.0 {

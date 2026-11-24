@@ -1,0 +1,37 @@
+{
+  "region": "owando",
+  "zones": [
+    {
+      "id": "owando-ville",
+      "nom": "Owando",
+      "bbox": [
+        -0.54718,
+        15.86148,
+        -0.44719,
+        15.96028
+      ],
+      "niveau_detail": 3,
+      "terrain": "urbain",
+      "densite_batiments": 0.6,
+      "densite_vegetation": 0.4,
+      "routes_principales": [],
+      "phase": 1
+    },
+    {
+      "id": "owando-aeroport",
+      "nom": "Aérodrome FCOO",
+      "bbox": [
+        -0.54457,
+        15.91782,
+        -0.50457,
+        15.95782
+      ],
+      "niveau_detail": 3,
+      "terrain": "aeroport",
+      "densite_batiments": 0.1,
+      "densite_vegetation": 0.3,
+      "routes_principales": [],
+      "phase": 1
+    }
+  ]
+}

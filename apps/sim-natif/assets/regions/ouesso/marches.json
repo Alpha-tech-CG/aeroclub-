@@ -1,0 +1,12 @@
+{
+ "region": "ouesso",
+ "source": "OpenStreetMap (ODbL)",
+ "marches": [
+  {
+   "nom": "Marché de Ouésso",
+   "est": 2154.3,
+   "nord": 82.5,
+   "rayon": 91.6
+  }
+ ]
+}

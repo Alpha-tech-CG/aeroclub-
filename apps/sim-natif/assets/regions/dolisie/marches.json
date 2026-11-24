@@ -1,0 +1,12 @@
+{
+ "region": "dolisie",
+ "source": "OpenStreetMap (ODbL)",
+ "marches": [
+  {
+   "nom": "Marché de Dolisie",
+   "est": 1874.2,
+   "nord": 95.8,
+   "rayon": 50.6
+  }
+ ]
+}

@@ -1,0 +1,40 @@
+{
+  "id": "nkayi",
+  "nom": "Nkayi",
+  "pays": "République du Congo",
+  "origine": {
+    "latitude": -4.22308,
+    "longitude": 13.28635,
+    "altitude": 170.0,
+    "source": "OurAirports FCBY, altitude Copernicus DEM"
+  },
+  "aeroport_principal": "FCBY",
+  "taille_chunk_m": 3000.0,
+  "niveau_eau_m": 174.1,
+  "licence": "Données géographiques © contributeurs OpenStreetMap, ODbL 1.0",
+  "eau": {
+    "fichier": "eau.bin",
+    "est0": -20160.0,
+    "nord0": -17520.0,
+    "cellule": 60.0,
+    "nx": 680,
+    "ny": 680
+  },
+  "centres_urbains": [
+    {
+      "lat": -4.1840962,
+      "lon": 13.2883675,
+      "rayon": 3600.0,
+      "densite": 0.85,
+      "nom": "Nkayi"
+    }
+  ],
+  "centres_affaires": [],
+  "indicatif_atc": "Nkayi",
+  "nom_terrain": "Yokangassi",
+  "couleur_eau": [
+    0.22,
+    0.23,
+    0.17
+  ]
+}

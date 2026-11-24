@@ -1,0 +1,61 @@
+{
+  "region": "owando",
+  "pois": [
+    {
+      "id": "aerodrome-fcoo",
+      "nom": "Owando Aéroport (FCOO)",
+      "type": "aeroport",
+      "latitude": -0.52457,
+      "longitude": 15.93782,
+      "altitude": null,
+      "description": "Aérodrome de Owando.",
+      "importance": 5,
+      "modele": null,
+      "zone": "owando-aeroport",
+      "interactif": true,
+      "source": "OurAirports FCOO"
+    },
+    {
+      "id": "centre-owando",
+      "nom": "Owando centre",
+      "type": "centre_ville",
+      "latitude": -0.4833599,
+      "longitude": 15.8974175,
+      "altitude": null,
+      "description": "Centre de Owando.",
+      "importance": 4,
+      "modele": null,
+      "zone": "owando-ville",
+      "interactif": true,
+      "source": "osm:place"
+    },
+    {
+      "id": "marche-owando-325722869",
+      "nom": "Marché d'Owando",
+      "type": "marche",
+      "latitude": -0.48419597999999997,
+      "longitude": 15.9029531,
+      "altitude": null,
+      "description": "Marché d'Owando",
+      "importance": 3,
+      "modele": null,
+      "zone": "owando-ville",
+      "interactif": true,
+      "source": "osm:way/325722869"
+    },
+    {
+      "id": "stade-owando-325722886",
+      "nom": "Stade omnisport Marien Ngouabi d’Owando",
+      "type": "stade",
+      "latitude": -0.48618213846153846,
+      "longitude": 15.883406592307692,
+      "altitude": null,
+      "description": "Stade omnisport Marien Ngouabi d’Owando",
+      "importance": 3,
+      "modele": null,
+      "zone": "owando-ville",
+      "interactif": true,
+      "source": "osm:way/325722886"
+    }
+  ]
+}

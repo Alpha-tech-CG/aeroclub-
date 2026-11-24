@@ -549,6 +549,16 @@ pub(crate) fn image(v: &Vue, octets: Vec<u8>) -> Image {
     )
 }
 
+/// Cartes dessinées en arrière-plan (fond nav, nav, VAC, ILS).
+static CARTES_PRETES: std::sync::Mutex<Option<(Vec<u8>, Image, Image, Image)>> = std::sync::Mutex::new(None);
+
+/// Pose les cartes dès qu'elles sont dessinées.
+pub(crate) fn finir_cartes(mut cartes: ResMut<Cartes>, mut images: ResMut<Assets<Image>>) {
+    if cartes.fond_nav.is_empty() && cartes.nav != Handle::default() {
+        cartes.preparer(&mut images);
+    }
+}
+
 /// Images des deux cartes et fonds en cache (calculés à la première ouverture).
 #[derive(Resource, Default)]
 pub(crate) struct Cartes {
@@ -573,18 +583,43 @@ impl Cartes {
     /// afficheur qui a seulement besoin d'une image prête (carte d'approche,
     /// rejeu…).
     pub(crate) fn preparer(&mut self, images: &mut Assets<Image>) {
-        if self.fond_nav.is_empty() {
-            self.fond_nav = fond_carte(&NAV, false);
-            self.nav = images.add(image(&NAV, self.fond_nav.clone()));
-            self.vac = images.add({ let v = vac(); image(&v, fond_carte(&v, true)) });
-            let v = Vue { e0: 0.0, e1: 1.0, n0: 0.0, n1: 1.0, w: crate::ils::W, h: crate::ils::H };
-            self.ils = images.add(image(&v, crate::ils::carte_ils()));
+        if !self.fond_nav.is_empty() {
+            return;
+        }
+        // Premier appel : images provisoires tout de suite (les poignées servent
+        // déjà à l'interface), dessin des cartes dans un fil à part.
+        if self.nav == Handle::default() {
+            let vide = || Image::new(Extent3d::default(), TextureDimension::D2, vec![0, 0, 0, 0], TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD);
+            self.nav = images.add(vide());
+            self.vac = images.add(vide());
+            self.ils = images.add(vide());
+            let region = crate::region::r();
+            std::thread::spawn(move || {
+                let c = crate::region::avec_region(region, || {
+                    let fond = fond_carte(&NAV, false);
+                    let nav = image(&NAV, fond.clone());
+                    let vac = { let v = vac(); image(&v, fond_carte(&v, true)) };
+                    let v = Vue { e0: 0.0, e1: 1.0, n0: 0.0, n1: 1.0, w: crate::ils::W, h: crate::ils::H };
+                    (fond, nav, vac, image(&v, crate::ils::carte_ils()))
+                });
+                *CARTES_PRETES.lock().unwrap_or_else(|e| e.into_inner()) = Some(c);
+            });
+        }
+        // Dessin fini : les vraies images remplacent les provisoires.
+        if let Some((fond, nav, vac, ils)) = CARTES_PRETES.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            self.fond_nav = fond;
+            let _ = images.insert(&self.nav, nav);
+            let _ = images.insert(&self.vac, vac);
+            let _ = images.insert(&self.ils, ils);
         }
     }
 
     /// Prépare les images si besoin et redessine la route si elle a changé.
     pub(crate) fn mettre_a_jour(&mut self, images: &mut Assets<Image>, route: &[[f32; 2]]) {
         self.preparer(images);
+        if self.fond_nav.is_empty() {
+            return; // cartes encore en dessin
+        }
         if self.route.as_deref() != Some(route) {
             if let Some(img) = images.get_mut(&self.nav) {
                 img.data = avec_route(&self.fond_nav, &NAV, route);

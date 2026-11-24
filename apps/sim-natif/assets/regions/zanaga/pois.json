@@ -1,0 +1,33 @@
+{
+  "region": "zanaga",
+  "pois": [
+    {
+      "id": "aerodrome-fcbz",
+      "nom": "Zanaga Aéroport (FCBZ)",
+      "type": "aeroport",
+      "latitude": -2.84665,
+      "longitude": 13.82115,
+      "altitude": null,
+      "description": "Aérodrome de Zanaga.",
+      "importance": 5,
+      "modele": null,
+      "zone": "zanaga-aeroport",
+      "interactif": true,
+      "source": "OurAirports FCBZ"
+    },
+    {
+      "id": "centre-zanaga",
+      "nom": "Zanaga centre",
+      "type": "centre_ville",
+      "latitude": -2.8501462,
+      "longitude": 13.8234428,
+      "altitude": null,
+      "description": "Centre de Zanaga.",
+      "importance": 4,
+      "modele": null,
+      "zone": "zanaga-ville",
+      "interactif": true,
+      "source": "osm:place"
+    }
+  ]
+}

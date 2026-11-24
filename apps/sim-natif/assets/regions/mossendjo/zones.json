@@ -1,0 +1,37 @@
+{
+  "region": "mossendjo",
+  "zones": [
+    {
+      "id": "mossendjo-ville",
+      "nom": "Mossendjo",
+      "bbox": [
+        -2.97261,
+        12.67751,
+        -2.91827,
+        12.74244
+      ],
+      "niveau_detail": 3,
+      "terrain": "urbain",
+      "densite_batiments": 0.6,
+      "densite_vegetation": 0.4,
+      "routes_principales": [],
+      "phase": 1
+    },
+    {
+      "id": "mossendjo-aeroport",
+      "nom": "Aérodrome FCMM",
+      "bbox": [
+        -2.97,
+        12.68,
+        -2.93,
+        12.72
+      ],
+      "niveau_detail": 3,
+      "terrain": "aeroport",
+      "densite_batiments": 0.1,
+      "densite_vegetation": 0.3,
+      "routes_principales": [],
+      "phase": 1
+    }
+  ]
+}

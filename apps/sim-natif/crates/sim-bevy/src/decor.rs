@@ -66,9 +66,25 @@ pub(crate) fn precharger_sol(id: &str) {
 
 /// Remplace le sol satellite par celui de la région active (bascule de région).
 pub(crate) fn remplacer_sol(world: &mut World) {
-    let sol = charger_sol();
-    let sol = sol.map(|(img, c)| (world.resource_mut::<Assets<Image>>().add(img), c));
+    let id = crate::region::r().id.clone();
+    // Normalement déjà sur la carte graphique (`sol_envoi`) ; sinon, à l'ancienne.
+    let pret = world.resource_mut::<crate::sol_envoi::SolsGpu>().prendre(&id);
+    let sol = match pret {
+        Some(s) => s,
+        None => charger_sol().map(|(img, c)| (world.resource_mut::<Assets<Image>>().add(img), c)),
+    };
     world.resource_mut::<Textures>().sol = sol;
+    world.resource_mut::<crate::sol_envoi::SolsGpu>().vider();
+    SOLS_PRETS.lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
+/// Sols décodés en arrière-plan, à envoyer à la carte graphique.
+pub(crate) fn prendre_sols_decodes() -> Vec<(String, Option<(Image, Color)>)> {
+    let mut p = SOLS_PRETS.lock().unwrap_or_else(|e| e.into_inner());
+    if p.is_empty() {
+        return Vec::new();
+    }
+    std::mem::take(&mut *p)
 }
 
 fn charger_sol() -> Option<(Image, Color)> {
@@ -85,7 +101,7 @@ fn charger_sol_de(id: &str) -> Option<(Image, Color)> {
     use bevy::image::{CompressedImageFormats, ImageType};
     let path = crate::fleet::asset_root().join("regions").join(id).join("sol.jpg");
     let bytes = std::fs::read(&path).ok()?;
-    let img = Image::from_buffer(
+    let mut img = Image::from_buffer(
         &bytes,
         ImageType::Extension("jpg"),
         CompressedImageFormats::NONE,
@@ -97,6 +113,11 @@ fn charger_sol_de(id: &str) -> Option<(Image, Color)> {
     .ok()?
     .convert(TextureFormat::Rgba8UnormSrgb)?;
     let (w, h) = (img.width(), img.height());
+    // Le bord de la ville se fond dans l'image du pays (pas de limite nette).
+    if let Some(r) = crate::region::region(id) {
+        crate::sol_national::fondre_bords(&mut img.data, w, h, r);
+        crate::sol_national::verdir_region(&mut img.data, w, h, r);
+    }
     let (data, levels) = mip_chain(&img.data, w, h);
     let last = &data[data.len() - 4..];
     let moyenne = Color::srgb_u8(last[0], last[1], last[2]);
@@ -440,25 +461,37 @@ pub(crate) fn portee_arbres(
 
 /// Silhouette d'arbre (houppier irrégulier sur un tronc) pour les imposteurs :
 /// blanche, teintée par la couleur des sommets ; alpha découpé.
-fn texture_silhouette() -> Image {
-    const L: u32 = 64;
-    const H: u32 = 64;
+pub(crate) fn texture_silhouette() -> Image {
+    const L: u32 = 128;
+    const H: u32 = 128;
+    // Grappes de feuillage (centre u, centre v, rayon) : houppier large et bosselé.
+    const GRAPPES: [(f32, f32, f32); 11] = [
+        (0.50, 0.17, 0.17), (0.31, 0.24, 0.16), (0.69, 0.24, 0.16), (0.17, 0.38, 0.15), (0.83, 0.38, 0.15), (0.40, 0.36, 0.19),
+        (0.61, 0.37, 0.19), (0.27, 0.52, 0.14), (0.73, 0.52, 0.14), (0.50, 0.53, 0.17), (0.50, 0.33, 0.20),
+    ];
     let mut data = Vec::with_capacity((L * H * 4) as usize);
     for j in 0..H {
         for i in 0..L {
             let (u, v) = ((i as f32 + 0.5) / L as f32, (j as f32 + 0.5) / H as f32); // v : 0 haut
-            let n = fbm(u * 3.0, v * 3.0, 4, 3, 77);
-            // Houppier : ellipse bosselée dans le haut ; tronc fin en bas.
-            let (dx, dy) = ((u - 0.5) / 0.47, (v - 0.40) / 0.36);
-            let houppier = dx * dx + dy * dy < 0.75 + (n - 0.5) * 0.7;
-            let tronc = (u - 0.5).abs() < 0.04 && v > 0.6;
+            let n = fbm(u, v, 8, 3, 77);
+            // Grappe la plus en avant sous ce pixel : chacune est un petit dôme.
+            let mut dome: f32 = -1.0;
+            for (cu, cv, r) in GRAPPES {
+                let r = r * (0.88 + 0.3 * n);
+                let d2 = ((u - cu).powi(2) + (v - cv).powi(2)) / (r * r);
+                if d2 < 1.0 {
+                    let haut = (1.0 - d2).sqrt() * (1.0 - (v - cv + r) / (2.0 * r) * 0.45);
+                    dome = dome.max(haut);
+                }
+            }
+            let houppier = dome >= 0.0;
+            let tronc = (u - 0.5).abs() < 0.022 + 0.012 * v && v > 0.55;
             let a = if houppier || tronc { 255 } else { 0 };
-            // Ombrage : haut éclairé, bas et intérieur plus sombres ; tronc brun.
             let (r, g, b) = if houppier {
-                let l = (0.65 + 0.45 * (1.0 - v) + (n - 0.5) * 0.3).clamp(0.3, 1.0);
+                let l = (0.42 + 0.72 * dome + (n - 0.5) * 0.35).clamp(0.22, 1.0);
                 (l, l, l)
             } else {
-                (0.55, 0.45, 0.38)
+                (0.72, 0.68, 0.60) // troncs pâles des grands arbres
             };
             data.extend_from_slice(&[(r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8, a]);
         }
@@ -475,10 +508,10 @@ fn texture_silhouette() -> Image {
 }
 
 /// Arbre lointain : pied, hauteur, rotation, couleur.
-type ArbreLoin = (Vec3, f32, f32, [f32; 4]);
+pub(crate) type ArbreLoin = (Vec3, f32, f32, [f32; 4]);
 
 /// Maillage d'imposteurs : deux plans croisés par arbre (pied, taille, couleur).
-fn maillage_imposteurs(arbres: &[ArbreLoin]) -> Mesh {
+pub(crate) fn maillage_imposteurs(arbres: &[ArbreLoin]) -> Mesh {
     let (mut pos, mut nor, mut uv, mut col, mut idx) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::<u32>::new());
     for &(pied, haut, rot, c) in arbres {
         let large = haut * 0.95;

@@ -1,0 +1,40 @@
+{
+  "id": "mossendjo",
+  "nom": "Mossendjo",
+  "pays": "République du Congo",
+  "origine": {
+    "latitude": -2.95,
+    "longitude": 12.7,
+    "altitude": 440.0,
+    "source": "OurAirports FCMM, altitude Copernicus DEM"
+  },
+  "aeroport_principal": "FCMM",
+  "taille_chunk_m": 3000.0,
+  "niveau_eau_m": 0.0,
+  "licence": "Données géographiques © contributeurs OpenStreetMap, ODbL 1.0",
+  "eau": {
+    "fichier": "eau.bin",
+    "est0": -18900.0,
+    "nord0": -19500.0,
+    "cellule": 60.0,
+    "nx": 666,
+    "ny": 666
+  },
+  "centres_urbains": [
+    {
+      "lat": -2.9453966,
+      "lon": 12.7154513,
+      "rayon": 2700.0,
+      "densite": 0.85,
+      "nom": "Mossendjo"
+    }
+  ],
+  "centres_affaires": [],
+  "indicatif_atc": "Mossendjo",
+  "nom_terrain": "",
+  "couleur_eau": [
+    0.22,
+    0.23,
+    0.17
+  ]
+}

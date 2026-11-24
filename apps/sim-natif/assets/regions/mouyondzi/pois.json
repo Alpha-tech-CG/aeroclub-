@@ -1,0 +1,33 @@
+{
+  "region": "mouyondzi",
+  "pois": [
+    {
+      "id": "aerodrome-fcbm",
+      "nom": "Mouyondzi Aéroport (FCBM)",
+      "type": "aeroport",
+      "latitude": -4.01487,
+      "longitude": 13.96611,
+      "altitude": null,
+      "description": "Aérodrome de Mouyondzi.",
+      "importance": 5,
+      "modele": null,
+      "zone": "mouyondzi-aeroport",
+      "interactif": true,
+      "source": "OurAirports FCBM"
+    },
+    {
+      "id": "centre-mouyondzi",
+      "nom": "Mouyondzi centre",
+      "type": "centre_ville",
+      "latitude": -3.9954765,
+      "longitude": 13.9218925,
+      "altitude": null,
+      "description": "Centre de Mouyondzi.",
+      "importance": 4,
+      "modele": null,
+      "zone": "mouyondzi-ville",
+      "interactif": true,
+      "source": "osm:place"
+    }
+  ]
+}

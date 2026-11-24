@@ -1,0 +1,75 @@
+{
+  "region": "ouesso",
+  "pois": [
+    {
+      "id": "aerodrome-fcou",
+      "nom": "Ouesso Aéroport (FCOU)",
+      "type": "aeroport",
+      "latitude": 1.61599,
+      "longitude": 16.0379,
+      "altitude": null,
+      "description": "Aérodrome de Ouesso.",
+      "importance": 5,
+      "modele": null,
+      "zone": "ouesso-aeroport",
+      "interactif": true,
+      "source": "OurAirports FCOU"
+    },
+    {
+      "id": "centre-ouesso",
+      "nom": "Ouesso centre",
+      "type": "centre_ville",
+      "latitude": 1.610396,
+      "longitude": 16.0509346,
+      "altitude": null,
+      "description": "Centre de Ouesso.",
+      "importance": 4,
+      "modele": null,
+      "zone": "ouesso-ville",
+      "interactif": true,
+      "source": "osm:place"
+    },
+    {
+      "id": "stade-ouesso-288781601",
+      "nom": "Stade Ndzombo",
+      "type": "stade",
+      "latitude": 1.61013265,
+      "longitude": 16.058696283333333,
+      "altitude": null,
+      "description": "Stade Ndzombo",
+      "importance": 3,
+      "modele": null,
+      "zone": "ouesso-ville",
+      "interactif": true,
+      "source": "osm:way/288781601"
+    },
+    {
+      "id": "marche-ouesso-325722872",
+      "nom": "Marché de Ouésso",
+      "type": "marche",
+      "latitude": 1.616736311111111,
+      "longitude": 16.057259922222222,
+      "altitude": null,
+      "description": "Marché de Ouésso",
+      "importance": 3,
+      "modele": null,
+      "zone": "ouesso-ville",
+      "interactif": true,
+      "source": "osm:way/325722872"
+    },
+    {
+      "id": "stade-ouesso-844067544",
+      "nom": "Stade de Ouesso",
+      "type": "stade",
+      "latitude": 1.5940776717948717,
+      "longitude": 16.050548238461538,
+      "altitude": null,
+      "description": "Stade de Ouesso",
+      "importance": 3,
+      "modele": null,
+      "zone": "ouesso-ville",
+      "interactif": true,
+      "source": "osm:way/844067544"
+    }
+  ]
+}

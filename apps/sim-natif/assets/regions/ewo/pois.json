@@ -1,0 +1,47 @@
+{
+  "region": "ewo",
+  "pois": [
+    {
+      "id": "aerodrome-fcoe",
+      "nom": "Ewo Aéroport (FCOE)",
+      "type": "aeroport",
+      "latitude": -0.883,
+      "longitude": 14.8,
+      "altitude": null,
+      "description": "Aérodrome de Ewo.",
+      "importance": 5,
+      "modele": null,
+      "zone": "ewo-aeroport",
+      "interactif": true,
+      "source": "OurAirports FCOE"
+    },
+    {
+      "id": "centre-ewo",
+      "nom": "Ewo centre",
+      "type": "centre_ville",
+      "latitude": -0.8740998,
+      "longitude": 14.8168515,
+      "altitude": null,
+      "description": "Centre de Ewo.",
+      "importance": 4,
+      "modele": null,
+      "zone": "ewo-ville",
+      "interactif": true,
+      "source": "osm:place"
+    },
+    {
+      "id": "stade-ewo-592294997",
+      "nom": "Stade d'Ewo",
+      "type": "stade",
+      "latitude": -0.8800457615384616,
+      "longitude": 14.797880676923077,
+      "altitude": null,
+      "description": "Stade d'Ewo",
+      "importance": 3,
+      "modele": null,
+      "zone": "ewo-ville",
+      "interactif": true,
+      "source": "osm:way/592294997"
+    }
+  ]
+}

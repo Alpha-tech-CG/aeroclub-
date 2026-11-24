@@ -1,0 +1,12 @@
+{
+ "region": "owando",
+ "source": "OpenStreetMap (ODbL)",
+ "marches": [
+  {
+   "nom": "Marché d'Owando",
+   "est": -3881.2,
+   "nord": 4464.3,
+   "rayon": 41.0
+  }
+ ]
+}

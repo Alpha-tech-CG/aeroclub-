@@ -1,0 +1,12 @@
+{
+ "region": "sibiti",
+ "source": "OpenStreetMap (ODbL)",
+ "marches": [
+  {
+   "nom": "Marché de Sibiti",
+   "est": -2454.1,
+   "nord": 299.7,
+   "rayon": 35.6
+  }
+ ]
+}

@@ -1,0 +1,75 @@
+{
+  "region": "dolisie",
+  "pois": [
+    {
+      "id": "aerodrome-fcpl",
+      "nom": "Ngot Nzoungou Aéroport (FCPL)",
+      "type": "aeroport",
+      "latitude": -4.20635,
+      "longitude": 12.6599,
+      "altitude": null,
+      "description": "Aérodrome de Dolisie.",
+      "importance": 5,
+      "modele": null,
+      "zone": "dolisie-aeroport",
+      "interactif": true,
+      "source": "OurAirports FCPL"
+    },
+    {
+      "id": "centre-dolisie",
+      "nom": "Dolisie centre",
+      "type": "centre_ville",
+      "latitude": -4.2005398,
+      "longitude": 12.6791573,
+      "altitude": null,
+      "description": "Centre de Dolisie.",
+      "importance": 4,
+      "modele": null,
+      "zone": "dolisie-ville",
+      "interactif": true,
+      "source": "osm:place"
+    },
+    {
+      "id": "stade-dolisie-563643312",
+      "nom": "Stade Manganzi",
+      "type": "stade",
+      "latitude": -4.21557704,
+      "longitude": 12.696755999999999,
+      "altitude": null,
+      "description": "Stade Manganzi",
+      "importance": 3,
+      "modele": null,
+      "zone": "dolisie-ville",
+      "interactif": true,
+      "source": "osm:way/563643312"
+    },
+    {
+      "id": "stade-dolisie-591608259",
+      "nom": "Stade Denis-Sassou-NGuesso",
+      "type": "stade",
+      "latitude": -4.20735504375,
+      "longitude": 12.68572690625,
+      "altitude": null,
+      "description": "Stade Denis-Sassou-NGuesso",
+      "importance": 3,
+      "modele": null,
+      "zone": "dolisie-ville",
+      "interactif": true,
+      "source": "osm:way/591608259"
+    },
+    {
+      "id": "marche-dolisie-591608268",
+      "nom": "Marché de Dolisie",
+      "type": "marche",
+      "latitude": -4.205483633333333,
+      "longitude": 12.6767817,
+      "altitude": null,
+      "description": "Marché de Dolisie",
+      "importance": 3,
+      "modele": null,
+      "zone": "dolisie-ville",
+      "interactif": true,
+      "source": "osm:way/591608268"
+    }
+  ]
+}

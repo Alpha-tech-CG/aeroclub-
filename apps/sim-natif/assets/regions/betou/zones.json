@@ -1,0 +1,37 @@
+{
+  "region": "betou",
+  "zones": [
+    {
+      "id": "betou-ville",
+      "nom": "Bétou",
+      "bbox": [
+        3.03238,
+        18.48716,
+        3.08664,
+        18.54114
+      ],
+      "niveau_detail": 3,
+      "terrain": "urbain",
+      "densite_batiments": 0.6,
+      "densite_vegetation": 0.4,
+      "routes_principales": [],
+      "phase": 1
+    },
+    {
+      "id": "betou-aeroport",
+      "nom": "Aérodrome FCOT",
+      "bbox": [
+        3.03759,
+        18.49443,
+        3.07759,
+        18.53443
+      ],
+      "niveau_detail": 3,
+      "terrain": "aeroport",
+      "densite_batiments": 0.1,
+      "densite_vegetation": 0.3,
+      "routes_principales": [],
+      "phase": 1
+    }
+  ]
+}

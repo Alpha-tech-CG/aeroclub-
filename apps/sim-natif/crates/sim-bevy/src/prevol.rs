@@ -458,7 +458,7 @@ fn assurer_objets(
     });
     let rouge = mats.add(StandardMaterial { base_color: Color::srgb(0.85, 0.05, 0.04), perceptual_roughness: 0.6, ..default() });
     let repere = commands
-        .spawn((Mesh3d(meshes.add(Sphere::new(0.13).mesh().uv(16, 10))), MeshMaterial3d(jaune), Transform::default(), Visibility::Hidden, NotShadowCaster, Repere))
+        .spawn((Mesh3d(meshes.add(Sphere::new(0.13).mesh().uv(16, 10))), MeshMaterial3d(jaune), Transform::default(), Visibility::Hidden, NotShadowCaster, Repere, bevy::picking::mesh_picking::RayCastPickable))
         .observe(clic_repere)
         .id();
     // Cache Pitot : manchon rouge sur le tube et flamme « REMOVE BEFORE FLIGHT ».

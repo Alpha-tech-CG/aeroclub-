@@ -1,0 +1,40 @@
+{
+  "id": "betou",
+  "nom": "Bétou",
+  "pays": "République du Congo",
+  "origine": {
+    "latitude": 3.05759,
+    "longitude": 18.51443,
+    "altitude": 336.0,
+    "source": "OurAirports FCOT, altitude Copernicus DEM"
+  },
+  "aeroport_principal": "FCOT",
+  "taille_chunk_m": 3000.0,
+  "niveau_eau_m": 323.3,
+  "licence": "Données géographiques © contributeurs OpenStreetMap, ODbL 1.0",
+  "eau": {
+    "fichier": "eau.bin",
+    "est0": -20040.0,
+    "nord0": -19800.0,
+    "cellule": 60.0,
+    "nx": 666,
+    "ny": 666
+  },
+  "centres_urbains": [
+    {
+      "lat": 3.0595115,
+      "lon": 18.5141489,
+      "rayon": 2700.0,
+      "densite": 0.85,
+      "nom": "Bétou"
+    }
+  ],
+  "centres_affaires": [],
+  "indicatif_atc": "Bétou",
+  "nom_terrain": "Betou",
+  "couleur_eau": [
+    0.22,
+    0.23,
+    0.17
+  ]
+}

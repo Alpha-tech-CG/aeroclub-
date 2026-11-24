@@ -1,0 +1,37 @@
+{
+  "region": "makoua",
+  "zones": [
+    {
+      "id": "makoua-ville",
+      "nom": "Makoua",
+      "bbox": [
+        -0.04345,
+        15.55529,
+        0.02057,
+        15.64511
+      ],
+      "niveau_detail": 3,
+      "terrain": "urbain",
+      "densite_batiments": 0.6,
+      "densite_vegetation": 0.4,
+      "routes_principales": [],
+      "phase": 1
+    },
+    {
+      "id": "makoua-aeroport",
+      "nom": "Aérodrome FCOM",
+      "bbox": [
+        -0.04084,
+        15.55775,
+        -0.00084,
+        15.59775
+      ],
+      "niveau_detail": 3,
+      "terrain": "aeroport",
+      "densite_batiments": 0.1,
+      "densite_vegetation": 0.3,
+      "routes_principales": [],
+      "phase": 1
+    }
+  ]
+}

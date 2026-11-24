@@ -1,0 +1,40 @@
+{
+  "id": "oyo",
+  "nom": "Oyo",
+  "pays": "République du Congo",
+  "origine": {
+    "latitude": -1.22667,
+    "longitude": 15.91,
+    "altitude": 324.0,
+    "source": "OurAirports FCOD, altitude Copernicus DEM"
+  },
+  "aeroport_principal": "FCOD",
+  "taille_chunk_m": 3000.0,
+  "niveau_eau_m": 321.3,
+  "licence": "Données géographiques © contributeurs OpenStreetMap, ODbL 1.0",
+  "eau": {
+    "fichier": "eau.bin",
+    "est0": -17640.0,
+    "nord0": -17520.0,
+    "cellule": 60.0,
+    "nx": 730,
+    "ny": 730
+  },
+  "centres_urbains": [
+    {
+      "lat": -1.1603788,
+      "lon": 15.9735205,
+      "rayon": 3600.0,
+      "densite": 0.85,
+      "nom": "Oyo"
+    }
+  ],
+  "centres_affaires": [],
+  "indicatif_atc": "Oyo",
+  "nom_terrain": "Oyo Ollombo",
+  "couleur_eau": [
+    0.22,
+    0.23,
+    0.17
+  ]
+}

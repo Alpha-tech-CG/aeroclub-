@@ -1,0 +1,33 @@
+{
+  "region": "betou",
+  "pois": [
+    {
+      "id": "aerodrome-fcot",
+      "nom": "Betou Aéroport (FCOT)",
+      "type": "aeroport",
+      "latitude": 3.05759,
+      "longitude": 18.51443,
+      "altitude": null,
+      "description": "Aérodrome de Bétou.",
+      "importance": 5,
+      "modele": null,
+      "zone": "betou-aeroport",
+      "interactif": true,
+      "source": "OurAirports FCOT"
+    },
+    {
+      "id": "centre-betou",
+      "nom": "Bétou centre",
+      "type": "centre_ville",
+      "latitude": 3.0595115,
+      "longitude": 18.5141489,
+      "altitude": null,
+      "description": "Centre de Bétou.",
+      "importance": 4,
+      "modele": null,
+      "zone": "betou-ville",
+      "interactif": true,
+      "source": "osm:place"
+    }
+  ]
+}

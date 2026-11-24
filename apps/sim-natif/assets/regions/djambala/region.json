@@ -1,0 +1,40 @@
+{
+  "id": "djambala",
+  "nom": "Djambala",
+  "pays": "République du Congo",
+  "origine": {
+    "latitude": -2.51688,
+    "longitude": 14.7544,
+    "altitude": 790.0,
+    "source": "OurAirports FCBD, altitude Copernicus DEM"
+  },
+  "aeroport_principal": "FCBD",
+  "taille_chunk_m": 3000.0,
+  "niveau_eau_m": 0.0,
+  "licence": "Données géographiques © contributeurs OpenStreetMap, ODbL 1.0",
+  "eau": {
+    "fichier": "eau.bin",
+    "est0": -20280.0,
+    "nord0": -21540.0,
+    "cellule": 60.0,
+    "nx": 666,
+    "ny": 666
+  },
+  "centres_urbains": [
+    {
+      "lat": -2.5401002,
+      "lon": 14.751844,
+      "rayon": 2700.0,
+      "densite": 0.85,
+      "nom": "Djambala"
+    }
+  ],
+  "centres_affaires": [],
+  "indicatif_atc": "Djambala",
+  "nom_terrain": "",
+  "couleur_eau": [
+    0.22,
+    0.23,
+    0.17
+  ]
+}

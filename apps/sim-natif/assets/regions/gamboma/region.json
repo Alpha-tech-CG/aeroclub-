@@ -1,0 +1,40 @@
+{
+  "id": "gamboma",
+  "nom": "Gamboma",
+  "pays": "République du Congo",
+  "origine": {
+    "latitude": -1.8294,
+    "longitude": 15.88524,
+    "altitude": 447.0,
+    "source": "OurAirports FCOG, altitude Copernicus DEM"
+  },
+  "aeroport_principal": "FCOG",
+  "taille_chunk_m": 3000.0,
+  "niveau_eau_m": 0.0,
+  "licence": "Données géographiques © contributeurs OpenStreetMap, ODbL 1.0",
+  "eau": {
+    "fichier": "eau.bin",
+    "est0": -20700.0,
+    "nord0": -22620.0,
+    "cellule": 60.0,
+    "nx": 668,
+    "ny": 668
+  },
+  "centres_urbains": [
+    {
+      "lat": -1.8710301,
+      "lon": 15.8779917,
+      "rayon": 2700.0,
+      "densite": 0.85,
+      "nom": "Gamboma"
+    }
+  ],
+  "centres_affaires": [],
+  "indicatif_atc": "Gamboma",
+  "nom_terrain": "",
+  "couleur_eau": [
+    0.22,
+    0.23,
+    0.17
+  ]
+}

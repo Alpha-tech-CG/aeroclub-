@@ -39,6 +39,11 @@ mod region;
 mod relief_lointain;
 mod transition;
 mod monde;
+mod convoyage;
+mod foret;
+mod sol_national;
+mod sol_envoi;
+mod villes;
 mod carte;
 mod hd;
 mod trafic;
@@ -217,6 +222,10 @@ fn main() {
         .add_plugins(eau::EauPlugin)
         .add_plugins(relief_lointain::ReliefLointainPlugin)
         .add_plugins(transition::TransitionPlugin)
+        .add_plugins(convoyage::ConvoyagePlugin)
+        .add_plugins(foret::ForetPlugin)
+        .add_plugins(sol_envoi::SolEnvoiPlugin)
+        .add_plugins(villes::VillesPlugin)
         .add_plugins(herbe::HerbePlugin)
         .add_plugins(citerne::CiternePlugin)
         .add_plugins(ressenti::RessentiPlugin)
@@ -309,14 +318,19 @@ fn main() {
                 maisons::charger_maisons,
                 trafic::setup_trafic,
                 pietons::setup_pietons,
-                eclairage::setup_eclairage,
+                eclairage::setup_eclairage.run_if(|g: Res<monde::Generation>| g.0 == 0),
                 balisage::setup_balisage,
-                ronds_points::setup_ronds_points,
+                ronds_points::setup_ronds_points.run_if(|g: Res<monde::Generation>| g.0 == 0),
                 passants::setup_passants,
             ),
         )
         .init_resource::<monde::BasculeDemandee>()
         .init_resource::<monde::Generation>()
+        .init_resource::<monde::Prebati>()
+        .init_resource::<monde::EtapesBascule>()
+        .init_resource::<monde::ARetirer>()
+        .init_resource::<monde::ALiberer>()
+        .add_systems(Update, (monde::etapes_differees, monde::vider_retraits, monde::liberer_assets, carte_nav::finir_cartes))
         .add_systems(PostStartup, monde::construire_au_demarrage.before(render::setup_render))
         .add_systems(Update, monde::basculer.run_if(|b: Res<monde::BasculeDemandee>| b.0.is_some()))
         .add_systems(Update, (world::construire_relief_progressif, region::construire_ville_progressive))

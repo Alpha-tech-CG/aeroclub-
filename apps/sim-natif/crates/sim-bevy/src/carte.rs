@@ -409,6 +409,7 @@ pub(crate) fn streamer_chunks(
     mut tuiles: Query<(&TuileProcedurale, &mut Visibility)>,
     mut minuterie: Local<f32>,
     gfx: Res<crate::render::Graphics>,
+    mut en_cours: Local<Option<Handle<bevy::scene::Scene>>>,
 ) {
     let now = time.elapsed_secs();
     let portee = gfx.preset.portee();
@@ -432,6 +433,10 @@ pub(crate) fn streamer_chunks(
     let t = carte.taille();
     let region = carte.region.id.clone();
 
+    // Un seul quartier en chargement à la fois (jusqu'à 45 Mo chacun) : chargés
+    // ensemble, ils arrivaient sur la carte graphique d'un bloc (~0,4 s figée).
+    let libre = en_cours.as_ref().is_none_or(|h| !matches!(assets.get_load_state(h), Some(bevy::asset::LoadState::Loading) | Some(bevy::asset::LoadState::NotLoaded)));
+    let mut candidats: Vec<(f32, i32, i32, u8)> = Vec::new();
     let mut vus = HashSet::new();
     for (&(cx, cy), &mask) in &carte.chunks {
         if !carte.chunk_debloque(cx, cy) {
@@ -447,10 +452,17 @@ pub(crate) fn streamer_chunks(
         if actuel == Some(voulu) {
             continue;
         }
+        candidats.push((d, cx, cy, voulu));
+    }
+    candidats.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for &(_, cx, cy, voulu) in candidats.iter().take(if libre { 1 } else { 0 }) {
+        let (e0, n0) = (cx as f32 * t, cy as f32 * t);
         let path = format!("regions/{region}/chunks/{cx}_{cy}/lod{voulu}.glb");
+        let scene: Handle<bevy::scene::Scene> = assets.load(GltfAssetLabel::Scene(0).from_asset(path));
+        *en_cours = Some(scene.clone());
         let e = commands
             .spawn((crate::monde::Regional, 
-                SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(path))),
+                SceneRoot(scene),
                 Transform::from_xyz(e0, 0.0, -n0),
                 ChunkOsm(cx, cy),
                 LodChunk(voulu),

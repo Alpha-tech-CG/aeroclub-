@@ -1,0 +1,37 @@
+{
+  "region": "kelle",
+  "zones": [
+    {
+      "id": "kelle-ville",
+      "nom": "Kellé",
+      "bbox": [
+        -0.09388,
+        14.46088,
+        -0.03366,
+        14.52908
+      ],
+      "niveau_detail": 3,
+      "terrain": "urbain",
+      "densite_batiments": 0.6,
+      "densite_vegetation": 0.4,
+      "routes_principales": [],
+      "phase": 1
+    },
+    {
+      "id": "kelle-aeroport",
+      "nom": "Aérodrome FCOK",
+      "bbox": [
+        -0.09127,
+        14.48662,
+        -0.05127,
+        14.52662
+      ],
+      "niveau_detail": 3,
+      "terrain": "aeroport",
+      "densite_batiments": 0.1,
+      "densite_vegetation": 0.3,
+      "routes_principales": [],
+      "phase": 1
+    }
+  ]
+}

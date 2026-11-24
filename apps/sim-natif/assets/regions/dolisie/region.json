@@ -1,0 +1,40 @@
+{
+  "id": "dolisie",
+  "nom": "Dolisie",
+  "pays": "République du Congo",
+  "origine": {
+    "latitude": -4.20635,
+    "longitude": 12.6599,
+    "altitude": 321.0,
+    "source": "OurAirports FCPL, altitude Copernicus DEM"
+  },
+  "aeroport_principal": "FCPL",
+  "taille_chunk_m": 3000.0,
+  "niveau_eau_m": 0.0,
+  "licence": "Données géographiques © contributeurs OpenStreetMap, ODbL 1.0",
+  "eau": {
+    "fichier": "eau.bin",
+    "est0": -17880.0,
+    "nord0": -19380.0,
+    "cellule": 60.0,
+    "nx": 666,
+    "ny": 666
+  },
+  "centres_urbains": [
+    {
+      "lat": -4.2005398,
+      "lon": 12.6791573,
+      "rayon": 4500.0,
+      "densite": 0.85,
+      "nom": "Dolisie"
+    }
+  ],
+  "centres_affaires": [],
+  "indicatif_atc": "Dolisie",
+  "nom_terrain": "Ngot Nzoungou",
+  "couleur_eau": [
+    0.22,
+    0.23,
+    0.17
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "id": "ouesso",
+  "nom": "Ouesso",
+  "pays": "République du Congo",
+  "origine": {
+    "latitude": 1.61599,
+    "longitude": 16.0379,
+    "altitude": 351.0,
+    "source": "OurAirports FCOU, altitude Copernicus DEM"
+  },
+  "aeroport_principal": "FCOU",
+  "taille_chunk_m": 3000.0,
+  "niveau_eau_m": 326.7,
+  "licence": "Données géographiques © contributeurs OpenStreetMap, ODbL 1.0",
+  "eau": {
+    "fichier": "eau.bin",
+    "est0": -18540.0,
+    "nord0": -20640.0,
+    "cellule": 60.0,
+    "nx": 666,
+    "ny": 666
+  },
+  "centres_urbains": [
+    {
+      "lat": 1.610396,
+      "lon": 16.0509346,
+      "rayon": 3600.0,
+      "densite": 0.85,
+      "nom": "Ouesso"
+    }
+  ],
+  "centres_affaires": [],
+  "indicatif_atc": "Ouesso",
+  "nom_terrain": "",
+  "couleur_eau": [
+    0.22,
+    0.23,
+    0.17
+  ]
+}

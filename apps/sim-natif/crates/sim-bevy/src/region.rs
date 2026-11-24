@@ -131,6 +131,8 @@ pub(crate) struct Region {
     /// Relief réel (`mnt.bin`, `tools/mnt_region.py`, Copernicus DEM) ; sans
     /// lui, relief procédural autour de l'altitude du terrain.
     pub(crate) mnt: Option<Mnt>,
+    /// Surface locale de l'eau (rivières en pente).
+    pub(crate) surface: Option<SurfaceEau>,
 }
 
 /// Grille d'altitudes (m), rangées du Sud au Nord, en m depuis l'origine.
@@ -222,6 +224,136 @@ impl MntNational {
     }
 }
 
+/// Surface de l'eau par blocs (~1 km) : une rivière descend, un seul niveau par
+/// région noyait les terres plus basses et coupait les vallées. Lue sur le relief
+/// réel aux cellules d'eau ; les blocs sans eau prennent la valeur de l'eau la
+/// plus proche (elle ne sert qu'à l'interpolation : l'eau n'est dessinée que
+/// sur les cellules d'eau).
+pub(crate) struct SurfaceEau {
+    e0: f32,
+    n0: f32,
+    pas: f32,
+    nx: usize,
+    ny: usize,
+    h: Vec<f32>,
+}
+
+/// Cellules de la grille d'eau par bloc de surface.
+const BLOC_EAU: usize = 16;
+
+impl SurfaceEau {
+    fn calculer(eau: &[u8], e0: f32, n0: f32, cell: f32, nx: usize, ny: usize, mnt: Option<&Mnt>) -> Option<Self> {
+        let mnt = mnt?;
+        if nx == 0 || ny == 0 {
+            return None;
+        }
+        let (bx, by) = (nx / BLOC_EAU + 1, ny / BLOC_EAU + 1);
+        let mut par_bloc: Vec<Vec<f32>> = vec![Vec::new(); bx * by];
+        for j in 0..ny {
+            for i in 0..nx {
+                if (eau[j * nx + i] as f32) * 8.0 - 500.0 < 0.0 {
+                    let (e, n) = (e0 + (i as f32 + 0.5) * cell, n0 + (j as f32 + 0.5) * cell);
+                    if let Some(h) = mnt.altitude(n, e) {
+                        par_bloc[(j / BLOC_EAU) * bx + i / BLOC_EAU].push(h.max(0.0));
+                    }
+                }
+            }
+        }
+        let mut h = vec![f32::NAN; bx * by];
+        let mut file = std::collections::VecDeque::new();
+        for (k, v) in par_bloc.iter_mut().enumerate() {
+            if !v.is_empty() {
+                // Bas de la distribution : les rives et la canopée tirent vers le haut.
+                let rang = v.len() * 3 / 10;
+                let (_, x, _) = v.select_nth_unstable_by(rang, |a, b| a.total_cmp(b));
+                h[k] = *x;
+                file.push_back(k);
+            }
+        }
+        if file.is_empty() {
+            return None;
+        }
+        while let Some(k) = file.pop_front() {
+            let (i, j) = (k % bx, k / bx);
+            for (di, dj) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)] {
+                let (a, b) = (i as i32 + di, j as i32 + dj);
+                if a >= 0 && b >= 0 && (a as usize) < bx && (b as usize) < by {
+                    let q = b as usize * bx + a as usize;
+                    if h[q].is_nan() {
+                        h[q] = h[k];
+                        file.push_back(q);
+                    }
+                }
+            }
+        }
+        Some(Self { e0, n0, pas: cell * BLOC_EAU as f32, nx: bx, ny: by, h })
+    }
+
+    /// Altitude de la surface de l'eau (bilinéaire entre les centres des blocs).
+    fn altitude(&self, north: f32, east: f32) -> f32 {
+        let x = ((east - self.e0) / self.pas - 0.5).clamp(0.0, (self.nx - 1) as f32);
+        let y = ((north - self.n0) / self.pas - 0.5).clamp(0.0, (self.ny - 1) as f32);
+        let (i, j) = ((x as usize).min(self.nx.saturating_sub(2)), (y as usize).min(self.ny.saturating_sub(2)));
+        let (fx, fy) = (x - i as f32, y - j as f32);
+        let g = |a: usize, b: usize| self.h[b.min(self.ny - 1) * self.nx + a.min(self.nx - 1)];
+        let a = g(i, j) + (g(i + 1, j) - g(i, j)) * fx;
+        let b = g(i, j + 1) + (g(i + 1, j + 1) - g(i, j + 1)) * fx;
+        a + (b - a) * fy
+    }
+}
+
+/// Maillage de l'eau de la région active : uniquement sur les vraies surfaces
+/// d'eau (mailles de 120 m regroupées par rangée), à leur altitude locale.
+pub(crate) fn maillage_eau() -> Option<Mesh> {
+    let r = r();
+    if r.nx < 2 {
+        return None;
+    }
+    let pas_cellules = 2;
+    let c = r.cell * pas_cellules as f32;
+    let (mx, my) = (r.nx / pas_cellules, r.ny / pas_cellules);
+    let eau_ici = |i: usize, j: usize| -> bool {
+        (0..pas_cellules).any(|dj| (0..pas_cellules).any(|di| (r.eau[(j * pas_cellules + dj) * r.nx + i * pas_cellules + di] as f32) * 8.0 - 500.0 < 40.0))
+    };
+    let (mut pos, mut nor, mut uv, mut idx): (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for j in 0..my {
+        let n0 = r.n0 + j as f32 * c;
+        let mut i = 0;
+        while i < mx {
+            if !eau_ici(i, j) {
+                i += 1;
+                continue;
+            }
+            let debut = i;
+            let e_debut = r.e0 + debut as f32 * c;
+            let h_debut = niveau_eau_en(n0, e_debut);
+            i += 1;
+            // Une rangée plate (mer, lac) tient en un seul long quadrilatère.
+            while i < mx && eau_ici(i, j) && (i - debut < 8 || (niveau_eau_en(n0, r.e0 + i as f32 * c) - h_debut).abs() < 0.05) {
+                i += 1;
+            }
+            let (e0, e1, n1) = (e_debut, r.e0 + i as f32 * c, n0 + c);
+            let k = pos.len() as u32;
+            for (e, n) in [(e0, n0), (e1, n0), (e1, n1), (e0, n1)] {
+                pos.push([e, niveau_eau_en(n, e), -n]);
+                nor.push([0.0, 1.0, 0.0]);
+                uv.push([e / 100.0, n / 100.0]);
+            }
+            idx.extend_from_slice(&[k, k + 1, k + 2, k, k + 2, k + 3]);
+        }
+    }
+    if idx.is_empty() {
+        return None;
+    }
+    Some(
+        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nor)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+            .with_inserted_indices(Indices::U32(idx)),
+    )
+}
+
 /// Relief national, lu une fois (None si le fichier n'est pas installé).
 pub(crate) fn mnt_national() -> Option<&'static MntNational> {
     static M: std::sync::OnceLock<Option<MntNational>> = std::sync::OnceLock::new();
@@ -248,13 +380,29 @@ pub(crate) fn dans_region(north: f32, east: f32) -> bool {
     east >= e[0] && east <= e[1] && north >= n[0] && north <= n[1]
 }
 
-/// Niveau de l'eau au point : celui de la région (fleuve, mer) dans sa grille,
-/// la mer (0 m) au-delà.
+/// Altitude de la surface de l'eau au point : locale dans la grille de la région
+/// (une rivière descend), la mer (0 m) au-delà.
 pub(crate) fn niveau_eau_en(north: f32, east: f32) -> f32 {
-    if dans_region(north, east) { niveau_eau() } else { 0.0 }
+    if !dans_region(north, east) {
+        return 0.0;
+    }
+    match &r().surface {
+        Some(s) => s.altitude(north, east),
+        None => niveau_eau(),
+    }
+}
+
+/// Le point est-il sur une surface d'eau (grille de la région, ou mer au-delà) ?
+pub(crate) fn sur_eau(north: f32, east: f32) -> bool {
+    !dans_region(north, east) || shore_distance(north, east) < 0.0
 }
 
 impl Region {
+    /// Étendue de la grille détaillée (est0, nord0, est1, nord1) en m.
+    pub(crate) fn etendue(&self) -> (f32, f32, f32, f32) {
+        (self.e0, self.n0, self.e0 + self.cell * self.nx as f32, self.n0 + self.cell * self.ny as f32)
+    }
+
     /// « Brazzaville Tour ».
     pub(crate) fn nom_tour(&'static self) -> &'static str {
         &self.tour
@@ -304,16 +452,22 @@ fn construire(j: RegionJson, eau_octets: Option<Vec<u8>>, aerodrome: crate::aero
             aerodrome
                 .pistes
                 .iter()
-                .filter_map(|p| crate::aerodrome::PisteRegion::depuis_axe(&p.axe, p.largeur))
+                .filter_map(|p| {
+                    let mut x = crate::aerodrome::PisteRegion::depuis_axe(&p.axe, p.largeur)?;
+                    x.numeros = crate::aerodrome::lire_numeros(&p.reference);
+                    Some(x)
+                })
                 .max_by(|a, b| a.longueur.total_cmp(&b.longueur))
         })
         .unwrap_or_else(|| {
             warn!("région {} : aucune piste connue, piste N-S de 2 000 m à l'origine", j.id);
-            crate::aerodrome::PisteRegion { cap_deg: 0.0, longueur: 2000.0, largeur: 30.0, centre_n: 0.0, centre_e: 0.0 }
+            crate::aerodrome::PisteRegion { cap_deg: 0.0, longueur: 2000.0, largeur: 30.0, centre_n: 0.0, centre_e: 0.0, numeros: None }
         });
     let atc = if j.indicatif_atc.is_empty() { j.nom.clone() } else { j.indicatif_atc.clone() };
     let disposition = j.disposition.clone().unwrap_or_else(|| crate::aerodrome::Disposition::deduite(&piste, &aerodrome));
+    let surface = SurfaceEau::calculer(&eau, e0, n0, cell, nx, ny, mnt.as_ref());
     Region {
+        surface,
         mnt,
         disposition,
         piste,
@@ -401,6 +555,25 @@ pub(crate) fn region(id: &str) -> Option<&'static Region> {
     Some(r)
 }
 
+thread_local! {
+    /// Région vue par CE fil de calcul (préparation de la ville suivante).
+    static REGION_DU_FIL: std::cell::Cell<*const Region> = const { std::cell::Cell::new(std::ptr::null()) };
+}
+
+/// Exécute `f` comme si `region` était active, pour ce fil seulement : le reste
+/// du jeu continue de voir la région en cours.
+pub(crate) fn avec_region<T>(region: &'static Region, f: impl FnOnce() -> T) -> T {
+    let avant = REGION_DU_FIL.with(|c| c.replace(region as *const Region));
+    let sortie = f();
+    REGION_DU_FIL.with(|c| c.set(avant));
+    sortie
+}
+
+/// Région déjà lue (sans rien lire sur le disque) : pour le fil principal.
+pub(crate) fn region_chargee(id: &str) -> Option<&'static Region> {
+    CHARGEES.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|r| r.id == id).copied()
+}
+
 /// Rend `id` active : le repère du jeu part de son origine. Faux si la région
 /// est introuvable (la région active ne change pas).
 pub(crate) fn activer(id: &str) -> bool {
@@ -416,6 +589,11 @@ pub(crate) fn activer(id: &str) -> bool {
 /// Région active (Brazzaville tant qu'aucune autre n'a été activée ;
 /// `ACADEMIE_REGION=<id>` choisit celle du démarrage).
 pub(crate) fn r() -> &'static Region {
+    let force = REGION_DU_FIL.with(|c| c.get());
+    if !force.is_null() {
+        // SAFETY : posé par `avec_region` depuis une région `Box::leak`.
+        return unsafe { &*force };
+    }
     let p = ACTIVE.load(Ordering::Acquire);
     if !p.is_null() {
         // SAFETY : les régions sont `Box::leak` (jamais libérées).
@@ -568,10 +746,19 @@ pub(crate) fn shore_distance(north: f32, east: f32) -> f32 {
 /// sous la surface dans l'eau.
 pub(crate) fn avec_rivage(naturel: f32, north: f32, east: f32) -> f32 {
     let s = shore_distance(north, east);
-    let eau = niveau_eau();
+    if s >= 60.0 {
+        // Loin de l'eau : le vrai relief, vallées basses comprises.
+        return naturel;
+    }
+    let eau = niveau_eau_en(north, east);
     if s >= 0.0 {
+        // Berge juste au-dessus de l'eau, raccordée au relief sur 60 m.
         let berge = eau + 1.0;
-        naturel.max(berge - (berge - eau) * smoothstep(0.0, 60.0, s) + 0.0).max(eau + 0.3)
+        if naturel >= berge {
+            naturel
+        } else {
+            berge + (naturel - berge) * smoothstep(0.0, 60.0, s)
+        }
     } else {
         (eau - 2.0 - (-s).min(400.0) * 0.02).min(naturel)
     }
@@ -738,10 +925,17 @@ fn tuile_ville(tx: i32, ty: i32) -> Option<(Mesh, usize)> {
 pub(crate) struct VilleEnAttente {
     tuiles: Vec<(i32, i32)>,
     mat: Handle<StandardMaterial>,
+    /// Tuiles en calcul dans des fils à part.
+    taches: Vec<bevy::tasks::Task<(i32, i32, Option<Mesh>)>>,
 }
 
 fn poser_tuile_ville(commands: &mut Commands, meshes: &mut Assets<Mesh>, mat: &Handle<StandardMaterial>, tx: i32, ty: i32) -> usize {
     let Some((m, n)) = tuile_ville(tx, ty) else { return 0 };
+    poser_maillage_ville(commands, meshes, mat, tx, ty, m);
+    n
+}
+
+fn poser_maillage_ville(commands: &mut Commands, meshes: &mut Assets<Mesh>, mat: &Handle<StandardMaterial>, tx: i32, ty: i32, m: Mesh) {
     commands.spawn((
         crate::monde::Regional,
         Mesh3d(meshes.add(m)),
@@ -750,17 +944,52 @@ fn poser_tuile_ville(commands: &mut Commands, meshes: &mut Assets<Mesh>, mat: &H
         TuileProcedurale(tx, ty),
         Name::new("Ville procédurale"),
     ));
-    n
 }
 
 /// Construit quelques tuiles de ville procédurale en attente par image.
 pub(crate) fn construire_ville_progressive(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, file: Option<ResMut<VilleEnAttente>>) {
+    use bevy::tasks::{block_on, futures_lite::future, AsyncComputeTaskPool};
     let Some(mut file) = file else { return };
-    for _ in 0..6 {
-        let Some((tx, ty)) = file.tuiles.pop() else { return };
-        let mat = file.mat.clone();
-        poser_tuile_ville(&mut commands, &mut meshes, &mat, tx, ty);
+    let f = &mut *file;
+    let mat = f.mat.clone();
+    let mut poses = 0;
+    f.taches.retain_mut(|t| {
+        if poses >= 3 {
+            return true;
+        }
+        let Some((tx, ty, m)) = block_on(future::poll_once(t)) else { return true };
+        if let Some(m) = m {
+            poser_maillage_ville(&mut commands, &mut meshes, &mat, tx, ty, m);
+            poses += 1;
+        }
+        false
+    });
+    let region = r();
+    while f.taches.len() < 6 {
+        let Some((tx, ty)) = f.tuiles.pop() else { break };
+        f.taches.push(AsyncComputeTaskPool::get().spawn(async move { (tx, ty, avec_region(region, || tuile_ville(tx, ty)).map(|x| x.0)) }));
     }
+}
+
+/// Plans d'eau préparés pendant l'approche d'une ville.
+static EAUX_PRETES: Mutex<Vec<(String, Option<Mesh>)>> = Mutex::new(Vec::new());
+
+/// Prépare le maillage d'eau de `region` (fil à part).
+pub(crate) fn precharger_eau(region: &'static Region) {
+    let m = avec_region(region, maillage_eau);
+    EAUX_PRETES.lock().unwrap_or_else(|e| e.into_inner()).push((region.id.clone(), m));
+}
+
+/// Maillage d'eau de la région active, préparé si possible.
+fn eau_de_la_region() -> Option<Mesh> {
+    let id = &r().id;
+    let pret = {
+        let mut l = EAUX_PRETES.lock().unwrap_or_else(|e| e.into_inner());
+        let x = l.iter().position(|(i, _)| i == id).map(|k| l.swap_remove(k).1);
+        l.clear();
+        x
+    };
+    pret.unwrap_or_else(maillage_eau)
 }
 
 /// Construit la ville procédurale de la région (pavés regroupés par tuile) :
@@ -772,6 +1001,8 @@ pub(crate) fn setup_region(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut eaux: ResMut<Assets<crate::eau::MatEau>>,
+    generation: Res<crate::monde::Generation>,
+    prebati: Res<crate::monde::Prebati>,
 ) {
     let city_mat = materials.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.85, ..default() });
     let (tx0, tx1) = ((region_e()[0] / TILE).floor() as i32, (region_e()[1] / TILE).ceil() as i32);
@@ -788,9 +1019,10 @@ pub(crate) fn setup_region(
         }
     }
     file.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let mut attente = VilleEnAttente { tuiles: Vec::new(), mat: city_mat.clone() };
+    let mut attente = VilleEnAttente { tuiles: Vec::new(), mat: city_mat.clone(), taches: Vec::new() };
     for (d, tx, ty) in file {
-        if d < 6_000.0 {
+        // En vol (bascule), seul le tout proche est construit d'un bloc.
+        if d < if generation.0 > 0 { 1_500.0 } else { 6_000.0 } {
             count += poser_tuile_ville(&mut commands, &mut meshes, &city_mat, tx, ty);
         } else {
             attente.tuiles.push((tx, ty));
@@ -804,14 +1036,12 @@ pub(crate) fn setup_region(
     // Fleuve et Pool Malebo : un grand plan d'eau au niveau du fleuve ; le
     // relief le recouvre partout ailleurs.
     // Eau animée (vagues qui suivent le vent) : voir `eau.rs`.
-    let water = eaux.add(crate::eau::materiau_eau());
-    let (cx, cz) = ((region_e()[0] + region_e()[1]) / 2.0, -(region_n()[0] + region_n()[1]) / 2.0);
-    commands.spawn((
-        Mesh3d(meshes.add(Plane3d::default().mesh().size(region_e()[1] - region_e()[0], region_n()[1] - region_n()[0]))),
-        MeshMaterial3d(water),
-        Transform::from_xyz(cx, niveau_eau(), cz),
-        NotShadowCaster,
-    ));
+    // Ville préparée à l'avance (`villes.rs`) : son eau est déjà là.
+    let deja = generation.0 > 0 && prebati.0.as_deref() == Some(r().id.as_str());
+    if let Some(m) = (!deja).then(eau_de_la_region).flatten() {
+        let water = eaux.add(crate::eau::materiau_eau());
+        commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(water), Transform::default(), NotShadowCaster, Name::new("Eau")));
+    }
 }
 
 /// Teinte du sol selon la région : sol urbain (latérite, toits, cours), berges vertes.
@@ -869,8 +1099,8 @@ mod tests {
         // Au milieu du fleuve : le lit est sous l'eau, mais la physique pose
         // l'avion à la surface.
         let (n, e) = geo_to_local(-4.31, 15.42);
-        assert!(terrain_height(n, e) < niveau_eau());
-        assert_eq!(crate::world::ground_height(n, e), niveau_eau());
+        assert!(terrain_height(n, e) < niveau_eau_en(n, e));
+        assert_eq!(crate::world::ground_height(n, e), niveau_eau_en(n, e));
         // À FCBB, la piste reste à l'élévation du terrain.
         assert_eq!(crate::world::ground_height(0.0, 0.0), crate::world::field_elev());
     }
@@ -910,6 +1140,28 @@ mod tests {
         };
         assert!(g(0.0, -15_000.0) < 0.0 && g(0.0, 3_000.0) > 0.0);
         assert_eq!(region(REGION_DEFAUT).unwrap().nom_tour(), "Brazzaville Tour");
+    }
+
+    #[test]
+    fn une_riviere_descend_et_ne_noie_pas_la_vallee() {
+        // Nkayi : l'eau de la Niari n'est pas à une seule altitude.
+        let k = region("nkayi").expect("nkayi");
+        let s = k.surface.as_ref().expect("surface");
+        let (bas, haut) = s.h.iter().fold((f32::MAX, f32::MIN), |(a, b), x| (a.min(*x), b.max(*x)));
+        assert!(haut - bas > 3.0, "{bas}…{haut}");
+        // Pointe-Noire : la mer reste au niveau 0.
+        let p = region("pointe-noire").unwrap().surface.as_ref().expect("surface");
+        assert!(p.altitude(0.0, -15_000.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn numeros_officiels_de_piste() {
+        use crate::aerodrome::lire_numeros;
+        assert_eq!(lire_numeros("32/14"), Some(["14".to_string(), "32".to_string()]));
+        assert_eq!(lire_numeros("05/23"), Some(["05".to_string(), "23".to_string()]));
+        assert_eq!(lire_numeros("35-170"), None);
+        assert_eq!(lire_numeros("14/30"), None);
+        assert_eq!(region("dolisie").and_then(|d| d.piste.numeros.clone()), Some(["14".to_string(), "32".to_string()]));
     }
 
     #[test]

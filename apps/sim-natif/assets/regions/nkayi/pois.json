@@ -1,0 +1,33 @@
+{
+  "region": "nkayi",
+  "pois": [
+    {
+      "id": "aerodrome-fcby",
+      "nom": "Yokangassi Aéroport (FCBY)",
+      "type": "aeroport",
+      "latitude": -4.22308,
+      "longitude": 13.28635,
+      "altitude": null,
+      "description": "Aérodrome de Nkayi.",
+      "importance": 5,
+      "modele": null,
+      "zone": "nkayi-aeroport",
+      "interactif": true,
+      "source": "OurAirports FCBY"
+    },
+    {
+      "id": "centre-nkayi",
+      "nom": "Nkayi centre",
+      "type": "centre_ville",
+      "latitude": -4.1840962,
+      "longitude": 13.2883675,
+      "altitude": null,
+      "description": "Centre de Nkayi.",
+      "importance": 4,
+      "modele": null,
+      "zone": "nkayi-ville",
+      "interactif": true,
+      "source": "osm:place"
+    }
+  ]
+}

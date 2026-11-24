@@ -1,0 +1,37 @@
+{
+  "region": "gamboma",
+  "zones": [
+    {
+      "id": "gamboma-ville",
+      "nom": "Gamboma",
+      "bbox": [
+        -1.89816,
+        15.85103,
+        -1.80679,
+        15.90771
+      ],
+      "niveau_detail": 3,
+      "terrain": "urbain",
+      "densite_batiments": 0.6,
+      "densite_vegetation": 0.4,
+      "routes_principales": [],
+      "phase": 1
+    },
+    {
+      "id": "gamboma-aeroport",
+      "nom": "Aérodrome FCOG",
+      "bbox": [
+        -1.8494,
+        15.86524,
+        -1.8094,
+        15.90524
+      ],
+      "niveau_detail": 3,
+      "terrain": "aeroport",
+      "densite_batiments": 0.1,
+      "densite_vegetation": 0.3,
+      "routes_principales": [],
+      "phase": 1
+    }
+  ]
+}

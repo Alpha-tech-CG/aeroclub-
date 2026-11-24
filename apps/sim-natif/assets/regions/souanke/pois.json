@@ -1,0 +1,33 @@
+{
+  "region": "souanke",
+  "pois": [
+    {
+      "id": "aerodrome-fcos",
+      "nom": "Souanke Aéroport (FCOS)",
+      "type": "aeroport",
+      "latitude": 1.99833,
+      "longitude": 14.17422,
+      "altitude": null,
+      "description": "Aérodrome de Souanké.",
+      "importance": 5,
+      "modele": null,
+      "zone": "souanke-aeroport",
+      "interactif": true,
+      "source": "OurAirports FCOS"
+    },
+    {
+      "id": "centre-souanke",
+      "nom": "Souanké centre",
+      "type": "centre_ville",
+      "latitude": 2.0609428,
+      "longitude": 14.1323859,
+      "altitude": null,
+      "description": "Centre de Souanké.",
+      "importance": 4,
+      "modele": null,
+      "zone": "souanke-ville",
+      "interactif": true,
+      "source": "osm:place"
+    }
+  ]
+}

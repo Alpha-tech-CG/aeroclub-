@@ -67,6 +67,21 @@ pub(crate) struct PisteRegion {
     pub(crate) largeur: f32,
     pub(crate) centre_n: f32,
     pub(crate) centre_e: f32,
+    /// Numéros officiels (« 14 », « 32 »), le plus petit d'abord.
+    #[serde(default)]
+    pub(crate) numeros: Option<[String; 2]>,
+}
+
+/// « 14/32 » → ["14", "32"], le plus petit d'abord ; None si ce n'est pas une
+/// désignation de piste à deux chiffres.
+pub(crate) fn lire_numeros(r: &str) -> Option<[String; 2]> {
+    let (a, b) = r.split_once('/')?;
+    let (x, y): (u8, u8) = (a.trim().parse().ok()?, b.trim().parse().ok()?);
+    if !(1..=36).contains(&x) || !(1..=36).contains(&y) || x.abs_diff(y) != 18 {
+        return None;
+    }
+    let (x, y) = (x.min(y), x.max(y));
+    Some([format!("{x:02}"), format!("{y:02}")])
 }
 
 impl PisteRegion {
@@ -83,7 +98,7 @@ impl PisteRegion {
         if cap >= 180.0 {
             cap -= 180.0;
         }
-        Some(Self { cap_deg: cap, longueur, largeur, centre_n: (a[1] + b[1]) / 2.0, centre_e: (a[0] + b[0]) / 2.0 })
+        Some(Self { cap_deg: cap, longueur, largeur, centre_n: (a[1] + b[1]) / 2.0, centre_e: (a[0] + b[0]) / 2.0, numeros: None })
     }
 }
 
@@ -157,6 +172,10 @@ pub(crate) enum Piste {
 impl Piste {
     /// Numéro de la piste (QFU arrondi à la dizaine : « 05 », « 23 », « 17 »…).
     pub(crate) fn numero(self) -> &'static str {
+        // Le numéro officiel suit le cap MAGNÉTIQUE : on le préfère au cap vrai.
+        if let Some(n) = &crate::region::r().piste.numeros {
+            return if self == Piste::P05 { &n[0] } else { &n[1] };
+        }
         qfu(self.cap())
     }
     /// +1 pour la 05, −1 pour la 23 (retournement du repère piste).
@@ -537,18 +556,42 @@ fn chiffres(p: Piste) -> [u8; 2] {
     [n[0] - b'0', n[1] - b'0']
 }
 
+/// Segments allumés d'un chiffre (afficheur à 7 segments : a haut, b haut
+/// droit, c bas droit, d bas, e bas gauche, f haut gauche, g milieu).
+fn segments_chiffre(d: u8) -> &'static [char] {
+    match d {
+        0 => &['a', 'b', 'c', 'd', 'e', 'f'],
+        1 => &['b', 'c'],
+        2 => &['a', 'b', 'g', 'e', 'd'],
+        3 => &['a', 'b', 'g', 'c', 'd'],
+        4 => &['f', 'g', 'b', 'c'],
+        5 => &['a', 'f', 'g', 'c', 'd'],
+        6 => &['a', 'f', 'g', 'e', 'c', 'd'],
+        7 => &['a', 'b', 'c'],
+        9 => &['a', 'b', 'c', 'd', 'f', 'g'],
+        _ => &['a', 'b', 'c', 'd', 'e', 'f', 'g'],
+    }
+}
+
+#[test]
+fn les_dix_chiffres_de_piste_sont_distincts() {
+    let mut vus: Vec<Vec<char>> = (0..10u8)
+        .map(|d| {
+            let mut s = segments_chiffre(d).to_vec();
+            s.sort();
+            s
+        })
+        .collect();
+    vus.sort();
+    vus.dedup();
+    assert_eq!(vus.len(), 10);
+}
+
 fn digit(q: &mut Quads, end: End, d: u8, cx: f32, z0: f32, y: f32) {
     const H: f32 = 9.0;
     const W: f32 = 3.6;
     const T: f32 = 0.8;
-    let segs: &[char] = match d {
-        0 => &['a', 'b', 'c', 'd', 'e', 'f'],
-        2 => &['a', 'b', 'g', 'e', 'd'],
-        3 => &['a', 'b', 'g', 'c', 'd'],
-        5 => &['a', 'f', 'g', 'c', 'd'],
-        _ => &['a', 'b', 'c', 'd', 'e', 'f', 'g'],
-    };
-    for s in segs {
+    for s in segments_chiffre(d) {
         let (x, z, w, l) = match s {
             'a' => (0.0, H - T / 2.0, W, T),
             'g' => (0.0, H / 2.0, W, T),
@@ -811,6 +854,8 @@ pub(crate) struct Aire {
 
 #[derive(serde::Deserialize, Default)]
 pub(crate) struct PisteOsm {
+    #[serde(default, rename = "ref")]
+    pub(crate) reference: String,
     pub(crate) largeur: f32,
     pub(crate) axe: Vec<[f32; 2]>,
 }

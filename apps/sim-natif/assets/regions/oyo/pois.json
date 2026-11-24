@@ -1,0 +1,61 @@
+{
+  "region": "oyo",
+  "pois": [
+    {
+      "id": "aerodrome-fcod",
+      "nom": "Oyo Ollombo Aéroport (FCOD)",
+      "type": "aeroport",
+      "latitude": -1.22667,
+      "longitude": 15.91,
+      "altitude": null,
+      "description": "Aérodrome de Oyo.",
+      "importance": 5,
+      "modele": null,
+      "zone": "oyo-aeroport",
+      "interactif": true,
+      "source": "OurAirports FCOD"
+    },
+    {
+      "id": "centre-oyo",
+      "nom": "Oyo centre",
+      "type": "centre_ville",
+      "latitude": -1.1603788,
+      "longitude": 15.9735205,
+      "altitude": null,
+      "description": "Centre de Oyo.",
+      "importance": 4,
+      "modele": null,
+      "zone": "oyo-ville",
+      "interactif": true,
+      "source": "osm:place"
+    },
+    {
+      "id": "monument-oyo-315125423",
+      "nom": "Mairie",
+      "type": "monument",
+      "latitude": -1.1619902076923077,
+      "longitude": 15.972351392307692,
+      "altitude": null,
+      "description": "Mairie",
+      "importance": 3,
+      "modele": null,
+      "zone": "oyo-ville",
+      "interactif": true,
+      "source": "osm:way/315125423"
+    },
+    {
+      "id": "stade-oyo-695586320",
+      "nom": "Complexe Omnisports d’Oyo",
+      "type": "stade",
+      "latitude": -1.1374456199999998,
+      "longitude": 15.965848399999999,
+      "altitude": null,
+      "description": "Complexe Omnisports d’Oyo",
+      "importance": 3,
+      "modele": null,
+      "zone": "oyo-ville",
+      "interactif": true,
+      "source": "osm:way/695586320"
+    }
+  ]
+}

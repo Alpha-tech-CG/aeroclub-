@@ -1,0 +1,40 @@
+{
+  "id": "zanaga",
+  "nom": "Zanaga",
+  "pays": "République du Congo",
+  "origine": {
+    "latitude": -2.84665,
+    "longitude": 13.82115,
+    "altitude": 573.0,
+    "source": "OurAirports FCBZ, altitude Copernicus DEM"
+  },
+  "aeroport_principal": "FCBZ",
+  "taille_chunk_m": 3000.0,
+  "niveau_eau_m": 0.0,
+  "licence": "Données géographiques © contributeurs OpenStreetMap, ODbL 1.0",
+  "eau": {
+    "fichier": "eau.bin",
+    "est0": -19740.0,
+    "nord0": -20400.0,
+    "cellule": 60.0,
+    "nx": 666,
+    "ny": 666
+  },
+  "centres_urbains": [
+    {
+      "lat": -2.8501462,
+      "lon": 13.8234428,
+      "rayon": 2700.0,
+      "densite": 0.85,
+      "nom": "Zanaga"
+    }
+  ],
+  "centres_affaires": [],
+  "indicatif_atc": "Zanaga",
+  "nom_terrain": "",
+  "couleur_eau": [
+    0.22,
+    0.23,
+    0.17
+  ]
+}

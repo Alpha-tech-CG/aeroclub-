@@ -1,0 +1,12 @@
+{
+ "region": "impfondo",
+ "source": "OpenStreetMap (ODbL)",
+ "marches": [
+  {
+   "nom": "Marché",
+   "est": 1596.2,
+   "nord": 3772.1,
+   "rayon": 63.4
+  }
+ ]
+}

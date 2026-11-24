@@ -1,0 +1,18 @@
+{
+  "scenes": [
+    "S2A_33MVT_20180610_2_L2A"
+  ],
+  "annee": "2018",
+  "pas_m": 12.0,
+  "etendue_m": {
+    "est": [
+      -20280.0,
+      19680.0
+    ],
+    "nord": [
+      -21540.0,
+      18420.0
+    ]
+  },
+  "mention": "Contains modified Copernicus Sentinel data 2018"
+}

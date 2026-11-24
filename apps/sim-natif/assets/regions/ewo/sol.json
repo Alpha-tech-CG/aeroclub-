@@ -1,0 +1,19 @@
+{
+  "scenes": [
+    "S2B_33MVV_20240802_0_L2A",
+    "S2B_33MVU_20240802_0_L2A"
+  ],
+  "annee": "2024",
+  "pas_m": 12.0,
+  "etendue_m": {
+    "est": [
+      -18840.0,
+      21120.0
+    ],
+    "nord": [
+      -19260.0,
+      20700.0
+    ]
+  },
+  "mention": "Contains modified Copernicus Sentinel data 2024"
+}

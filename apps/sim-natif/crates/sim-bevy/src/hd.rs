@@ -26,7 +26,6 @@ use bevy::tasks::{block_on, futures_lite::future, AsyncComputeTaskPool, Task};
 
 use crate::camera::ChaseCam;
 use crate::carte::{Carte, ChunkOsm};
-use crate::region::niveau_eau;
 use crate::world::{terrain_height, terrain_mesh_height};
 
 /// Distance (m) jusqu'à laquelle un chunk reçoit son imagerie HD.
@@ -138,9 +137,10 @@ fn maillage_rect(e0: f32, n0: f32, t: f32, pas: f32, marge: f32, dessus: f32) ->
     for j in 0..=n {
         for i in 0..=n {
             let (e, no) = (e0 + i as f32 * pas, n0 + j as f32 * pas);
-            // Au-dessus du fleuve aussi : l'image montre la vraie eau et les berges.
+            // Sur le lit du fleuve, la photo passe SOUS le plan d'eau animé (sinon
+            // ses pixels sombres recouvrent le fleuve).
             // Sur le maillage AFFICHÉ du relief (+0,6 m) : ne le traverse jamais.
-            let h = terrain_mesh_height(no, e).max(niveau_eau());
+            let h = terrain_mesh_height(no, e);
             // Sur l'aérodrome, la photo est plaquée presque au sol (+12/14 cm).
             let sur_aerodrome = crate::aerodrome::airfield_distance(no, e) <= 0.0;
             let d = match (sur_aerodrome, dessus > 0.65) {

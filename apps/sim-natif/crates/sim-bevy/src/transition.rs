@@ -68,6 +68,9 @@ fn surveiller(
     mut bascule: ResMut<crate::monde::BasculeDemandee>,
     mut minuteur: Local<f32>,
     mut prechargees: Local<Vec<String>>,
+    sols: Res<crate::sol_envoi::SolsGpu>,
+    villes: Res<crate::villes::Villes>,
+    mut attente: Local<u32>,
 ) {
     if bascule.0.is_some() || std::env::var("ACADEMIE_SANS").unwrap_or_default().split(',').any(|x| x == "transition") {
         return;
@@ -87,6 +90,18 @@ fn surveiller(
         }
     }
     let Some((id, nom)) = region_suivante(p.x, p.y) else { return };
+    // On attend que le sol de la ville soit sur la carte graphique (8 s au plus).
+    if !prechargees.contains(&id) {
+        prechargees.push(id.clone());
+        crate::monde::precharger(id.clone());
+    }
+    // …et que la ville préparée à l'avance soit finie (15 s au plus).
+    if (!sols.pret(&id) || villes.en_preparation(&id)) && *attente < 15 {
+        *attente += 1;
+        return;
+    }
+    *attente = 0;
+    prechargees.clear();
     info!("transition : {} → {id}", crate::region::r().id);
     annonce.dire(format!("Vous entrez dans la région de {nom}"));
     // Reconstruction à chaud au prochain passage de `monde::basculer`.
@@ -110,8 +125,9 @@ mod tests {
         // À 300 km à l'ouest (près de Pointe-Noire) : Pointe-Noire.
         let (n, e) = crate::region::geo_to_local(-4.75, 12.2);
         assert_eq!(region_suivante(n, e).map(|x| x.0), Some("pointe-noire".to_string()));
-        // À 100 km à l'ouest : encore Brazzaville.
-        let (n, e) = crate::region::geo_to_local(-4.4, 14.35);
+        // Hors de la zone détaillée mais encore plus près de Maya-Maya que de toute
+        // autre ville (les villes installées peuvent s'ajouter) : pas de bascule.
+        let (n, e) = crate::region::geo_to_local(-4.25, 14.95);
         assert_eq!(region_suivante(n, e), None);
     }
 }

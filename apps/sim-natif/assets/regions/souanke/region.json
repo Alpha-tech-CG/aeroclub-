@@ -1,0 +1,40 @@
+{
+  "id": "souanke",
+  "nom": "Souanké",
+  "pays": "République du Congo",
+  "origine": {
+    "latitude": 1.99833,
+    "longitude": 14.17422,
+    "altitude": 550.0,
+    "source": "OurAirports FCOS, altitude Copernicus DEM"
+  },
+  "aeroport_principal": "FCOS",
+  "taille_chunk_m": 3000.0,
+  "niveau_eau_m": 0.0,
+  "licence": "Données géographiques © contributeurs OpenStreetMap, ODbL 1.0",
+  "eau": {
+    "fichier": "eau.bin",
+    "est0": -23760.0,
+    "nord0": -17520.0,
+    "cellule": 60.0,
+    "nx": 707,
+    "ny": 707
+  },
+  "centres_urbains": [
+    {
+      "lat": 2.0609428,
+      "lon": 14.1323859,
+      "rayon": 2700.0,
+      "densite": 0.85,
+      "nom": "Souanké"
+    }
+  ],
+  "centres_affaires": [],
+  "indicatif_atc": "Souanké",
+  "nom_terrain": "Souanke",
+  "couleur_eau": [
+    0.22,
+    0.23,
+    0.17
+  ]
+}

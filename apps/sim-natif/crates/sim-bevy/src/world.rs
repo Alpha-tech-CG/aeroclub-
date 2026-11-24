@@ -89,7 +89,14 @@ pub(crate) fn export_relief(path: &str) -> std::io::Result<()> {
 /// Sol pour la physique : le relief, ou la surface du fleuve (amerrissage)
 /// là où il est plus bas que l'eau.
 pub(crate) fn ground_height(north: f32, east: f32) -> f32 {
-    terrain_height(north, east).max(crate::region::niveau_eau_en(north, east))
+    // La surface de l'eau ne porte l'avion que là où il y a de l'eau : une vallée
+    // plus basse que la rivière voisine reste une vallée.
+    let sol = terrain_height(north, east);
+    if crate::region::sur_eau(north, east) {
+        sol.max(crate::region::niveau_eau_en(north, east))
+    } else {
+        sol
+    }
 }
 
 pub(crate) fn terrain_color(elev: f32) -> [f32; 4] {
@@ -157,20 +164,21 @@ pub(crate) fn build_terrain_tile(satellite: bool, i0: usize, j0: usize, nx: usiz
             let north = region_n()[0] + (j0 + j) as f32 * CELL;
             let elev = terrain_height(north, east);
             positions.push([east, elev, -north]); // z Bevy = Sud
-            colors.push(if satellite {
-                [1.0, 1.0, 1.0, 1.0]
-            } else {
-                ground_tint(north, east, terrain_color(elev - field_elev()))
-            });
             // Image satellite : Nord en haut (v = 0 au bord nord).
             uvs.push([(east - region_e()[0]) / w, (region_n()[1] - north) / h]);
             uvs_tuile.push([east / GRASS_TILE_M, north / GRASS_TILE_M]);
             // Normale par gradient du relief (différences finies).
-            let d = 2.0;
+            // (à l'échelle de la maille : un relief réel à 90 m donnait des facettes).
+            let d = CELL / 2.0;
             let dh_de = (terrain_height(north, east + d) - terrain_height(north, east - d)) / (2.0 * d);
             let dh_dn = (terrain_height(north + d, east) - terrain_height(north - d, east)) / (2.0 * d);
             let n = Vec3::new(-dh_de, 1.0, dh_dn).normalize();
             normals.push([n.x, n.y, n.z]);
+            // Estompage léger : l'image satellite garde ses couleurs, les
+            // collines, plateaux et vallées ressortent.
+            let k = estompage(n);
+            let c = if satellite { [1.0, 1.0, 1.0, 1.0] } else { ground_tint(north, east, terrain_color(elev - field_elev())) };
+            colors.push([c[0] * k, c[1] * k, c[2] * k, 1.0]);
         }
     }
 
@@ -235,19 +243,35 @@ pub(crate) fn setup_world(mut commands: Commands) {
     ));
 }
 
+/// Estompage cartographique (lumière conventionnelle du nord-ouest) : 1 sur le
+/// plat, plus clair face à la lumière, plus sombre à l'opposé. Rend le relief
+/// lisible à toute heure, sans en changer l'altitude.
+pub(crate) fn estompage(normale: Vec3) -> f32 {
+    // Repère Bevy : x = est, z = sud.
+    let l = Vec3::new(-0.55, 0.72, -0.42).normalize();
+    (1.0 + (normale.dot(l) - l.y) * 1.5).clamp(0.62, 1.25)
+}
+
 /// Tuiles de relief encore à construire (les plus proches de l'avion en fin de liste).
 #[derive(Resource, Default)]
 pub(crate) struct ReliefEnAttente {
     tuiles: Vec<(usize, usize, usize, usize)>,
     mat: Option<Handle<crate::sol_detail::MatSol>>,
     satellite: bool,
+    /// Tuiles en calcul dans des fils à part.
+    taches: Vec<bevy::tasks::Task<Mesh>>,
 }
 
 fn tuile_relief(meshes: &mut Assets<Mesh>, r: &ReliefEnAttente, i0: usize, j0: usize, w: usize, h: usize) -> impl Bundle {
+    let m = meshes.add(build_terrain_tile(r.satellite, i0, j0, w, h));
+    bundle_relief(m, r.mat.clone().unwrap_or_default())
+}
+
+fn bundle_relief(m: Handle<Mesh>, mat: Handle<crate::sol_detail::MatSol>) -> impl Bundle {
     (
         crate::monde::Regional,
-        Mesh3d(meshes.add(build_terrain_tile(r.satellite, i0, j0, w, h))),
-        MeshMaterial3d(r.mat.clone().unwrap_or_default()),
+        Mesh3d(m),
+        MeshMaterial3d(mat),
         Transform::default(),
         Name::new("Relief"),
         // Le relief (collines douces) ne projette pas d'ombre visible :
@@ -258,11 +282,26 @@ fn tuile_relief(meshes: &mut Assets<Mesh>, r: &ReliefEnAttente, i0: usize, j0: u
 
 /// Construit quelques tuiles de relief en attente par image.
 pub(crate) fn construire_relief_progressif(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, file: Option<ResMut<ReliefEnAttente>>) {
+    use bevy::tasks::{block_on, futures_lite::future, AsyncComputeTaskPool};
     let Some(mut file) = file else { return };
-    for _ in 0..4 {
-        let Some((i0, j0, w, h)) = file.tuiles.pop() else { return };
-        let b = tuile_relief(&mut meshes, &file, i0, j0, w, h);
-        commands.spawn(b);
+    let f = &mut *file;
+    // Tuiles calculées : seule la pose reste sur le fil principal.
+    let mat = f.mat.clone().unwrap_or_default();
+    let mut poses = 0;
+    f.taches.retain_mut(|t| {
+        if poses >= 3 {
+            return true;
+        }
+        let Some(m) = block_on(future::poll_once(t)) else { return true };
+        commands.spawn(bundle_relief(meshes.add(m), mat.clone()));
+        poses += 1;
+        false
+    });
+    let region = crate::region::r();
+    let satellite = f.satellite;
+    while f.taches.len() < 6 {
+        let Some((i0, j0, w, h)) = f.tuiles.pop() else { break };
+        f.taches.push(AsyncComputeTaskPool::get().spawn(async move { crate::region::avec_region(region, || build_terrain_tile(satellite, i0, j0, w, h)) }));
     }
 }
 
@@ -274,12 +313,19 @@ pub(crate) fn setup_relief(
     tex: Res<Textures>,
     mut sols: ResMut<Assets<crate::sol_detail::MatSol>>,
     detail: Res<crate::sol_detail::Detail>,
+    generation: Res<crate::monde::Generation>,
+    prebati: Res<crate::monde::Prebati>,
 ) {
+    // Ville préparée à l'avance (`villes.rs`) : son relief est déjà à l'écran.
+    if generation.0 > 0 && prebati.0.as_deref() == Some(crate::region::r().id.as_str()) {
+        commands.insert_resource(ReliefEnAttente::default());
+        return;
+    }
     // Terrain en relief : image satellite Sentinel-2 si elle est installée,
     // sinon couleurs par sommet × texture de savane répétée.
     let satellite = tex.sol.as_ref().map(|(h, _)| h.clone());
     // + texture de détail près de la caméra (`sol_detail`).
-    let terrain_mat = sols.add(detail.sol(StandardMaterial {
+    let terrain_mat = sols.add(detail.sol_nature(StandardMaterial {
         base_color: Color::WHITE,
         base_color_channel: if satellite.is_some() { bevy::pbr::UvChannel::Uv0 } else { bevy::pbr::UvChannel::Uv1 },
         base_color_texture: Some(satellite.clone().unwrap_or_else(|| tex.grass.clone())),
@@ -305,9 +351,10 @@ pub(crate) fn setup_relief(
         }
     }
     file.sort_by(|a, b| b.0.total_cmp(&a.0)); // les plus proches à la fin (pop)
-    let mut en_attente = ReliefEnAttente { tuiles: Vec::new(), mat: Some(terrain_mat.clone()), satellite: satellite.is_some() };
+    let mut en_attente = ReliefEnAttente { tuiles: Vec::new(), mat: Some(terrain_mat.clone()), satellite: satellite.is_some(), taches: Vec::new() };
     for (d, i0, j0, w, h) in file {
-        if d < 12_000.0 {
+        // En vol (bascule), seul le sol tout proche est construit d'un bloc.
+        if d < if generation.0 > 0 { 3_500.0 } else { 12_000.0 } {
             commands.spawn(tuile_relief(&mut meshes, &en_attente, i0, j0, w, h));
         } else {
             en_attente.tuiles.push((i0, j0, w, h));

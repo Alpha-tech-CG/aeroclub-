@@ -1,0 +1,33 @@
+{
+  "region": "makoua",
+  "pois": [
+    {
+      "id": "aerodrome-fcom",
+      "nom": "Makoua Aéroport (FCOM)",
+      "type": "aeroport",
+      "latitude": -0.02084,
+      "longitude": 15.57775,
+      "altitude": null,
+      "description": "Aérodrome de Makoua.",
+      "importance": 5,
+      "modele": null,
+      "zone": "makoua-aeroport",
+      "interactif": true,
+      "source": "OurAirports FCOM"
+    },
+    {
+      "id": "centre-makoua",
+      "nom": "Makoua centre",
+      "type": "centre_ville",
+      "latitude": -0.0065571,
+      "longitude": 15.6181598,
+      "altitude": null,
+      "description": "Centre de Makoua.",
+      "importance": 4,
+      "modele": null,
+      "zone": "makoua-ville",
+      "interactif": true,
+      "source": "osm:place"
+    }
+  ]
+}

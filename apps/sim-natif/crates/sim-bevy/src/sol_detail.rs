@@ -24,6 +24,7 @@ pub(crate) struct SolDetail {
     pub(crate) detail: Handle<Image>,
     /// x : 1 sur les tuiles fines de la ville (les toits de tôle de la photo,
     /// sous les maisons modélisées, deviennent de la terre battue).
+    /// y : 1 sur la campagne (canopée, savane, eau) ; zw : décalage du motif.
     #[uniform(102)]
     pub(crate) params: Vec4,
 }
@@ -37,6 +38,20 @@ impl MaterialExtension for SolDetail {
     }
 }
 
+/// Décalage du motif de canopée : un même point du Congo garde le même motif
+/// quel que soit le repère courant.
+static ORIGINE_MOTIF: std::sync::Mutex<Vec2> = std::sync::Mutex::new(Vec2::ZERO);
+
+/// Décalage actuel du motif (x, z).
+pub(crate) fn motif() -> Vec2 {
+    *ORIGINE_MOTIF.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Le repère vient de se décaler de `d` : le motif reste attaché au sol.
+pub(crate) fn decaler_motif(d: Vec3) {
+    *ORIGINE_MOTIF.lock().unwrap_or_else(|e| e.into_inner()) -= Vec2::new(d.x, d.z);
+}
+
 /// Texture de détail partagée.
 #[derive(Resource)]
 pub(crate) struct Detail(pub(crate) Handle<Image>);
@@ -45,6 +60,11 @@ impl Detail {
     /// Habille un matériau standard de sol avec le détail.
     pub(crate) fn sol(&self, base: StandardMaterial) -> MatSol {
         ExtendedMaterial { base, extension: SolDetail { detail: self.0.clone(), params: Vec4::ZERO } }
+    }
+
+    /// Campagne vue du ciel : canopée, savane, cours d'eau (alpha de l'image).
+    pub(crate) fn sol_nature(&self, base: StandardMaterial) -> MatSol {
+        ExtendedMaterial { base, extension: SolDetail { detail: self.0.clone(), params: { let m = motif(); Vec4::new(0.0, 1.0, m.x, m.y) } } }
     }
 
     /// Idem, pour un sol de ville vu de près (tuiles fines).

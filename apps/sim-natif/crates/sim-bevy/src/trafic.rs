@@ -32,6 +32,7 @@ const PLAFOND: f32 = 1200.0;
 /// Maille de l'index spatial (m).
 const MAILLE: f32 = 300.0;
 
+#[derive(Clone)]
 pub(crate) struct Voie {
     pub(crate) classe: u8,
     sens_unique: bool,
@@ -206,18 +207,36 @@ fn cle_maille(p: Vec2) -> (i32, i32) {
 }
 
 /// Réseau routier + index (carrefours, mailles).
-#[derive(Resource)]
+#[derive(Resource, Clone)]
 pub(crate) struct Reseau {
-    pub(crate) voies: Vec<Voie>,
+    pub(crate) voies: std::sync::Arc<Vec<Voie>>,
     /// Noms des rues (OSM name=*, sinon ref=*).
-    pub(crate) noms: Vec<String>,
+    pub(crate) noms: std::sync::Arc<Vec<String>>,
     /// Extrémité de voie → (voie, extrémité 0 = début / 1 = fin).
-    noeuds: HashMap<(i32, i32), Vec<(u32, u8)>>,
-    mailles: HashMap<(i32, i32), Vec<u32>>,
+    noeuds: std::sync::Arc<HashMap<(i32, i32), Vec<(u32, u8)>>>,
+    mailles: std::sync::Arc<HashMap<(i32, i32), Vec<u32>>>,
     /// Carrefours : point partagé par plusieurs voies → (voie, n° du point).
     /// Les tracés OSM traversent souvent des carrefours sans s'y couper : c'est
     /// là que la circulation tourne.
-    carrefours: HashMap<(i32, i32), Vec<(u32, u32)>>,
+    carrefours: std::sync::Arc<HashMap<(i32, i32), Vec<(u32, u32)>>>,
+}
+
+/// Réseaux préparés en arrière-plan pendant l'approche d'une ville.
+static RESEAUX_PRETS: std::sync::Mutex<Vec<(String, Reseau)>> = std::sync::Mutex::new(Vec::new());
+
+/// Prépare le réseau routier de `region` (fil à part).
+pub(crate) fn precharger_reseau(region: &'static crate::region::Region) {
+    let reseau = crate::region::avec_region(region, Reseau::default);
+    crate::eclairage::precharger(region, &reseau);
+    RESEAUX_PRETS.lock().unwrap_or_else(|e| e.into_inner()).push((region.id.clone(), reseau));
+}
+
+/// Réseau préparé pour `id` (les autres préparations sont oubliées).
+pub(crate) fn prendre_reseau(id: &str) -> Option<Reseau> {
+    let mut l = RESEAUX_PRETS.lock().unwrap_or_else(|e| e.into_inner());
+    let r = l.iter().position(|(i, _)| i == id).map(|k| l.swap_remove(k).1);
+    l.clear();
+    r
 }
 
 impl Default for Reseau {
@@ -258,7 +277,8 @@ impl Default for Reseau {
         }
         par_point.retain(|_, l| l.iter().any(|&(i, _)| i != l[0].0));
         info!("circulation : {} voies routières, {} carrefours", voies.len(), par_point.len());
-        Self { voies, noms, noeuds, mailles, carrefours: par_point }
+        use std::sync::Arc;
+        Self { voies: Arc::new(voies), noms: Arc::new(noms), noeuds: Arc::new(noeuds), mailles: Arc::new(mailles), carrefours: Arc::new(par_point) }
     }
 }
 

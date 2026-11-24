@@ -1,0 +1,37 @@
+{
+  "region": "oyo",
+  "zones": [
+    {
+      "id": "oyo-ville",
+      "nom": "Oyo",
+      "bbox": [
+        -1.24928,
+        15.88754,
+        -1.1242,
+        16.00946
+      ],
+      "niveau_detail": 3,
+      "terrain": "urbain",
+      "densite_batiments": 0.6,
+      "densite_vegetation": 0.4,
+      "routes_principales": [],
+      "phase": 1
+    },
+    {
+      "id": "oyo-aeroport",
+      "nom": "Aérodrome FCOD",
+      "bbox": [
+        -1.24667,
+        15.89,
+        -1.20667,
+        15.93
+      ],
+      "niveau_detail": 3,
+      "terrain": "aeroport",
+      "densite_batiments": 0.1,
+      "densite_vegetation": 0.3,
+      "routes_principales": [],
+      "phase": 1
+    }
+  ]
+}

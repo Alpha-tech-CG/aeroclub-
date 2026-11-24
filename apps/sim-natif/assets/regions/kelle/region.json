@@ -1,0 +1,40 @@
+{
+  "id": "kelle",
+  "nom": "Kellé",
+  "pays": "République du Congo",
+  "origine": {
+    "latitude": -0.07127,
+    "longitude": 14.50662,
+    "altitude": 433.0,
+    "source": "OurAirports FCOK, altitude Copernicus DEM"
+  },
+  "aeroport_principal": "FCOK",
+  "taille_chunk_m": 3000.0,
+  "niveau_eau_m": 0.0,
+  "licence": "Données géographiques © contributeurs OpenStreetMap, ODbL 1.0",
+  "eau": {
+    "fichier": "eau.bin",
+    "est0": -21300.0,
+    "nord0": -19200.0,
+    "cellule": 60.0,
+    "nx": 666,
+    "ny": 666
+  },
+  "centres_urbains": [
+    {
+      "lat": -0.060789,
+      "lon": 14.487829,
+      "rayon": 2700.0,
+      "densite": 0.85,
+      "nom": "Kellé"
+    }
+  ],
+  "centres_affaires": [],
+  "indicatif_atc": "Kellé",
+  "nom_terrain": "Kelle",
+  "couleur_eau": [
+    0.22,
+    0.23,
+    0.17
+  ]
+}

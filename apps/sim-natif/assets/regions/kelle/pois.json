@@ -1,0 +1,33 @@
+{
+  "region": "kelle",
+  "pois": [
+    {
+      "id": "aerodrome-fcok",
+      "nom": "Kelle Aéroport (FCOK)",
+      "type": "aeroport",
+      "latitude": -0.07127,
+      "longitude": 14.50662,
+      "altitude": null,
+      "description": "Aérodrome de Kellé.",
+      "importance": 5,
+      "modele": null,
+      "zone": "kelle-aeroport",
+      "interactif": true,
+      "source": "OurAirports FCOK"
+    },
+    {
+      "id": "centre-kelle",
+      "nom": "Kellé centre",
+      "type": "centre_ville",
+      "latitude": -0.060789,
+      "longitude": 14.487829,
+      "altitude": null,
+      "description": "Centre de Kellé.",
+      "importance": 4,
+      "modele": null,
+      "zone": "kelle-ville",
+      "interactif": true,
+      "source": "osm:place"
+    }
+  ]
+}

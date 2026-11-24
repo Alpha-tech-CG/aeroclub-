@@ -1334,8 +1334,9 @@ pub(crate) fn update_instruments(
             }
             Affiche::Radio(i) => {
                 let txt = match i {
-                    0 => "118.70 121.90  110.30 113.10".to_string(),
-                    1 => "121.90 118.70  113.10 110.30".to_string(),
+                    // COM 1 / COM 2 : fréquences du terrain (actif / attente).
+                    0 => { let o = crate::radio::organisme(); format!("{:.2} {:.2}  110.30 113.10", o.tour, o.sol) }
+                    1 => { let o = crate::radio::organisme(); format!("{:.2} {:.2}  113.10 110.30", o.sol, o.tour) }
                     2 => "ADF  345      FRQ  278".to_string(),
                     3 => format!("ALT  FL{:03}    7000", (alt_pression_ft / 100.0).round() as i32),
                     _ => "AP   OFF".to_string(),

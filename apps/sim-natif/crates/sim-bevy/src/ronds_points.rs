@@ -255,30 +255,57 @@ fn terre_plein(ile: &Ile, n_ile: i32, h: impl Fn(Vec2) -> f32, h0: f32) -> Mesh 
 }
 
 /// Pose les terre-pleins de tous les ronds-points (une entité par rond-point).
-pub(crate) fn setup_ronds_points(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
+/// Terre-pleins préparés (maillage, position) par région.
+type TerrePleins = Vec<(Mesh, Vec3)>;
+static PRETS: std::sync::Mutex<Vec<(String, TerrePleins)>> = std::sync::Mutex::new(Vec::new());
+
+fn calculer() -> TerrePleins {
     let iles = toutes();
-    if iles.is_empty() {
-        return;
-    }
-    // Deux faces : bordures et socles se voient de partout sans souci d'orientation.
-    let mat = materials.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.85, double_sided: true, cull_mode: None, ..default() });
     // Hauteur de chaussée « en ville » partout : au bord de l'aérodrome la
     // chaussée est abaissée avec la photo (rues.rs), le terre-plein passerait dessous.
     let h = |p: Vec2| crate::rues::hauteur_chaussee(p.y, p.x).max(crate::world::terrain_mesh_height(p.y, p.x) + crate::rues::CHAUSSEE_DESSUS);
+    let mut sortie = Vec::with_capacity(iles.len());
     for (k, ile) in iles.iter().enumerate() {
         if crate::aerodrome::airfield_distance(ile.centre.y, ile.centre.x) <= 0.0 {
             continue;
         }
         let h0 = h(ile.centre);
+        sortie.push((terre_plein(ile, k as i32, h, h0), Vec3::new(ile.centre.x, h0, -ile.centre.y)));
+    }
+    sortie
+}
+
+/// Prépare les terre-pleins de `region` (fil à part).
+pub(crate) fn precharger(region: &'static crate::region::Region) {
+    let t = crate::region::avec_region(region, calculer);
+    PRETS.lock().unwrap_or_else(|e| e.into_inner()).push((region.id.clone(), t));
+}
+
+pub(crate) fn setup_ronds_points(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
+    let id = &crate::region::r().id;
+    let pret = {
+        let mut l = PRETS.lock().unwrap_or_else(|e| e.into_inner());
+        let x = l.iter().position(|(i, _)| i == id).map(|k| l.swap_remove(k).1);
+        l.clear();
+        x
+    };
+    let terre_pleins = pret.unwrap_or_else(calculer);
+    if terre_pleins.is_empty() {
+        return;
+    }
+    // Deux faces : bordures et socles se voient de partout sans souci d'orientation.
+    let mat = materials.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.85, double_sided: true, cull_mode: None, ..default() });
+    let n = terre_pleins.len();
+    for (m, p) in terre_pleins {
         commands.spawn((
-            Mesh3d(meshes.add(terre_plein(ile, k as i32, h, h0))),
+            Mesh3d(meshes.add(m)),
             MeshMaterial3d(mat.clone()),
-            Transform::from_xyz(ile.centre.x, h0, -ile.centre.y),
+            Transform::from_translation(p),
             VisibilityRange { start_margin: 0.0..0.0, end_margin: 3000.0..3200.0, use_aabb: false },
             Name::new("Rond-point"),
         ));
     }
-    info!("ronds-points : {} terre-pleins posés", iles.len());
+    info!("ronds-points : {n} terre-pleins posés");
 }
 
 #[cfg(test)]

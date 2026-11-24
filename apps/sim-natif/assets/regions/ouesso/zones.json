@@ -1,0 +1,37 @@
+{
+  "region": "ouesso",
+  "zones": [
+    {
+      "id": "ouesso-ville",
+      "nom": "Ouesso",
+      "bbox": [
+        1.57422,
+        16.01499,
+        1.64657,
+        16.08688
+      ],
+      "niveau_detail": 3,
+      "terrain": "urbain",
+      "densite_batiments": 0.6,
+      "densite_vegetation": 0.4,
+      "routes_principales": [],
+      "phase": 1
+    },
+    {
+      "id": "ouesso-aeroport",
+      "nom": "Aérodrome FCOU",
+      "bbox": [
+        1.59599,
+        16.0179,
+        1.63599,
+        16.0579
+      ],
+      "niveau_detail": 3,
+      "terrain": "aeroport",
+      "densite_batiments": 0.1,
+      "densite_vegetation": 0.3,
+      "routes_principales": [],
+      "phase": 1
+    }
+  ]
+}

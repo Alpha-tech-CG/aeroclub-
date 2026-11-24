@@ -65,7 +65,7 @@ fn maillage(pos: Vec<[f32; 3]>, nor: Vec<[f32; 3]>, idx: Vec<u32>) -> Mesh {
 /// de la lanterne et direction unitaire du mât vers la chaussée.
 pub(crate) fn lampadaires(reseau: &Reseau) -> Vec<(Vec2, Vec2)> {
     let mut out = Vec::new();
-    for v in &reseau.voies {
+    for v in reseau.voies.iter() {
         if v.classe > 2 {
             continue;
         }
@@ -93,39 +93,26 @@ pub(crate) fn lampadaires(reseau: &Reseau) -> Vec<(Vec2, Vec2)> {
     out
 }
 
-pub(crate) fn setup_eclairage(
-    mut commands: Commands,
-    reseau: Res<Reseau>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
-    let lampe = |m: &mut Assets<StandardMaterial>, c: Color| {
-        m.add(StandardMaterial { base_color: c, emissive: LinearRgba::BLACK, unlit: false, ..default() })
-    };
-    let sodium = lampe(&mut materials, Color::srgb(0.35, 0.25, 0.12));
-    let projecteurs = lampe(&mut materials, Color::srgb(0.40, 0.40, 0.38));
+/// Lampadaires et projecteurs déjà calculés.
+struct Prepare {
+    pts: Vec<(Vec2, Vec2)>,
+    lampes: Vec<Mesh>,
+    projecteurs: Mesh,
+}
 
+static PREPARES: std::sync::Mutex<Vec<(String, Prepare)>> = std::sync::Mutex::new(Vec::new());
+
+fn calculer(reseau: &Reseau) -> Prepare {
     // Lampadaires, regroupés par tuile.
     let mut tuiles: HashMap<(i32, i32), (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<u32>)> = HashMap::new();
-    let pts = lampadaires(&reseau);
-    commands.insert_resource(PiedsLampadaires(pts.iter().map(|(p, d)| *p - *d * CROSSE).collect()));
+    let pts = lampadaires(reseau);
     for (p, _) in &pts {
         let k = ((p.x / TUILE).floor() as i32, (p.y / TUILE).floor() as i32);
         let t = tuiles.entry(k).or_default();
         let h = sol_trottoir(*p) + 9.0;
         cube(&mut t.0, &mut t.1, &mut t.2, Vec3::new(p.x, h, -p.y), 1.2);
     }
-    for (_, (pos, nor, idx)) in tuiles {
-        commands.spawn((
-            Mesh3d(meshes.add(maillage(pos, nor, idx))),
-            MeshMaterial3d(sodium.clone()),
-            Lampes,
-            Visibility::Hidden,
-            NotShadowCaster,
-            NotShadowReceiver,
-        ));
-    }
-
+    let lampes = tuiles.into_values().map(|(pos, nor, idx)| maillage(pos, nor, idx)).collect();
     // Projecteurs de l'aire de trafic (mâts de 25 m sur le pourtour des aires OSM).
     let (mut pos, mut nor, mut idx) = (Vec::new(), Vec::new(), Vec::new());
     let geo = crate::aerodrome::geometrie();
@@ -141,8 +128,48 @@ pub(crate) fn setup_eclairage(
             cube(&mut pos, &mut nor, &mut idx, Vec3::new(q.x, h, -q.y), 2.0);
         }
     }
+    Prepare { pts, lampes, projecteurs: maillage(pos, nor, idx) }
+}
+
+/// Prépare l'éclairage de `region` (fil à part), d'après son réseau routier.
+pub(crate) fn precharger(region: &'static crate::region::Region, reseau: &Reseau) {
+    let p = crate::region::avec_region(region, || calculer(reseau));
+    PREPARES.lock().unwrap_or_else(|e| e.into_inner()).push((region.id.clone(), p));
+}
+
+pub(crate) fn setup_eclairage(
+    mut commands: Commands,
+    reseau: Res<Reseau>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let lampe = |m: &mut Assets<StandardMaterial>, c: Color| {
+        m.add(StandardMaterial { base_color: c, emissive: LinearRgba::BLACK, unlit: false, ..default() })
+    };
+    let sodium = lampe(&mut materials, Color::srgb(0.35, 0.25, 0.12));
+    let projecteurs = lampe(&mut materials, Color::srgb(0.40, 0.40, 0.38));
+
+    let id = &crate::region::r().id;
+    let pret = {
+        let mut l = PREPARES.lock().unwrap_or_else(|e| e.into_inner());
+        let x = l.iter().position(|(i, _)| i == id).map(|k| l.swap_remove(k).1);
+        l.clear();
+        x
+    };
+    let Prepare { pts, lampes, projecteurs: mats_proj } = pret.unwrap_or_else(|| calculer(&reseau));
+    commands.insert_resource(PiedsLampadaires(pts.iter().map(|(p, d)| *p - *d * CROSSE).collect()));
+    for m in lampes {
+        commands.spawn((
+            Mesh3d(meshes.add(m)),
+            MeshMaterial3d(sodium.clone()),
+            Lampes,
+            Visibility::Hidden,
+            NotShadowCaster,
+            NotShadowReceiver,
+        ));
+    }
     commands.spawn((
-        Mesh3d(meshes.add(maillage(pos, nor, idx))),
+        Mesh3d(meshes.add(mats_proj)),
         MeshMaterial3d(projecteurs.clone()),
         Lampes,
         Visibility::Hidden,
@@ -185,7 +212,9 @@ fn ajouter_instance(dst: &mut (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<u32>), src: &Me
 /// que `props/ville.glb` est chargé. Visibles de jour comme de nuit.
 pub(crate) fn poser_mats(
     mut commands: Commands,
-    a_poser: Option<Res<MatsAPoser>>,
+    a_poser: Option<ResMut<MatsAPoser>>,
+    generation: Res<crate::monde::Generation>,
+    mut memo_galva: Local<Option<Handle<StandardMaterial>>>,
     props: Option<Res<crate::props::PropsVille>>,
     gltfs: Res<Assets<bevy::gltf::Gltf>>,
     gltf_meshes: Res<Assets<bevy::gltf::GltfMesh>>,
@@ -193,24 +222,33 @@ pub(crate) fn poser_mats(
     mut materials: ResMut<Assets<StandardMaterial>>,
     ecl: Option<Res<Eclairage>>,
 ) {
-    let (Some(a_poser), Some(props), Some(ecl)) = (a_poser, props, ecl) else { return };
+    let (Some(mut a_poser), Some(props), Some(ecl)) = (a_poser, props, ecl) else { return };
     if !crate::props::pret(&props, &gltfs) {
         return;
     }
-    commands.remove_resource::<MatsAPoser>();
+    // En vol, les mâts sont posés par petits lots (pas d'image longue à la bascule).
+    let n_lot = if generation.0 > 0 { a_poser.0.len().min(200) } else { a_poser.0.len() };
+    let lot: Vec<(Vec2, Vec2)> = a_poser.0.drain(..n_lot).collect();
+    if a_poser.0.is_empty() {
+        commands.remove_resource::<MatsAPoser>();
+    }
     let piece = |nom| crate::props::maillage(&props, &gltfs, &gltf_meshes, nom).and_then(|h| meshes.get(&h).cloned());
     let (Some(mat), Some(lampe)) = (piece("lampadaire.mat"), piece("lampadaire.lampe")) else {
         warn!("lampadaire absent de props/ville.glb");
         return;
     };
-    let galva = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.55, 0.57, 0.58),
-        metallic: 0.8,
-        perceptual_roughness: 0.45,
-        ..default()
-    });
+    let galva = memo_galva
+        .get_or_insert_with(|| {
+            materials.add(StandardMaterial {
+                base_color: Color::srgb(0.55, 0.57, 0.58),
+                metallic: 0.8,
+                perceptual_roughness: 0.45,
+                ..default()
+            })
+        })
+        .clone();
     let mut tuiles: HashMap<(i32, i32), [(Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<u32>); 2]> = HashMap::new();
-    for (p, d) in &a_poser.0 {
+    for (p, d) in &lot {
         let pied = *p - *d * CROSSE;
         let k = ((pied.x / TUILE).floor() as i32, (pied.y / TUILE).floor() as i32);
         let t = tuiles.entry(k).or_default();
@@ -229,7 +267,7 @@ pub(crate) fn poser_mats(
         commands.spawn((crate::monde::Regional, Mesh3d(meshes.add(maillage(m.0, m.1, m.2))), MeshMaterial3d(galva.clone()), Name::new("Mâts"), portee(2_200.0)));
         commands.spawn((crate::monde::Regional, Mesh3d(meshes.add(maillage(l.0, l.1, l.2))), MeshMaterial3d(ecl.sodium.clone()), NotShadowCaster, Name::new("Lanternes"), portee(4_000.0)));
     }
-    info!("éclairage public : {} mâts modélisés posés ({n} tuiles)", a_poser.0.len());
+    debug!("éclairage public : {} mâts modélisés posés ({n} tuiles)", lot.len());
 }
 
 /// Allume / éteint l'éclairage public selon l'heure.

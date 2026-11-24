@@ -1,0 +1,37 @@
+{
+  "region": "zanaga",
+  "zones": [
+    {
+      "id": "zanaga-ville",
+      "nom": "Zanaga",
+      "bbox": [
+        -2.87728,
+        13.79646,
+        -2.82302,
+        13.85043
+      ],
+      "niveau_detail": 3,
+      "terrain": "urbain",
+      "densite_batiments": 0.6,
+      "densite_vegetation": 0.4,
+      "routes_principales": [],
+      "phase": 1
+    },
+    {
+      "id": "zanaga-aeroport",
+      "nom": "Aérodrome FCBZ",
+      "bbox": [
+        -2.86665,
+        13.80115,
+        -2.82665,
+        13.84115
+      ],
+      "niveau_detail": 3,
+      "terrain": "aeroport",
+      "densite_batiments": 0.1,
+      "densite_vegetation": 0.3,
+      "routes_principales": [],
+      "phase": 1
+    }
+  ]
+}

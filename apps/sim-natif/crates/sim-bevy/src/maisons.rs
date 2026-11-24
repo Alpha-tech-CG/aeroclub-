@@ -93,6 +93,8 @@ pub(crate) struct TypeMaison {
     pub(crate) dims: Vec3,
     /// Matériaux de toit repeints (tôle grise, tôle rouillée) ; vide : aucun.
     pub(crate) teintes: Vec<Handle<StandardMaterial>>,
+    /// Boîtes englobantes des trois niveaux (sinon recalculées pour CHAQUE maison).
+    pub(crate) boites: [bevy::render::primitives::Aabb; 3],
 }
 
 /// Teinte de toiture.
@@ -217,9 +219,10 @@ pub(crate) fn poser_niveaux(
         end_margin: b - m..b + m,
         use_aabb: false,
     };
-    let e0 = commands.spawn((crate::monde::Regional, Mesh3d(ty.pres.0.clone()), mat(&ty.pres.1), tr, r(0.0, paliers[0]), MaisonModele, Name::new("Maison proche"))).id();
-    let e1 = commands.spawn((crate::monde::Regional, Mesh3d(ty.moyen.0.clone()), mat(&ty.moyen.1), tr, r(paliers[0], paliers[1]), MaisonModele, Name::new("Maison moyenne"))).id();
-    let mut e2 = commands.spawn((crate::monde::Regional, Mesh3d(ty.loin.0.clone()), mat(&ty.loin.1), tr, r(paliers[1], 1.0e6), MaisonModele, Name::new("Maison lointaine")));
+    let b = &ty.boites;
+    let e0 = commands.spawn((crate::monde::Regional, Mesh3d(ty.pres.0.clone()), mat(&ty.pres.1), tr, r(0.0, paliers[0]), b[0], MaisonModele, Name::new("Maison proche"))).id();
+    let e1 = commands.spawn((crate::monde::Regional, Mesh3d(ty.moyen.0.clone()), mat(&ty.moyen.1), tr, r(paliers[0], paliers[1]), b[1], MaisonModele, Name::new("Maison moyenne"))).id();
+    let mut e2 = commands.spawn((crate::monde::Regional, Mesh3d(ty.loin.0.clone()), mat(&ty.loin.1), tr, r(paliers[1], 1.0e6), b[2], MaisonModele, Name::new("Maison lointaine")));
     if !ombre_loin {
         e2.insert(bevy::pbr::NotShadowCaster);
     }
@@ -245,7 +248,7 @@ impl MaisonsVille {
         for (i, m) in maisons.iter().enumerate() {
             grille.entry(cle(m.est, m.nord)).or_default().push(i as u32);
         }
-        Self { maisons, grille, ..default() }
+        Self { maisons: std::sync::Arc::new(maisons), grille: std::sync::Arc::new(grille), ..default() }
     }
 
     pub(crate) fn est_vide(&self) -> bool {
@@ -290,10 +293,11 @@ impl MaisonsVille {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Clone)]
 pub(crate) struct MaisonsVille {
-    maisons: Vec<Maison>,
-    grille: HashMap<(i32, i32), Vec<u32>>,
+    // Partagés (copie gratuite pour les fils de calcul).
+    maisons: std::sync::Arc<Vec<Maison>>,
+    grille: std::sync::Arc<HashMap<(i32, i32), Vec<u32>>>,
     gltf: Option<Handle<Gltf>>,
     /// Types « maison » et « immeuble ».
     types: Option<[Vec<TypeMaison>; 2]>,
@@ -309,9 +313,29 @@ pub(crate) struct MaisonsVille {
 #[derive(Component)]
 pub(crate) struct MaisonModele;
 
+/// Relevés de maisons préparés pendant l'approche d'une ville.
+static RELEVES_PRETS: std::sync::Mutex<Vec<(String, MaisonsVille)>> = std::sync::Mutex::new(Vec::new());
+
+/// Lit les maisons de `region` (fil à part).
+pub(crate) fn precharger_maisons(region: &'static crate::region::Region) {
+    let m = crate::region::avec_region(region, MaisonsVille::depuis_fichier);
+    RELEVES_PRETS.lock().unwrap_or_else(|e| e.into_inner()).push((region.id.clone(), m));
+}
+
+fn releve_de_la_region() -> MaisonsVille {
+    let id = &crate::region::r().id;
+    let pret = {
+        let mut l = RELEVES_PRETS.lock().unwrap_or_else(|e| e.into_inner());
+        let x = l.iter().position(|(i, _)| i == id).map(|k| l.swap_remove(k).1);
+        l.clear();
+        x
+    };
+    pret.unwrap_or_else(MaisonsVille::depuis_fichier)
+}
+
 pub(crate) fn charger_maisons(mut commands: Commands, assets: Res<AssetServer>) {
     let racine = crate::fleet::asset_root();
-    let releve = MaisonsVille::depuis_fichier();
+    let releve = releve_de_la_region();
     let gltf = racine.join(FICHIER_MODELES).is_file().then(|| assets.load(FICHIER_MODELES));
     if gltf.is_none() || releve.est_vide() {
         info!("maisons modélisées : absentes ({} relevées, modèles {})", releve.maisons.len(), gltf.is_some());
@@ -354,7 +378,9 @@ fn types_charges(
         let dims = Vec3::from(aabb.half_extents) * 2.0;
         // Maisons : variantes de toit en tôle (les trois niveaux partagent le matériau).
         let teintes = if k == 0 { teintes(&pres.1, materials, images) } else { Vec::new() };
-        t[k].push(TypeMaison { pres, moyen, loin, dims, teintes });
+        let boite = |h: &Handle<Mesh>| meshes.get(h).and_then(|m| m.compute_aabb()).unwrap_or_default();
+        let boites = [boite(&pres.0), boite(&moyen.0), boite(&loin.0)];
+        t[k].push(TypeMaison { pres, moyen, loin, dims, teintes, boites });
     }
     if t[0].is_empty() {
         return None;
@@ -396,14 +422,22 @@ pub(crate) fn maj_maisons(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
     cam: Query<&GlobalTransform, With<ChaseCam>>,
+    mut memo: Local<Option<([Vec<TypeMaison>; 2], Vec<TypeMaison>)>>,
 ) {
     if v.maisons.is_empty() || v.gltf.is_none() {
         return;
     }
     if v.types.is_none() {
-        let Some((types, arbres)) = types_charges(&v, &gltfs, &gltf_meshes, &meshes, &mut materials, &mut images) else { return };
-        v.types = Some(types);
-        v.arbres = arbres;
+        // Mêmes modèles pour toutes les villes : calculés une seule fois (recolorer
+        // les toits coûte ~400 ms, qu'on ne veut pas payer à chaque bascule).
+        if memo.is_none() {
+            let Some(t) = types_charges(&v, &gltfs, &gltf_meshes, &meshes, &mut materials, &mut images) else { return };
+            *memo = Some(t);
+        }
+        if let Some((types, arbres)) = memo.as_ref() {
+            v.types = Some(types.clone());
+            v.arbres = arbres.clone();
+        }
     }
     let Ok(cam) = cam.get_single() else { return };
     let c = cam.translation();

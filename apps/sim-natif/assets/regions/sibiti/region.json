@@ -1,0 +1,40 @@
+{
+  "id": "sibiti",
+  "nom": "Sibiti",
+  "pays": "République du Congo",
+  "origine": {
+    "latitude": -3.68661,
+    "longitude": 13.37402,
+    "altitude": 537.0,
+    "source": "OurAirports FCBS, altitude Copernicus DEM"
+  },
+  "aeroport_principal": "FCBS",
+  "taille_chunk_m": 3000.0,
+  "niveau_eau_m": 0.0,
+  "licence": "Données géographiques © contributeurs OpenStreetMap, ODbL 1.0",
+  "eau": {
+    "fichier": "eau.bin",
+    "est0": -21540.0,
+    "nord0": -19800.0,
+    "cellule": 60.0,
+    "nx": 666,
+    "ny": 666
+  },
+  "centres_urbains": [
+    {
+      "lat": -3.6847085,
+      "lon": 13.3506891,
+      "rayon": 2700.0,
+      "densite": 0.85,
+      "nom": "Sibiti"
+    }
+  ],
+  "centres_affaires": [],
+  "indicatif_atc": "Sibiti",
+  "nom_terrain": "",
+  "couleur_eau": [
+    0.22,
+    0.23,
+    0.17
+  ]
+}

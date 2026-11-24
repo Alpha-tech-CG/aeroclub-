@@ -1,0 +1,12 @@
+{
+ "region": "nkayi",
+ "source": "OpenStreetMap (ODbL)",
+ "marches": [
+  {
+   "nom": "Marché Central",
+   "est": -110.2,
+   "nord": 3815.8,
+   "rayon": 82.2
+  }
+ ]
+}

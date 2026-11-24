@@ -172,9 +172,29 @@ pub(crate) struct CommandesPlugin;
 impl Plugin for CommandesPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(MeshPickingPlugin)
+            .insert_resource(bevy::picking::mesh_picking::MeshPickingSettings { require_markers: true, ..default() })
             .init_resource::<Survol>()
             .add_systems(OnEnter(AppState::Flight), spawn_etiquette)
-            .add_systems(Update, (lier_commandes, animer_commandes, maj_etiquette, clics_dev));
+            .add_systems(Update, (lier_commandes, rendre_cliquable, animer_commandes, maj_etiquette, clics_dev));
+    }
+}
+
+/// Seuls la caméra et les maillages du cockpit participent au pointage : le
+/// décor (des milliers d'objets) ne coûte plus rien à chaque mouvement de souris.
+fn rendre_cliquable(
+    mut commands: Commands,
+    nouveaux: Query<Entity, Added<Mesh3d>>,
+    cameras: Query<Entity, (With<crate::camera::ChaseCam>, Without<bevy::picking::mesh_picking::RayCastPickable>)>,
+    parents: Query<&Parent>,
+    racines: Query<(), With<CockpitRoot>>,
+) {
+    for e in &cameras {
+        commands.entity(e).insert(bevy::picking::mesh_picking::RayCastPickable);
+    }
+    for e in &nouveaux {
+        if parents.iter_ancestors(e).any(|a| racines.contains(a)) {
+            commands.entity(e).insert(bevy::picking::mesh_picking::RayCastPickable);
+        }
     }
 }
 

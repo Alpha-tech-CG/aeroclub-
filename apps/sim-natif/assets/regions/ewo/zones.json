@@ -1,0 +1,37 @@
+{
+  "region": "ewo",
+  "zones": [
+    {
+      "id": "ewo-ville",
+      "nom": "Ewo",
+      "bbox": [
+        -0.90561,
+        14.77754,
+        -0.84697,
+        14.8438
+      ],
+      "niveau_detail": 3,
+      "terrain": "urbain",
+      "densite_batiments": 0.6,
+      "densite_vegetation": 0.4,
+      "routes_principales": [],
+      "phase": 1
+    },
+    {
+      "id": "ewo-aeroport",
+      "nom": "Aérodrome FCOE",
+      "bbox": [
+        -0.903,
+        14.78,
+        -0.863,
+        14.82
+      ],
+      "niveau_detail": 3,
+      "terrain": "aeroport",
+      "densite_batiments": 0.1,
+      "densite_vegetation": 0.3,
+      "routes_principales": [],
+      "phase": 1
+    }
+  ]
+}

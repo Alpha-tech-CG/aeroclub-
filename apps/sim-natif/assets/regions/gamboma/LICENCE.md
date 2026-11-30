@@ -24,3 +24,16 @@
   > the European Union and ESA; all rights reserved.
 
   Utilisation libre, y compris commerciale. Régénération : `tools/mnt_region.py`.
+
+## Bâtiments Google Open Buildings
+
+Les bâtiments absents d'OpenStreetMap (chunks 3D et `maisons.bin`) viennent de
+Google Open Buildings v3 (contours détectés sur images satellite, publiés sous
+double licence CC BY 4.0 / ODbL 1.0 ; on retient l'ODbL, comme OSM) :
+
+> Bâtiments : Google Open Buildings v3 — https://sites.research.google/gr/open-buildings/
+
+Seuls les contours vectoriels publiés sont utilisés (aucune image ni tuile
+Google). Les détections en double avec OSM sont écartées. Régénération :
+`tools/open_buildings.py` puis `tools/blender/osm_vers_glb.py` (`--sans-open-buildings`
+pour revenir aux seuls bâtiments OSM).

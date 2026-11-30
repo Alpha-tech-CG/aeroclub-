@@ -93,6 +93,7 @@ python tools/mnt_region.py assets/regions/<id>
 python tools/osm_telecharger.py assets/regions/<id> --phase N --detail-min 1
 python tools/aerodrome_osm.py assets/regions/<id>
 ACADEMIE_REGION=<id> target/release/sim-bevy.exe --exporter-relief assets/regions/<id>/cache/relief.bin
+python tools/open_buildings.py <id>   # bâtiments absents d'OSM (Google Open Buildings v3, ODbL)
 blender -b --factory-startup --python tools/blender/osm_vers_glb.py -- --region assets/regions/<id> --tous
 blender … --tous --maisons ; python tools/routes_region.py … ; python tools/marches_region.py …
 ```

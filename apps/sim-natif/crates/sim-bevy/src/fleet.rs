@@ -207,6 +207,7 @@ pub(crate) fn credits() -> Vec<String> {
         liste().iter().filter_map(|(_, code)| modele(code)).map(|m| m.credit).filter(|c| !c.is_empty()).collect();
     // Données géographiques de la région (obligatoire, licence ODbL).
     c.push("Fleuves, côte, aérodromes, bâtiments et routes : © contributeurs OpenStreetMap (ODbL 1.0)".into());
+    c.push("Bâtiments absents d'OpenStreetMap : Google Open Buildings v3 (ODbL 1.0)".into());
     c.push("Sol vu du ciel : Contains modified Copernicus Sentinel data 2022–2026".into());
     c.push("Relief : Copernicus DEM GLO-90 © DLR e.V. 2010-2014 et © Airbus Defence and Space GmbH 2014-2018, fourni par COPERNICUS (Union européenne, ESA)".into());
     c.push("Aérodromes d'Afrique centrale : OurAirports (domaine public) · frontières et fleuves : Natural Earth (domaine public)".into());

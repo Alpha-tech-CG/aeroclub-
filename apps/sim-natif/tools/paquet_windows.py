@@ -65,7 +65,8 @@ Maya-Maya, ni approuvé par eux.
 Les avions Diam's PI 01 et PI 02 sont des créations originales ; ils ne reproduisent
 aucun avion d'un constructeur existant.
 
-Données : © contributeurs OpenStreetMap (ODbL 1.0), Copernicus Sentinel-2 et
+Données : © contributeurs OpenStreetMap (ODbL 1.0), Google Open Buildings v3
+(ODbL 1.0, bâtiments absents d'OSM), Copernicus Sentinel-2 et
 DEM (© ESA/Copernicus), voir assets/regions/*/LICENCE.md.
 Bibliothèques, polices et autres composants tiers : voir LICENCES-TIERCES.txt.
 """

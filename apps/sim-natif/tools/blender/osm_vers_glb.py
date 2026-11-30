@@ -34,7 +34,10 @@ Repère : Blender X = Est, Y = Nord, Z = altitude, relatif au coin Sud-Ouest du
 chunk ; l'export glTF (Y en haut) donne x = Est, y = haut, z = −Nord, soit
 exactement le repère du jeu. Le jeu place le chunk en (cx·T, 0, −cy·T).
 
-Données © contributeurs OpenStreetMap, ODbL 1.0 — aucune donnée Google.
+Données © contributeurs OpenStreetMap, ODbL 1.0. Bâtiments manquants dans OSM :
+Google Open Buildings v3 (contours vectoriels seulement, ODbL 1.0 / CC BY 4.0),
+lus dans <region>/cache/open_buildings/<cx>_<cy>.json (tools/open_buildings.py) ;
+`--sans-open-buildings` les ignore. Aucune image ni tuile Google.
 """
 
 import json
@@ -173,14 +176,47 @@ class Relief:
         return a + (b - a) * fy
 
 
+# Emprise de l'aérodrome de la région (fixée par `main`, voir `emprise_aerodrome`) :
+# (cap °, centre nord, centre est, demi-longueur, latéral min, latéral max).
+# Par défaut, Maya-Maya (FCBB).
+EMPRISE = (50.07, 275.5, -0.8, 1800.0, -360.0, 740.0)
+
+
+def emprise_aerodrome(region_dir, region):
+    """Brazzaville : emprise dessinée à la main autour de FCBB (aéroclub au nord-ouest).
+    Ailleurs : piste de la région (region.json `piste`, sinon la plus longue piste
+    valide d'aerodrome.json, comme `region.rs`) + 200 m de part et d'autre."""
+    if region.get("id") == "brazzaville":
+        return EMPRISE
+    p = region.get("piste")
+    if p:
+        return (p["cap_deg"], p["centre_n"], p["centre_e"], p["longueur"] / 2 + 200.0, -200.0, 200.0)
+    chemin = os.path.join(region_dir, "aerodrome.json")
+    pistes = json.load(open(chemin, encoding="utf-8")).get("pistes", []) if os.path.exists(chemin) else []
+    meilleure = None
+    for pi in pistes:
+        axe = pi.get("axe", [])
+        if len(axe) < 2:
+            continue
+        (e0, n0), (e1, n1) = axe[0], axe[-1]
+        L = math.hypot(e1 - e0, n1 - n0)
+        if L >= 100.0 and (meilleure is None or L > meilleure[3]):
+            cap = math.degrees(math.atan2(e1 - e0, n1 - n0)) % 180.0
+            meilleure = (cap, (n0 + n1) / 2, (e0 + e1) / 2, L)
+    if meilleure:
+        cap, cn, ce, L = meilleure
+        return (cap, cn, ce, L / 2 + 200.0, -200.0, 200.0)
+    return (0.0, 0.0, 0.0, 1200.0, -200.0, 200.0)  # piste par défaut du jeu (2 000 m au nord)
+
+
 def aeroport_fcbb(e, n):
-    """Emprise de l'aérodrome dessiné par le jeu (aerodrome.rs : centre de piste
-    283 m au nord du point de référence, piste au 050°) : on n'y met rien d'OSM
-    (de lat −360 à +740 m, ±1 800 m le long de l'axe)."""
-    s, c = math.sin(math.radians(50.07)), math.cos(math.radians(50.07))
-    n, e = n - 275.5, e + 0.8
+    """Emprise de l'aérodrome dessiné par le jeu : on n'y met rien d'OSM.
+    (Nom historique : vaut pour la piste de la région active, `EMPRISE`.)"""
+    cap, cn, ce, demi, lat0, lat1 = EMPRISE
+    s, c = math.sin(math.radians(cap)), math.cos(math.radians(cap))
+    n, e = n - cn, e - ce
     along, lat = n * c + e * s, -n * s + e * c
-    return abs(along) < 1800 and -360 < lat < 740
+    return abs(along) < demi and lat0 < lat < lat1
 
 
 def acces_aeroclub(e, n):
@@ -189,7 +225,7 @@ def acces_aeroclub(e, n):
     s, c = math.sin(math.radians(50.07)), math.cos(math.radians(50.07))
     n, e = n - 275.5, e + 0.8
     along, lat = n * c + e * s, -n * s + e * c
-    return -640 < along < -200 and 722 < lat < 780
+    return EMPRISE[0] == 50.07 and -640 < along < -200 and 722 < lat < 780
 
 
 def hors_routes(e, n):
@@ -363,7 +399,15 @@ def anneaux(e):
     return [g for g in out if len(g) >= 4 and g[0] == g[-1]]
 
 
-def hauteur_batiment(t, oid):
+def hauteur_batiment(t, oid, a=None):
+    if t.get("source") == OPEN_BUILDINGS and a is not None:
+        # Détection satellite sans étage connu : au Congo, presque tout est de
+        # plain-pied ; les grandes emprises sont des entrepôts ou petits immeubles.
+        if a < 150.0:
+            return 3.2 + 1.3 * h32(oid, 7)
+        if a < 400.0:
+            return 3.5 + 3.0 * h32(oid, 7)
+        return 5.0 + 6.0 * h32(oid, 7)
     try:
         return max(2.5, float(str(t["height"]).replace("m", "").strip()))
     except (KeyError, ValueError):
@@ -483,7 +527,7 @@ def generer(osm, rep, relief, cx, cy, lod):
                     a = -a
                 if (lod == 1 and a < 80) or (lod == 2 and a < 400):
                     continue
-                h = hauteur_batiment(t, oid)
+                h = hauteur_batiment(t, oid, a)
                 activite_ = t.get("building") in ("commercial", "office", "industrial", "warehouse", "hotel",
                                                   "hospital", "university", "school", "church", "retail")
                 cible = bat
@@ -921,7 +965,23 @@ def exporter(path):
     bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True, export_yup=True)
 
 
+OPEN_BUILDINGS = "Google Open Buildings v3"
+AVEC_OPEN_BUILDINGS = True
+
+
+def charger_osm(region_dir, cx, cy):
+    """Extrait OSM du chunk, complété des bâtiments Open Buildings absents d'OSM."""
+    osm = json.load(open(os.path.join(region_dir, "cache", "osm", f"{cx}_{cy}.json"), encoding="utf-8"))
+    ob = os.path.join(region_dir, "cache", "open_buildings", f"{cx}_{cy}.json")
+    if AVEC_OPEN_BUILDINGS and os.path.exists(ob):
+        ajout = json.load(open(ob, encoding="utf-8"))["elements"]
+        osm["elements"].extend(ajout)
+        print(f"chunk {cx},{cy} : +{len(ajout)} bâtiments Open Buildings")
+    return osm
+
+
 def main():
+    global AVEC_OPEN_BUILDINGS
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     region_dir, chunks, tous = None, [], False
     i = 0
@@ -940,6 +1000,9 @@ def main():
             global SEULEMENT_MAISONS
             SEULEMENT_MAISONS = True
             i += 1
+        elif argv[i] == "--sans-open-buildings":
+            AVEC_OPEN_BUILDINGS = False
+            i += 1
         elif argv[i] == "--tous":
             tous = True
             i += 1
@@ -949,7 +1012,9 @@ def main():
         raise SystemExit("--region requis")
     region = json.load(open(os.path.join(region_dir, "region.json"), encoding="utf-8"))
     rep = Repere(region)
-    global TAILLE_CHUNK
+    global TAILLE_CHUNK, EMPRISE
+    EMPRISE = emprise_aerodrome(region_dir, region)
+    print(f"emprise de l'aérodrome : cap {EMPRISE[0]:.0f}°, ±{EMPRISE[3]:.0f} m")
     TAILLE_CHUNK = rep.taille
     relief = Relief(os.path.join(region_dir, "cache", "relief.bin"), rep.alt0)
     global EXCLUS_IDS, EXCLUS_ZONES
@@ -962,7 +1027,7 @@ def main():
                 a, b = f[:-5].split("_")
                 chunks.append((int(a), int(b)))
     for cx, cy in chunks:
-        osm = json.load(open(os.path.join(osm_dir, f"{cx}_{cy}.json"), encoding="utf-8"))
+        osm = charger_osm(region_dir, cx, cy)
         for lod in ((0,) if SEULEMENT_MAISONS else (0, 1, 2)):
             vider_scene()
             if SEULEMENT_MAISONS:

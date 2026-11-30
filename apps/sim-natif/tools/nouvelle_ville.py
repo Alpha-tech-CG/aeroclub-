@@ -18,12 +18,14 @@ et de la ville la plus proche dans OSM (place=city|town|village), écrit dans
   pas), routes_region.py, marches_region.py ; le niveau de l'eau (fleuves) est
   lu sur le relief aux cellules d'eau.
 
-Les chunks 3D et les maisons (Blender) se font ensuite avec
+Les bâtiments absents d'OSM s'ajoutent avec `tools/open_buildings.py <id>`
+(Google Open Buildings v3, contours vectoriels seulement). Les chunks 3D et
+les maisons (Blender) se font ensuite avec
 `tools/blender/osm_vers_glb.py -- --region … --tous` puis `--tous --maisons`,
 après `sim-bevy --exporter-relief` (voir docs/monde-congo.md).
 
 Données : © contributeurs OpenStreetMap (ODbL 1.0), OurAirports (domaine public),
-Copernicus (Sentinel-2, DEM). Aucune donnée Google.
+Copernicus (Sentinel-2, DEM). De Google : seulement Open Buildings (ODbL).
 """
 
 import argparse

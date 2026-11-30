@@ -4,7 +4,8 @@
     python tools/generer_villes.py dolisie nkayi
 
 Pour chaque ville : données (`nouvelle_ville.py`), relief exporté par le jeu
-(`sim-bevy --exporter-relief`), chunks 3D puis maisons (Blender). Chaque étape
+(`sim-bevy --exporter-relief`), bâtiments Open Buildings (`open_buildings.py`),
+chunks 3D puis maisons (Blender). Chaque étape
 réussie est notée dans <region>/cache/etapes.txt : une relance ne refait que ce
 qui manque. Une ville en échec n'arrête pas les suivantes ; le bilan est affiché
 à la fin. Compiler d'abord : cargo build --release -p sim-bevy.
@@ -71,6 +72,10 @@ def ville(oaci, rid, nom, rayon):
     if "relief" not in fait:
         lancer([EXE, "--exporter-relief", os.path.join(d, "cache", "relief.bin")], {"ACADEMIE_REGION": rid})
         noter(rid, "relief")
+    if "open_buildings" not in fait:
+        # Bâtiments absents d'OSM (Google Open Buildings), avant les chunks.
+        lancer([sys.executable, "-u", os.path.join(ICI, "open_buildings.py"), rid])
+        noter(rid, "open_buildings")
     base = [BLENDER, "-b", "--factory-startup", "--python", os.path.join("tools", "blender", "osm_vers_glb.py"), "--", "--region", d, "--tous"]
     if "chunks" not in fait:
         lancer(base)

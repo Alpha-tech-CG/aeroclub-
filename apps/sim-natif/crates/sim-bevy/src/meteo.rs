@@ -237,6 +237,10 @@ pub(crate) struct MeteoPlugin;
 
 impl Plugin for MeteoPlugin {
     fn build(&self, app: &mut App) {
+        app.world_mut()
+            .resource_mut::<Assets<Shader>>()
+            .insert(&SHADER_NUAGE, Shader::from_wgsl(include_str!("nuage.wgsl"), "nuage.wgsl"));
+        app.add_plugins(MaterialPlugin::<NuageMat>::default());
         app.init_resource::<Meteo>()
             .add_systems(Startup, setup_meteo)
             .add_systems(OnEnter(AppState::Flight), spawn_annonce)
@@ -259,6 +263,58 @@ impl Plugin for MeteoPlugin {
                 )
                     .chain(),
             );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Matériau des bouffées de nuage (`nuage.wgsl`).
+// ---------------------------------------------------------------------------
+const SHADER_NUAGE: Handle<Shader> = Handle::weak_from_u128(0x7a41_c2e9_5d03_4b16_9e8f_2c71_d4a0_b385);
+
+#[derive(Asset, bevy::render::render_resource::AsBindGroup, TypePath, Debug, Clone)]
+pub(crate) struct NuageMat {
+    #[uniform(0)]
+    u: NuageUniforme,
+    #[texture(1)]
+    #[sampler(2)]
+    texture: Handle<Image>,
+}
+
+use uniforme_nuage::NuageUniforme;
+
+mod uniforme_nuage {
+    // Fonctions de contrôle générées par `ShaderType`, jamais appelées.
+    #![allow(dead_code)]
+    use bevy::prelude::*;
+
+    #[derive(Clone, Copy, Debug, Default, bevy::render::render_resource::ShaderType)]
+    pub(crate) struct NuageUniforme {
+        pub(crate) soleil: Vec4,
+        pub(crate) lumiere: Vec4,
+        pub(crate) ciel_haut: Vec4,
+        pub(crate) ciel_bas: Vec4,
+        /// x : voile, y : clarté, z : altitude de la base (m), w : épaisseur (m).
+        pub(crate) params: Vec4,
+    }
+}
+
+impl Material for NuageMat {
+    fn fragment_shader() -> bevy::render::render_resource::ShaderRef {
+        SHADER_NUAGE.into()
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+    /// L'image tourne pour faire face à la caméra, mais on la garde visible des
+    /// deux côtés.
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialPipeline<Self>,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        _layout: &bevy::render::mesh::MeshVertexBufferLayoutRef,
+        _key: bevy::pbr::MaterialPipelineKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        descriptor.primitive.cull_mode = None;
+        Ok(())
     }
 }
 
@@ -295,14 +351,14 @@ fn texture_bouffee(graine: u32) -> Image {
     })
 }
 
-/// Lueur du soleil : cœur blanc et halo doux.
+/// Éblouissement autour du soleil (lumière diffusée dans l'œil et l'optique) :
+/// halo doux seulement. Le disque lui-même, à sa vraie taille (0,53°), est
+/// dessiné par le ciel (`ciel.wgsl`).
 fn texture_soleil() -> Image {
     image_rgba(128, |u, v| {
         let r = ((u - 0.5).powi(2) + (v - 0.5).powi(2)).sqrt() * 2.0;
-        let coeur = (1.0 - r * 9.0).clamp(0.0, 1.0);
-        let halo = (1.0 - r).max(0.0).powf(3.0) * 0.12; // ×14 en HDR : halo doux, cœur éblouissant
-        let a = (coeur + halo).min(1.0);
-        [1.0, 0.97 - halo * 0.1, 0.90 - halo * 0.2, a]
+        let halo = (1.0 - r).max(0.0).powf(4.0) * 0.08; // ×14 en HDR
+        [1.0, 0.97 - halo * 0.1, 0.90 - halo * 0.2, halo.min(1.0)]
     })
 }
 
@@ -370,8 +426,8 @@ struct Goutte(Vec3);
 
 #[derive(Resource)]
 struct MateriauxMeteo {
-    nuage: Vec<Handle<StandardMaterial>>,
-    sombre: Handle<StandardMaterial>,
+    nuage: Vec<Handle<NuageMat>>,
+    sombre: Handle<NuageMat>,
     soleil: Handle<StandardMaterial>,
     /// Dessous et dessus de la couche nuageuse.
     plafond: Handle<StandardMaterial>,
@@ -395,18 +451,17 @@ impl Rng {
     }
 }
 
-fn setup_meteo(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut images: ResMut<Assets<Image>>) {
+fn setup_meteo(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut mats_nuage: ResMut<Assets<NuageMat>>,
+    mut images: ResMut<Assets<Image>>,
+) {
     let quad = meshes.add(Rectangle::new(1.0, 1.0));
-    let mat_nuage = |img: Handle<Image>, c: Color| StandardMaterial {
-        base_color: c,
-        base_color_texture: Some(img),
-        alpha_mode: AlphaMode::Blend,
-        unlit: true,
-        cull_mode: None,
-        ..default()
-    };
-    let nuage: Vec<_> = (0..4).map(|k| materials.add(mat_nuage(images.add(texture_bouffee(11 + k)), Color::WHITE))).collect();
-    let sombre = materials.add(mat_nuage(images.add(texture_bouffee(5)), Color::srgb(0.42, 0.44, 0.48)));
+    let mut mat_nuage = |img: Handle<Image>| mats_nuage.add(NuageMat { u: NuageUniforme::default(), texture: img });
+    let nuage: Vec<_> = (0..4).map(|k| mat_nuage(images.add(texture_bouffee(11 + k)))).collect();
+    let sombre = mat_nuage(images.add(texture_bouffee(5)));
     let soleil = materials.add(StandardMaterial {
         base_color_texture: Some(images.add(texture_soleil())),
         alpha_mode: AlphaMode::Add,
@@ -744,39 +799,70 @@ fn orienter_bouffees(cams: Query<&GlobalTransform, With<ChaseCam>>, mut q: Query
     }
 }
 
-/// Couleur des nuages selon l'heure (plus sombres et chauds au crépuscule) et
-/// la météo (gris sous un ciel couvert).
+/// Éclairage des nuages selon l'heure (dorés au couchant, gris sous un voile,
+/// presque noirs la nuit) : uniformes du shader des bouffées, teinte de la
+/// mer de nuages et du plafond.
 fn teinter_nuages(
     clock: Res<crate::world::GameClock>,
     meteo: Res<Meteo>,
     sky: Res<crate::render::SkyColors>,
     mats: Option<Res<MateriauxMeteo>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut prec: Local<(f32, f32)>,
+    mut mats_nuage: ResMut<Assets<NuageMat>>,
+    mut prec: Local<(f32, f32, f32)>,
 ) {
     let Some(mats) = mats else { return };
     let soleil = crate::atmosphere::soleil_vrai(clock.hours);
-    let voile = meteo.reglages().voile;
-    if (soleil.y - prec.0).abs() < 0.004 && (voile - prec.1).abs() < 0.01 && prec.0 != 0.0 {
+    let r = meteo.reglages();
+    let voile = r.voile;
+    let base = field_elev() + r.sommet_m.map_or(r.base_m, |s| s - 120.0);
+    if (soleil.y - prec.0).abs() < 0.002 && (voile - prec.1).abs() < 0.01 && (base - prec.2).abs() < 1.0 && prec.0 != 0.0 {
         return;
     }
-    *prec = (soleil.y + 1e-4, voile);
-    let c = nuage_eclaire(soleil, sky.horizon.to_linear(), voile);
-    let blanc = Color::LinearRgba(LinearRgba::new(c.x, c.y, c.z, 1.0));
-    for h in &mats.nuage {
-        if let Some(m) = materials.get_mut(h) {
-            m.base_color = blanc;
+    *prec = (soleil.y + 1e-4, voile, base);
+    let (direct, haut, bas) = lumieres_nuage(soleil, sky.zenith.to_linear(), sky.horizon.to_linear(), voile, base);
+    for (h, clarte) in mats.nuage.iter().map(|h| (h, 1.0)).chain(std::iter::once((&mats.sombre, 0.45))) {
+        if let Some(m) = mats_nuage.get_mut(h) {
+            m.u = NuageUniforme {
+                soleil: soleil.extend(0.0),
+                lumiere: direct.extend(1.0),
+                ciel_haut: haut.extend(1.0),
+                ciel_bas: bas.extend(1.0),
+                params: Vec4::new(voile, clarte, base, 650.0),
+            };
         }
     }
+    let c = nuage_eclaire(soleil, sky.horizon.to_linear(), voile);
     let dessus = nuage_eclaire(soleil, sky.horizon.to_linear(), 0.0);
     if let Some(m) = materials.get_mut(&mats.dessus) {
         let k = 1.25; // en plein soleil, le dessus des nuages éblouit
         m.base_color = Color::LinearRgba(LinearRgba::new(dessus.x * k, dessus.y * k, dessus.z * k, 1.0));
     }
-    if let Some(m) = materials.get_mut(&mats.sombre) {
-        // Cumulonimbus : masse sombre, à peine touchée par le soleil.
-        m.base_color = Color::LinearRgba(LinearRgba::new(c.x * 0.4, c.y * 0.42, c.z * 0.48, 1.0));
+    if let Some(m) = materials.get_mut(&mats.plafond) {
+        // Dessous d'une couche : gris, éclairé seulement par la lumière qui la
+        // traverse (sombre la nuit, plus sombre si la couche est épaisse).
+        let g = c * (0.85 - 0.35 * voile);
+        m.base_color = Color::LinearRgba(LinearRgba::new(g.x, g.y, g.z, 1.0));
     }
+}
+
+/// Lumières reçues par un nuage dont la base est à l'altitude `base` (m) :
+/// directe du soleil (après l'atmosphère, atténuée par le voile), du ciel par
+/// le haut, du sol par le bas. Linéaires, même échelle que l'ancien nuage
+/// blanc (≈ 1 à midi).
+pub(crate) fn lumieres_nuage(soleil: Vec3, zenith: LinearRgba, horizon: LinearRgba, voile: f32, base: f32) -> (Vec3, Vec3, Vec3) {
+    let tr = crate::atmosphere::transmission_soleil(soleil, base + 300.0);
+    let m = tr.max_element();
+    let jour = ((soleil.y + 0.02) / 0.06).clamp(0.0, 1.0);
+    // Teinte de la transmission, force adoucie (l'œil s'adapte au couchant).
+    let direct = tr / m.max(1e-3) * m.sqrt() * 0.95 * jour * (1.0 - 0.7 * voile.clamp(0.0, 1.0));
+    let z = Vec3::new(zenith.red, zenith.green, zenith.blue);
+    let h = Vec3::new(horizon.red, horizon.green, horizon.blue);
+    let haut = (z * 0.5 + h * 0.5) * 0.6 + Vec3::splat(0.01);
+    // Sol de savane et de forêt, éclairé par le soleil et le ciel.
+    let sol = Vec3::new(0.30, 0.32, 0.22) * (direct * soleil.y.max(0.0) + h * 0.5);
+    let bas = sol * 0.6 + h * 0.15 + Vec3::splat(0.006);
+    (direct, haut, bas)
 }
 
 /// Couleur d'un nuage (linéaire) : la lumière du soleil qui traverse

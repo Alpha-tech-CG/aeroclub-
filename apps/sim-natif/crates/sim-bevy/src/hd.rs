@@ -126,6 +126,53 @@ pub(crate) fn dessus_hd(north: f32, east: f32) -> f32 {
     if crate::aerodrome::airfield_distance(north, east) <= 0.0 { 0.14 } else { 0.7 }
 }
 
+/// Altitude d'un sommet du sol photo : relief affiché + `dessus` (sur
+/// l'aérodrome, la photo est plaquée presque au sol : +12/14 cm).
+fn noeud_photo(north: f32, east: f32, dessus: f32) -> f32 {
+    let sur_aerodrome = crate::aerodrome::airfield_distance(north, east) <= 0.0;
+    let d = match (sur_aerodrome, dessus > 0.65) {
+        (true, true) => 0.14,  // couche fine
+        (true, false) => 0.12, // couche du chunk
+        _ => dessus,
+    };
+    terrain_mesh_height(north, east) + d
+}
+
+/// Altitude du sol photo drapé (`maillage_rect`) en (nord, est), interpolée sur
+/// SES triangles (mêmes que le relief : (a, b, c) puis (b, d, c)).
+fn hauteur_drape(north: f32, east: f32, e0: f32, n0: f32, t: f32, pas: f32, dessus: f32) -> f32 {
+    let n = (t / pas).round().max(1.0);
+    let pas = t / n;
+    let x = ((east - e0) / pas).clamp(0.0, n);
+    let y = ((north - n0) / pas).clamp(0.0, n);
+    let (i, j) = (x.floor().min(n - 1.0), y.floor().min(n - 1.0));
+    let (fx, fy) = (x - i, y - j);
+    let node = |di: f32, dj: f32| noeud_photo(n0 + (j + dj) * pas, e0 + (i + di) * pas, dessus);
+    let (a, b, c, d) = (node(0.0, 0.0), node(1.0, 0.0), node(0.0, 1.0), node(1.0, 1.0));
+    if fx + fy <= 1.0 {
+        a + (b - a) * fx + (c - a) * fy
+    } else {
+        d + (c - d) * (1.0 - fx) + (b - d) * (1.0 - fy)
+    }
+}
+
+impl HdSol {
+    /// Altitude (m) du sol photo HD AFFICHÉ en (nord, est) — couche fine si elle
+    /// est posée, sinon celle du chunk —, ou `None` sans photo (sol Sentinel).
+    /// `t` : taille des chunks (m).
+    pub(crate) fn hauteur_photo(&self, north: f32, east: f32, t: f32) -> Option<f32> {
+        let (cx, cy) = ((east / t).floor() as i32, (north / t).floor() as i32);
+        let c = t / SOUS as f32;
+        let (e0, n0) = (cx as f32 * t, cy as f32 * t);
+        let i = (((east - e0) / c).floor() as i32).clamp(0, SOUS - 1);
+        let j = (((north - n0) / c).floor() as i32).clamp(0, SOUS - 1);
+        if self.fin_sols.contains_key(&(cx, cy, i, j)) {
+            return Some(hauteur_drape(north, east, e0 + i as f32 * c, n0 + j as f32 * c, c, 20.0, 0.7));
+        }
+        self.sols.contains_key(&(cx, cy)).then(|| hauteur_drape(north, east, e0, n0, t, PAS, 0.6))
+    }
+}
+
 /// Maillage drapé sur le carré [e0, e0+t] × [n0, n0+t], image avec `marge` m
 /// de bord, à `dessus` m au-dessus du relief affiché.
 fn maillage_rect(e0: f32, n0: f32, t: f32, pas: f32, marge: f32, dessus: f32) -> Mesh {
@@ -140,15 +187,7 @@ fn maillage_rect(e0: f32, n0: f32, t: f32, pas: f32, marge: f32, dessus: f32) ->
             // Sur le lit du fleuve, la photo passe SOUS le plan d'eau animé (sinon
             // ses pixels sombres recouvrent le fleuve).
             // Sur le maillage AFFICHÉ du relief (+0,6 m) : ne le traverse jamais.
-            let h = terrain_mesh_height(no, e);
-            // Sur l'aérodrome, la photo est plaquée presque au sol (+12/14 cm).
-            let sur_aerodrome = crate::aerodrome::airfield_distance(no, e) <= 0.0;
-            let d = match (sur_aerodrome, dessus > 0.65) {
-                (true, true) => 0.14,  // couche fine
-                (true, false) => 0.12, // couche du chunk
-                _ => dessus,
-            };
-            pos.push([e, h + d, -no]);
+            pos.push([e, noeud_photo(no, e, dessus), -no]);
             let d = 2.0;
             let dh_de = (terrain_height(no, e + d) - terrain_height(no, e - d)) / (2.0 * d);
             let dh_dn = (terrain_height(no + d, e) - terrain_height(no - d, e)) / (2.0 * d);

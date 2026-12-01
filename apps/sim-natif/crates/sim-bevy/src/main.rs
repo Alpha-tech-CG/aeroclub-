@@ -51,6 +51,7 @@ mod trafic;
 mod facades;
 mod pietons;
 mod pilotes;
+mod vitres;
 mod arbres;
 mod eclairage;
 mod props;
@@ -90,6 +91,7 @@ mod peinture;
 mod pluie_vitre;
 mod eau;
 mod herbe;
+mod aire_trafic;
 mod citerne;
 mod ressenti;
 mod demo;
@@ -103,6 +105,7 @@ mod alarmes;
 mod voix_radio;
 mod voix;
 mod circulation_aerienne;
+mod collision;
 mod panneaux;
 mod radio;
 mod salle_cours;
@@ -214,6 +217,8 @@ fn main() {
         .add_plugins(tableau::TableauPlugin)
         .add_plugins(aeroclub::AeroclubPlugin)
         .add_plugins(personnage::PersonnagePlugin)
+        .add_plugins(pilotes::HumainsPlugin)
+        .add_plugins(vitres::VitresPlugin)
         .add_plugins(trajet::TrajetPlugin)
         // Ciel, brume, HDR, ombres, préréglages graphiques, compteur F3.
         .add_plugins(sol_detail::SolDetailPlugin)
@@ -229,6 +234,7 @@ fn main() {
         .add_plugins(villes::VillesPlugin)
         .add_plugins(pilote_auto::PilotePlugin)
         .add_plugins(herbe::HerbePlugin)
+        .add_plugins(aire_trafic::AireTraficPlugin)
         .add_plugins(citerne::CiternePlugin)
         .add_plugins(ressenti::RessentiPlugin)
         .add_plugins(demo::DemoPlugin)
@@ -251,6 +257,7 @@ fn main() {
         .add_plugins(voix_radio::VoixRadioPlugin)
         .add_plugins(voix::VoixPlugin)
         .add_plugins(circulation_aerienne::CirculationAeriennePlugin)
+        .add_plugins(collision::CollisionPlugin)
         .add_plugins(panneaux::PanneauxPlugin)
         .add_plugins(radio::RadioPlugin)
         .add_plugins(salle_cours::SalleCoursPlugin)
@@ -267,7 +274,10 @@ fn main() {
         // Après chaque pas : toucher des roues, puis publication du bus de variables.
         .add_systems(
             FixedUpdate,
-            (step_flight, detect_landing, publish_simvars).chain().run_if(in_state(AppState::Flight)),
+            // Après un accident (`collision.rs`), l'avion reste figé là où il s'est arrêté.
+            (step_flight.run_if(|c: Res<collision::Crash>| !c.actif), collision::detecter_crash, detect_landing, publish_simvars)
+                .chain()
+                .run_if(in_state(AppState::Flight)),
         )
         // Chaque image : entrées → commandes, puis affichage (pose interpolée).
         .add_systems(

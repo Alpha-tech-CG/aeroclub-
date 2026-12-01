@@ -49,6 +49,7 @@ COULEURS = {
     "verre_bleu": ((0.16, 0.30, 0.42), 0.06, 0.7),
     "verre_teal": ((0.10, 0.42, 0.40), 0.08, 0.5),
     "bande_sombre": ((0.12, 0.14, 0.16), 0.3, 0.4),
+    "asphalte": ((0.20, 0.20, 0.21), 0.9, 0.0),
     "blanc": ((0.93, 0.93, 0.92), 0.5, 0.0),
     "siege_rouge": ((0.70, 0.12, 0.10), 0.7, 0.0),
     "siege_bleu": ((0.12, 0.25, 0.60), 0.7, 0.0),
@@ -325,82 +326,538 @@ def voute_fermee(cx, cy, z0, long_x, r, nom, n=16):
         maillage("pignon", v, f, nom)
 
 
+def poser(modele, x, y, cap):
+    """Repère « poste:<modele>:<n> » : le jeu y pose le modèle détaillé de
+    assets/aire/aire.glb (tools/blender/aire_trafic.py) avec ses niveaux de
+    détail. `cap` (rad, depuis +X) = avant du modèle."""
+    _POSES[modele] = _POSES.get(modele, 0) + 1
+    ob = bpy.data.objects.new(f"poste:{modele}:{_POSES[modele]}", None)
+    ob.location = (x, y, 0.0)
+    ob.rotation_euler = (0.0, 0.0, cap)
+    bpy.context.scene.collection.objects.link(ob)
+    return ob
+
+
+_POSES = {}
+
+
+def avion_ligne(cx, cy, cap, modele="moyen_courrier", escale=()):
+    """Avion de ligne garé (centre du fuselage en (cx, cy), nez vers `cap`) et
+    véhicules de l'escale autour, dans le repère de l'avion (x vers le nez,
+    y vers la gauche) :
+    - « repoussage » : barre de tractage à la roulette avant, tracteur face à l'avion ;
+    - « gpu » : groupe de parc sous le nez, côté droit ;
+    - « soute_av » / « soute_ar » : tapis à bagages aux soutes droites, tracteur
+      et trois chariots le long du fuselage ;
+    - « plein » : avitailleur sous l'aile droite, devant le bord d'attaque ;
+    - « bus » / « soute_g » (régional) : bus côté gauche près de la porte
+      arrière, tapis à la soute avant gauche."""
+    ca, sa = math.cos(cap), math.sin(cap)
+
+    def P(x, y):
+        return (cx + x * ca - y * sa, cy + x * sa + y * ca)
+
+    def vehicule(nom, x, y, rel):
+        poser(nom, *P(x, y), cap + rel)
+
+    poser(modele, cx, cy, cap)
+    pi = math.pi
+    if modele == "moyen_courrier":
+        xn = 19.0 - 5.1                                   # roulette avant
+        if "repoussage" in escale:
+            vehicule("barre_remorquage", xn + 2.4, 0.0, pi)
+            vehicule("tracteur_repoussage", xn + 4.9 + 3.3, 0.0, pi)
+        if "gpu" in escale:
+            vehicule("gpu", 15.0, -3.6, 0.0)
+        for soute, xs in (("soute_av", 19.0 - 8.5), ("soute_ar", 19.0 - 25.4)):
+            if soute in escale:
+                vehicule("tapis_bagages", xs, -2.25 - 3.9, pi / 2)
+                xt = xs + (2.0 if soute == "soute_av" else -2.0)
+                sens = -1.0 if soute == "soute_av" else 1.0
+                vehicule("tracteur_bagages", xt, -9.5, 0.0 if sens < 0 else pi)
+                for k in range(3):
+                    vehicule("chariot_bagages", xt + sens * (3.1 + 3.4 * k), -9.5, 0.0 if sens < 0 else pi)
+        if "plein" in escale:
+            vehicule("avitailleur", 8.6, -11.5, 0.0)
+    else:                                                 # régional (27,2 m)
+        if "gpu" in escale:
+            vehicule("gpu", 9.5, -3.2, 0.0)
+        if "soute_g" in escale:
+            vehicule("tapis_bagages", 13.6 - 4.25, 1.45 + 3.9, -pi / 2)
+        if "bus" in escale:
+            vehicule("bus_piste", -7.5, 8.0, 0.0)
+
+
+def passerelle(racine, rotonde, bout, z_porte=3.75):
+    """Passerelle télescopique : couloir fixe vitré sur poteaux (racine →
+    rotonde, au niveau des départs), rotonde sur fût, tunnel en trois tronçons
+    emboîtés (tôle nervurée, bandeau vitré), portique de roulement (vérins,
+    bogies à quatre roues), cabine orientable à soufflet contre la porte avant
+    de l'avion, escalier de service jusqu'au sol."""
+    zr = 5.6
+    (x0, y0), (x1, y1), (x2, y2) = racine, rotonde, bout
+    a1 = math.atan2(y1 - y0, x1 - x0)
+    L1 = math.hypot(x1 - x0, y1 - y0)
+    boite((x0 + x1) / 2, (y0 + y1) / 2, zr - 1.4, L1, 3.0, 2.9, "verre_teal", rot=a1)
+    boite((x0 + x1) / 2, (y0 + y1) / 2, zr + 1.5, L1, 3.3, 0.35, "blanc", rot=a1)
+    boite((x0 + x1) / 2, (y0 + y1) / 2, zr - 1.75, L1, 3.3, 0.35, "blanc", rot=a1)
+    k = int(L1 / 3.0)
+    for i in range(1, k):                                 # montants des vitrages
+        t = i / k
+        boite(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, zr - 1.4, 0.18, 3.06, 2.9, "blanc", rot=a1)
+    for t in (0.33, 0.66):
+        cylindre(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, 0.0, 0.35, zr - 1.75, "beton_gris", n=8)
+    cylindre(x1, y1, 0.0, 0.9, zr - 1.6, "beton_gris", n=12)
+    cylindre(x1, y1, zr - 1.6, 2.5, 3.4, "blanc", n=20)
+    cylindre(x1, y1, zr + 1.8, 2.6, 0.25, "metal", n=20)
+    # Tunnel télescopique incliné (trois tronçons emboîtés, de plus en plus étroits).
+    L2 = math.hypot(x2 - x1, y2 - y1)
+    a2 = math.atan2(y2 - y1, x2 - x1)
+    ux, uy = (x2 - x1) / L2, (y2 - y1) / L2
+    z1, z2 = zr - 1.3, z_porte - 0.35
+
+    def le_long(t):
+        return x1 + ux * L2 * t, y1 + uy * L2 * t, z1 + (z2 - z1) * t
+
+    f = [(0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7), (0, 3, 2, 1), (4, 5, 6, 7)]
+    for i, (t0, t1, e) in enumerate(((0.07, 0.46, 1.0), (0.43, 0.76, 0.93), (0.73, 0.9, 0.86))):
+        sx0, sy0, za = le_long(t0)
+        sx1, sy1, zb = le_long(t1)
+        w, h = 3.0 * e, 2.75 * e
+        coins = [(-w / 2, 0), (w / 2, 0), (w / 2, h), (-w / 2, h)]
+        v = []
+        for (sx, sy, z) in ((sx0, sy0, za), (sx1, sy1, zb)):
+            for (d, hz) in coins:
+                v.append((sx - uy * d, sy + ux * d, z + hz))
+        maillage("tunnel", v, f, "metal" if i else "blanc")
+        # Bandeau vitré des deux côtés, nervures (la première plus sombre : bourrelet).
+        for d in (-1, 1):
+            vv = []
+            for (sx, sy, z) in ((sx0, sy0, za), (sx1, sy1, zb)):
+                for hz in (h * 0.42, h * 0.78):
+                    vv.append((sx - uy * d * (w / 2 + 0.03), sy + ux * d * (w / 2 + 0.03), z + hz))
+            maillage("vitres", [vv[0], vv[2], vv[3], vv[1]], [(0, 1, 2, 3)], "verre_bleu")
+        n_ner = max(2, int((t1 - t0) * L2 / 2.2))
+        for j in range(n_ner + 1):
+            sx, sy, z = le_long(t0 + (t1 - t0) * j / n_ner)
+            v = []
+            for dx in (-0.08, 0.08):
+                for (d, hz) in coins:
+                    v.append((sx - uy * d * 1.04 + ux * dx, sy + ux * d * 1.04 + uy * dx, z + hz * 1.03 - 0.04))
+            maillage("nervure", v, f, "metal" if j else "bande_sombre")
+    # Portique de roulement (à 72 %) : poutre, deux vérins, bogies.
+    gx, gy, gz = le_long(0.72)
+    boite(gx, gy, gz - 0.55, 0.7, 3.6, 0.55, "metal", rot=a2)
+    for d in (-1.35, 1.35):
+        lx, ly = gx - uy * d, gy + ux * d
+        cylindre(lx, ly, 0.9, 0.22, gz - 1.45, "metal", n=8)
+        cylindre(lx, ly, 1.6, 0.3, gz - 2.4, "blanc", n=8)
+        boite(lx, ly, 0.35, 1.9, 0.55, 0.55, "bande_sombre", rot=a2)
+        for dd in (-0.65, 0.65):
+            wx, wy = lx + ux * dd, ly + uy * dd
+            for s in (-0.38, 0.38):
+                bpy.ops.mesh.primitive_cylinder_add(vertices=12, radius=0.42, depth=0.32,
+                                                    location=(wx - uy * s, wy + ux * s, 0.42), rotation=(math.pi / 2, 0, a2))
+                finir(bpy.context.object, "bande_sombre")
+    # Cabine au bout (plancher au seuil de la porte), soufflet sombre, auvent.
+    cxp, cyp = x2 - ux * 1.5, y2 - uy * 1.5
+    boite(cxp, cyp, z2 - 0.25, 3.4, 3.9, 3.05, "blanc", rot=a2)
+    boite(x2 - ux * 0.05, y2 - uy * 0.05, z2 - 0.1, 0.5, 3.5, 2.75, "bande_sombre", rot=a2)
+    boite(x2 + ux * 0.25, y2 + uy * 0.25, z2 + 2.5, 0.9, 3.7, 0.25, "bande_sombre", rot=a2)
+    for d in (-1, 1):
+        wx, wy = cxp - uy * d * 1.97, cyp + ux * d * 1.97
+        boite(wx, wy, z2 + 1.0, 2.2, 0.06, 1.1, "verre_bleu", rot=a2)
+    boite(cxp, cyp, z2 + 2.85, 3.0, 3.4, 0.4, "metal", rot=a2)  # groupe de climatisation
+    # Escalier de service : de la cabine (côté droit) au sol, rampe.
+    d = -2.3
+    hx, hy = cxp - uy * d, cyp + ux * d
+    hz = z2 - 0.25
+    n_m = max(4, int(hz / 0.19))
+    for k in range(n_m):
+        fr = k / n_m
+        px, py = hx - ux * (fr * hz * 1.1), hy - uy * (fr * hz * 1.1)
+        boite(px, py, hz * (1 - fr) - 0.05, 0.3, 1.0, 0.05, "metal", rot=a2)
+    for s in (-0.5, 0.5):
+        p0 = (hx - uy * s, hy + ux * s)
+        p1 = (p0[0] - ux * hz * 1.1, p0[1] - uy * hz * 1.1)
+        barre((p0[0], p0[1], hz + 1.0), (p1[0], p1[1], 0.9), 0.04, "metal")
+        barre((p0[0], p0[1], hz), (p1[0], p1[1], 0.0), 0.05, "metal")
+
+
+def viaduc(pts, z_de, larg, nom="beton_gris"):
+    """Chaussée surélevée sur un tracé [(x, y)] : tablier, garde-corps, piles.
+    `z_de(s)` donne la hauteur du dessus selon l'abscisse curviligne."""
+    s = [0.0]
+    for a, b in zip(pts, pts[1:]):
+        s.append(s[-1] + math.dist(a, b))
+    nrm = []
+    for i in range(len(pts)):
+        a, b = pts[max(i - 1, 0)], pts[min(i + 1, len(pts) - 1)]
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        L = math.hypot(dx, dy) or 1.0
+        nrm.append((-dy / L, dx / L))
+    v, f = [], []
+    prof = [(-larg / 2 - 0.3, -1.1), (-larg / 2 - 0.3, 1.0), (-larg / 2, 1.0), (-larg / 2, 0.0),
+            (larg / 2, 0.0), (larg / 2, 1.0), (larg / 2 + 0.3, 1.0), (larg / 2 + 0.3, -1.1)]
+    m = len(prof)
+    for (x, y), (nx, ny), si in zip(pts, nrm, s):
+        z = z_de(si)
+        for d, dz in prof:
+            v.append((x + nx * d, y + ny * d, z + dz))
+    for i in range(len(pts) - 1):
+        for j in range(m):
+            a, b = i * m + j, i * m + (j + 1) % m
+            f.append((a, b, b + m, a + m))
+    maillage("viaduc", v, f, nom)
+    # Bandes blanches de rive sur le tablier.
+    for d in (-larg / 2 + 0.4, larg / 2 - 0.4):
+        vv = []
+        for (x, y), (nx, ny), si in zip(pts, nrm, s):
+            z = z_de(si) + 0.03
+            vv += [(x + nx * (d - 0.08), y + ny * (d - 0.08), z), (x + nx * (d + 0.08), y + ny * (d + 0.08), z)]
+        maillage("rive", vv, [(2 * i, 2 * i + 1, 2 * i + 3, 2 * i + 2) for i in range(len(pts) - 1)], "blanc")
+    # Piles tous les ~16 m là où le tablier est assez haut.
+    prochain = 8.0
+    for (x, y), si in zip(pts, s):
+        if si >= prochain:
+            prochain = si + 16.0
+            z = z_de(si)
+            if z > 2.5:
+                cylindre(x, y, 0.0, 0.7, z - 1.1, "beton_gris", n=10)
+
+
+def voute_plate(cx, cy, z0, long_x, demi, haut, nom, n=12):
+    """Berceau surbaissé (axe X) : demi-largeur `demi`, flèche `haut`, pignons fermés."""
+    v, f = [], []
+    for i in range(n + 1):
+        t = math.pi * i / n
+        for x in (cx - long_x / 2, cx + long_x / 2):
+            v.append((x, cy + demi * math.cos(t), z0 + haut * math.sin(t)))
+    for i in range(n):
+        a = 2 * i
+        f.append((a, a + 2, a + 3, a + 1))
+    maillage("voute", v, f, nom)
+    for x in (cx - long_x / 2, cx + long_x / 2):
+        w = [(x, cy + demi * math.cos(math.pi * i / n), z0 + haut * math.sin(math.pi * i / n)) for i in range(n + 1)]
+        maillage("pignon", w, [tuple(range(n + 1))], "verre_teal")
+
+
+def mat_mosaique(nom="mosaique_doree", cases=64):
+    """Matériau à mosaïque de carreaux dorés, ocre et bruns (image créée ici)."""
+    if nom in _MATS:
+        return _MATS[nom]
+    import random
+    rnd = random.Random(7)
+    img = bpy.data.images.new(nom, cases * 4, cases * 4)
+    teintes = [(0.78, 0.62, 0.30), (0.66, 0.50, 0.24), (0.86, 0.74, 0.46), (0.56, 0.40, 0.20), (0.92, 0.84, 0.62), (0.47, 0.33, 0.18)]
+    px = [0.0] * (cases * 4 * cases * 4 * 4)
+    for cy in range(cases):
+        for cx in range(cases):
+            r, g, b = rnd.choice(teintes)
+            for dy in range(4):
+                for dx in range(4):
+                    joint = dx == 0 or dy == 0
+                    k = (((cy * 4 + dy) * cases * 4) + cx * 4 + dx) * 4
+                    f = 0.55 if joint else 1.0
+                    px[k:k + 4] = [r * f, g * f, b * f, 1.0]
+    img.pixels = px
+    img.pack()
+    m = bpy.data.materials.new(nom)
+    m.use_nodes = True
+    nt = m.node_tree
+    bsdf = nt.nodes["Principled BSDF"]
+    tex = nt.nodes.new("ShaderNodeTexImage")
+    tex.image = img
+    tex.interpolation = "Closest"
+    nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    bsdf.inputs["Roughness"].default_value = 0.35
+    bsdf.inputs["Metallic"].default_value = 0.45
+    _MATS[nom] = m
+    return m
+
+
+def siege_ecair():
+    """Siège d'ECAir, boulevard Denis-Sassou-Nguesso, face à l'aérogare
+    (empreinte OSM way 478099239, ODbL) : volume en œuf couché habillé d'une
+    mosaïque dorée, corps vitré vert d'eau accolé au nord. Allure d'après une
+    photo publique (Wikimedia Commons, CC BY-SA), sans logo ni inscription.
+    Repère : Y = grand axe (cap du POI), origine = centre de l'empreinte."""
+    cx, cy, A, B, H = 2.0, -8.0, 18.0, 25.0, 17.0
+    n, etages = 36, 14
+    v, f, uv = [], [], []
+
+    def echelle(z):                              # profil d'œuf : bombé, sommet arrondi tronqué
+        t = z / H
+        return 0.9 + 0.1 * math.sin(math.pi * min(t / 0.45, 1.0) / 2) if t < 0.45 else math.sqrt(max(1.0 - ((t - 0.45) / 0.62) ** 2, 0.0))
+
+    for j in range(etages + 1):
+        z = H * j / etages
+        sc = echelle(z)
+        for i in range(n + 1):
+            a = 2 * math.pi * i / n
+            v.append((cx + A * sc * math.cos(a), cy + B * sc * math.sin(a), z))
+            uv.append((8.0 * i / n, 3.0 * z / H))
+    for j in range(etages):
+        for i in range(n):
+            a = j * (n + 1) + i
+            f.append((a, a + 1, a + n + 2, a + n + 1))
+    me = bpy.data.meshes.new("ecair")
+    me.from_pydata(v, [], f)
+    lay = me.uv_layers.new(name="UVMap")
+    for poly in me.polygons:
+        for li in poly.loop_indices:
+            lay.data[li].uv = uv[me.loops[li].vertex_index]
+    me.update()
+    ob = bpy.data.objects.new("ecair", me)
+    bpy.context.scene.collection.objects.link(ob)
+    ob.data.materials.append(mat_mosaique())
+    # Toit plat au sommet tronqué.
+    zt = H
+    sc = echelle(zt - 0.01)
+    maillage("toit_ecair", [(cx + A * sc * math.cos(2 * math.pi * i / n), cy + B * sc * math.sin(2 * math.pi * i / n), zt) for i in range(n)],
+             [tuple(range(n))], "beton_blanc")
+    # Bandeaux vitrés (rubans de fenêtres) sur la mosaïque.
+    for zb in (4.0, 8.0, 12.0):
+        sc = echelle(zb) + 0.004
+        w = []
+        for i in range(n + 1):
+            a = 2 * math.pi * i / n
+            for dz in (0.0, 1.1):
+                w.append((cx + A * sc * math.cos(a), cy + B * sc * math.sin(a), zb + dz))
+        maillage("ruban", w, [(2 * i, 2 * i + 2, 2 * i + 3, 2 * i + 1) for i in range(n)], "verre_teal")
+    # Corps vitré accolé au nord (entrée), et socle.
+    boite(-1.0, 14.0, 0.0, 20.0, 14.0, 19.0, "verre_teal")
+    boite(-1.0, 14.0, 19.0, 20.6, 14.6, 0.8, "blanc")
+    for x in (-10.8, -4.0, 2.0, 8.8):
+        boite(x, 7.0, 0.0, 0.4, 0.4, 19.0, "metal")
+    boite(cx, cy, 0.0, 2 * A + 6, 2 * B + 6, 0.3, "beton_gris")
+
+
+# --- Toiture du bloc central de Maya-Maya (relevée sur la vue aérienne) ---
+# Repère de l'aérogare : X vers la ville, Y = axe long au 050°.
+BANDE = 17.0                                   # profondeur de la bande avant (m)
+COQUES = [-60.0, -40.0, -20.0, 0.5, 21.0, 41.0]  # coutures entre coques (milieu)
+
+
+def toit_avant(y):
+    """Bord avant (côté ville) de la toiture : suit le viaduc des départs."""
+    return 68.0 + 0.0011 * y * y
+
+
+def toit_bande(y, w):
+    """Hauteur de la bande avant : w = 0 contre les coques, 1 au bord avant."""
+    return 18.7 - 4.4 * w * w
+
+
+def toiture_maya_maya(fac, ZD):
+    """Toiture continue du bloc central (voir aerogare_maya_maya)."""
+    xa = lambda y: fac(y) + 22.0                     # sous le flanc du berceau du hall
+    xb = lambda y: toit_avant(y) - BANDE + 1.2        # coques jusque sous la bande avant
+    nu = 16
+
+    def couture(k, u):                               # couture k en S, u ∈ [0, 1] de l'arrière à l'avant
+        return COQUES[k] + 3.0 * math.sin(math.pi * u) - 1.5 * math.sin(2 * math.pi * u)
+
+    def nappe(pts, nom="toit_argent"):
+        """Grille de sommets [rangée][colonne] → faces des deux côtés."""
+        v, f = [], []
+        nr, nc = len(pts), len(pts[0])
+        for r in pts:
+            v += r
+        for i in range(nr - 1):
+            for j in range(nc - 1):
+                a, b = i * nc + j, (i + 1) * nc + j
+                f.append((a, b, b + 1, a + 1))
+        ob = maillage("toiture", v, f, nom)
+        for poly in ob.data.polygons:                # tôle cintrée : ombrage lisse
+            poly.use_smooth = True
+        return ob
+
+    def hauteur_coque(v, u, k, n):
+        """Coque k sur n : bombée en travers (v), plus haute côté +Y (écailles),
+        crête douce dans la longueur (u) ; les lobes d'extrémité se relèvent."""
+        z = 17.0 + 1.9 * math.sin(math.pi * v) + 0.9 * v + 0.8 * math.sin(math.pi * u)
+        if k == 0:
+            z += 7.0 * (1.0 - v) ** 2.4 * (0.35 + 0.65 * math.sin(math.pi * u))
+        if k == n - 1:
+            z += 6.0 * v ** 2.4 * (0.35 + 0.65 * math.sin(math.pi * u))
+        return z
+
+    n = len(COQUES) + 1
+    bords = []                                        # bord extérieur des lobes (vitrage dessous)
+    for k in range(n):
+        lignes = []
+        for i in range(nu + 1):
+            u = i / nu
+            # Lobes : dépassent en Y, surtout au milieu de la profondeur.
+            if k == 0:
+                y0, y1 = -80.0 - 15.0 * math.sin(math.pi * u), couture(0, u) + 1.4
+            elif k == n - 1:
+                y0, y1 = couture(k - 1, u), 72.0 + 12.0 * math.sin(math.pi * u) ** 1.5
+            else:
+                y0, y1 = couture(k - 1, u), couture(k, u) + 1.4   # recouvre la coque suivante
+            ym = (y0 + y1) / 2
+            x0, x1 = xa(ym), xb(ym)
+            x = x0 + (x1 - x0) * u
+            ligne = []
+            for j in range(9):
+                v = j / 8
+                ligne.append((x, y0 + (y1 - y0) * v, hauteur_coque(v, u, k, n)))
+            lignes.append(ligne)
+            if k == 0:
+                bords.append(ligne[0])
+        nappe(lignes)
+        if k == n - 1:
+            bords_d = [l[-1] for l in lignes]
+        # Fente de lumière courbe au milieu des coques centrales (de X ≈ 2 à 32 m).
+        if 0 < k < n - 1:
+            pts = []
+            for i in range(13):
+                t = i / 12
+                x = 2.0 + 30.0 * t
+                u = (x - xa(COQUES[k - 1])) / (xb(COQUES[k - 1]) - xa(COQUES[k - 1]))
+                y = (couture(k - 1, u) + couture(k, u) + 1.4) / 2 + 2.0 * math.sin(math.pi * t)
+                z = hauteur_coque(0.5, u, k, n) + 0.12
+                pts.append([(x, y - 0.9, z), (x, y + 0.9, z)])
+            nappe(pts, "bande_sombre")
+    # Vitrage sous les lobes relevés (du sol au bord de la tôle).
+    for bord in (bords, bords_d):
+        nappe([[(x, y, 0.0) for x, y, _ in bord], [(x, y, z - 0.4) for x, y, z in bord]], "verre_teal")
+    # Bande avant longitudinale : redescend vers la ville, couvre le trottoir des départs.
+    ys = [-80.0 + 152.0 * i / 40 for i in range(41)]
+    lignes = []
+    for y in ys:
+        xf = toit_avant(y)
+        lignes.append([(xf - BANDE + BANDE * w, y, toit_bande(y, w)) for w in (j / 8 for j in range(9))])
+    nappe(lignes)
+    # Rive du bord avant (liseré clair) et sous-face sombre visible du trottoir.
+    nappe([[(toit_avant(y), y, toit_bande(y, 1.0)), (toit_avant(y) + 0.3, y, toit_bande(y, 1.0) - 0.6)] for y in ys], "blanc")
+    # Couture entre bande avant et coques (relevé visible du ciel).
+    nappe([[(toit_avant(y) - BANDE, y, toit_bande(y, 0.0) - 0.3), (toit_avant(y) - BANDE, y, toit_bande(y, 0.0) + 0.25)] for y in ys], "metal")
+
+
 def aerogare_maya_maya():
-    """Aérogare de Maya-Maya (empreinte OSM 251 × 134 m, axe au 050°, parallèle
-    à la piste ; tracé avec les pistes en −X puis retourné : pistes en +X dans
-    le fichier exporté). D'après photos aériennes (références) :
-    - façade côté pistes en verre vert d'eau, bombée vers l'extérieur, rayée de
-      lisses horizontales, qui s'arrondit autour de l'extrémité −Y ;
-    - au-dessus, un auvent blanc continu en fort débord ;
-    - derrière, un grand volume de toiture argentée en berceaux successifs
-      perpendiculaires à la façade (silhouette ondulée), avec verrières ;
-    - quatre passerelles fixes obliques vers l'aire de trafic, rotondes et
-      tunnels télescopiques ; jetée basse prolongeant l'aérogare côté −Y ;
-    - côté ville, viaduc d'accès surélevé."""
-    X_PISTE, X_VILLE = -35.0, 55.0
-    Y_NORD, Y_ARC = 115.0, -70.0
-    R = (X_VILLE - X_PISTE) / 2                      # demi-largeur : extrémité arrondie
-    C = (X_PISTE + R, Y_ARC)
-    # Chemin de la façade en plan : droite côté pistes puis demi-cercle autour de −Y.
-    chemin = []
-    for k in range(19):
-        chemin.append(((X_PISTE, Y_NORD - (Y_NORD - Y_ARC) * k / 18), (-1.0, 0.0)))
-    for k in range(1, 25):
-        t = math.pi + math.pi * k / 24
-        chemin.append(((C[0] + R * math.cos(t), C[1] + R * math.sin(t)), (math.cos(t), math.sin(t))))
-    H = 16.0                                          # hauteur du vitrage
+    """Aérogare de Maya-Maya, calée sur l'empreinte OSM (way 1094488819, ODbL),
+    les viaducs OSM des départs (ways 786435827/28/29/30, 322956959, 422527046)
+    et, pour les volumes, la vue aérienne de développement et les photos
+    publiques (rien n'est copié ni tracé : volumes, couleurs et matériaux).
+    - Deux niveaux : arrivées au rez-de-chaussée, départs à l'étage (+7 m),
+      desservis par la rampe en boucle côté ville (viaduc) ;
+    - hall d'embarquement courbe à toit métallique argenté en berceau, façades
+      vitrées vert d'eau, longé côté pistes par une jetée basse à toit sombre ;
+    - bloc central sous UNE toiture métallique argentée continue (relevée sur la
+      vue aérienne) : sept coques transversales qui se chevauchent en écailles,
+      coutures en S, une fente de lumière courbe au milieu des cinq coques
+      centrales, deux lobes d'extrémité évasés qui se relèvent en pavillon
+      au-dessus d'un vitrage ; côté ville, une bande longitudinale qui
+      redescend et couvre le trottoir des départs jusqu'au bord du viaduc
+      (colonnes à branches posées sur le tablier) ;
+    - six passerelles télescopiques ; repères « poste:<modele>:<n> » où le jeu
+      pose les avions de ligne et véhicules d'escale détaillés (aire_trafic.py).
+    Repère : X = sud-est (ville), Y = axe long au 050°, origine = point du POI."""
+    ZD = 7.0                                  # niveau des départs
 
-    def bombe(z):                                     # débord du verre à la hauteur z
-        return 4.5 * math.sin(0.5 * math.pi * z / H)
+    def fac(y):                               # bord côté pistes du hall (courbe OSM)
+        return -47.0 - 0.00132 * y * y
 
-    # Hall (volume intérieur opaque, en retrait du verre).
-    interieur = [(p[0] - n[0] * 1.0, p[1] - n[1] * 1.0) for p, n in chemin] + [(X_VILLE - 1.0, Y_NORD)]
-    prisme(interieur, 0, H + 1, "beton_blanc")
-    balayage(chemin, [(bombe(H * j / 8), H * j / 8) for j in range(9)], "verre_teal")
-    for j in range(1, 8):                             # lisses horizontales
-        z = H * j / 8
-        d = bombe(z) + 0.12
-        balayage(chemin, [(d, z - 0.18), (d + 0.12, z), (d, z + 0.18)], "metal")
-    # Auvent : bandeau de rive blanc en débord, puis dalle de toiture.
-    balayage(chemin, [(bombe(H) - 0.5, H), (8.0, H + 0.6), (8.5, H + 2.6), (bombe(H) - 0.5, H + 3.0)], "blanc")
-    rive = [(p[0] + n[0] * 8.0, p[1] + n[1] * 8.0) for p, n in chemin] + [(X_VILLE + 8.0, Y_NORD)]
-    prisme(rive, H + 2.0, H + 2.8, "toit_argent")
-    # Grand volume de toiture : berceaux argentés perpendiculaires à la façade.
-    nb, y0, y1 = 6, -82.0, 108.0
-    larg = (y1 - y0) / nb
-    for k in range(nb):
-        y = y0 + larg * (k + 0.5)
-        voute_fermee(14.0, y, H + 2.0, 72.0, larg / 2 - 0.2, "toit_argent")
-        boite(14.0, y, H + 2.0 + larg / 2 - 1.2, 54.0, 3.0, 1.6, "verre_teal")     # verrière de faîtage
-        for x in (-22.1, 50.1):                                                    # oculus des pignons
-            boite(x, y, H + 4.0, 0.6, larg * 0.45, 6.0, "verre_teal")
-    # Passerelles : couloir fixe oblique, rotonde, tunnel télescopique.
-    for y in (-40.0, 0.0, 40.0, 80.0):
-        dx, dy = -math.cos(math.radians(40)), -math.sin(math.radians(40))
-        x0 = X_PISTE - bombe(6.0)
-        cx, cy = x0 + dx * 12, y + dy * 12
-        boite(cx, cy, 5.0, 24.0, 3.2, 3.2, "verre_teal", rot=math.atan2(dy, dx))
-        boite(cx, cy, 8.2, 24.6, 3.8, 0.5, "blanc", rot=math.atan2(dy, dx))
-        rx, ry = x0 + dx * 24, y + dy * 24
-        cylindre(rx, ry, 0, 2.2, 8.6, "blanc", n=16)
-        boite(rx - 10, ry, 4.4, 20.0, 3.4, 3.4, "blanc")
-        cylindre(rx - 19, ry, 0, 0.5, 4.4, "beton_gris", n=8)
-    # Jetée basse prolongeant l'aérogare côté −Y (vitrée côté pistes).
-    boite(-27.0, -152.0, 0, 26.0, 80.0, 9.0, "beton_blanc")
-    boite(-40.3, -152.0, 2.0, 0.6, 78.0, 5.0, "verre_teal")
-    boite(-27.0, -152.0, 9.0, 30.0, 84.0, 0.8, "toit_argent")
-    for y in (-135.0, -170.0):
-        boite(-50.0, y, 4.0, 18.0, 3.2, 3.4, "blanc")
-        cylindre(-58.0, y, 0, 0.5, 4.0, "beton_gris", n=8)
-    # Côté ville : viaduc d'accès surélevé sur piles.
-    boite(X_VILLE + 14.0, 20.0, 7.0, 14.0, 170.0, 1.2, "beton_gris")
-    boite(X_VILLE + 7.5, 20.0, 8.2, 0.5, 170.0, 1.1, "blanc")
-    for k in range(9):
-        cylindre(X_VILLE + 14.0, -65.0 + k * 21.25, 0, 0.8, 7.0, "beton_gris", n=10)
-    # Construit avec les pistes en −X ; dans le jeu, les pistes sont du côté +X
-    # du repère monument (vérifié en capture) : demi-tour autour du centre.
-    for ob in bpy.context.scene.objects:
-        ob.matrix_world = mathutils.Matrix.Rotation(math.pi, 4, "Z") @ ob.matrix_world
+    def normale(y):                           # vers les pistes
+        dx = -0.00264 * y
+        n = math.hypot(1.0, dx)
+        return (-1.0 / n, dx / n)
+
+    ys = [-123.0 + 246.0 * k / 41 for k in range(42)]
+    # 1. Jetée basse côté pistes (salles d'embarquement), toit sombre.
+    PJ = 12.0
+    yj = [-118.0 + 250.0 * k / 40 for k in range(41)]
+    ext = [(fac(y) + normale(y)[0] * PJ, y + normale(y)[1] * PJ) for y in yj]
+    prisme(ext + [(fac(y), y) for y in reversed(yj)], 0.0, 9.0, "verre_teal", toit="toit_sombre")
+    balayage([((fac(y), y), normale(y)) for y in yj], [(PJ + 0.3, 9.0), (PJ + 0.3, 9.8), (-0.2, 9.8)], "blanc")
+    # 2. Hall courbe : façades vitrées, berceau argenté.
+    P, H0, H1 = 30.0, 10.0, 19.0
+    chemin = [((fac(y), y), normale(y)) for y in ys]
+
+    def profil(n=14):
+        pts = [(0.0, 0.0), (0.0, H0)]
+        for i in range(1, n + 1):
+            t = math.pi * i / n
+            pts.append((-P / 2 + P / 2 * math.cos(t), H0 + (H1 - H0) * math.sin(t)))
+        pts.append((-P, 0.0))
+        return pts
+
+    balayage(chemin, [(0.0, 0.0), (0.0, H0)], "verre_teal")
+    balayage(chemin, profil()[1:-1], "toit_argent")
+    balayage(chemin, [(-P, H0), (-P, 0.0)], "verre_teal")
+    for y in ys[::4]:                         # arcs de rive plus clairs
+        (px, py), (nx, ny) = (fac(y), y), normale(y)
+        pr = profil()[1:-1]
+        for (d0, z0), (d1, z1) in zip(pr, pr[1:]):
+            barre((px + nx * d0, py + ny * d0, z0 + 0.15), (px + nx * d1, py + ny * d1, z1 + 0.15), 0.2, "blanc", n=4)
+    for y in (ys[0], ys[-1]):                 # pignons vitrés
+        (px, py), (nx, ny) = (fac(y), y), normale(y)
+        v = [(px + nx * d, py + ny * d, z) for d, z in profil()]
+        maillage("pignon", v, [tuple(range(len(v)))], "verre_teal")
+    # 3. Bloc central : deux niveaux, berceaux transversaux en gradins.
+    contour = [(-22.0, -66.0), (14.0, -66.0), (17.0, -80.0), (56.0, -74.0), (59.0, -40.0), (60.0, 0.0),
+               (59.0, 40.0), (57.0, 74.0), (17.0, 84.0), (14.0, 67.0), (-22.0, 67.0)]
+    prisme(contour, 0.0, 16.5, "beton_blanc", toit="toit_argent")
+    toiture_maya_maya(fac, ZD)
+    # Façade côté ville : arrivées (bas), dalle des départs, départs (haut).
+    boite(60.5, 0.0, 0.0, 0.8, 146.0, ZD - 0.6, "verre_teal")
+    boite(60.8, 0.0, ZD - 0.6, 1.0, 148.0, 1.0, "blanc")
+    boite(60.5, 0.0, ZD + 0.4, 0.8, 146.0, 15.0 - ZD - 0.4, "verre_teal")
+    for y in range(-72, 74, 6):
+        boite(61.0, y, 0.0, 0.3, 0.25, 15.0, "metal")
+    # 4. Rampe des départs (tracés OSM) : tablier devant la façade, deux bras.
+    def rampe(pts, z0, z1):
+        s_tot = sum(math.dist(a, b) for a, b in zip(pts, pts[1:]))
+        return lambda s: z0 + (z1 - z0) * min(max(s / s_tot, 0.0), 1.0)
+
+    devant_a = [(73.6, 71.0), (72.3, 66.7), (67.4, 41.4), (65.1, 21.3), (63.7, 0.2), (64.8, -25.8), (67.3, -50.7), (71.6, -67.2), (75.6, -77.5)]
+    devant_b = [(82.6, 68.8), (81.7, 65.0), (77.2, 40.9), (74.2, 16.0), (73.4, -5.8), (75.8, -30.4), (79.1, -53.5), (83.3, -71.3), (84.9, -75.1)]
+    viaduc(devant_a, lambda s: ZD, 8.5)
+    viaduc(devant_b, lambda s: ZD, 8.5)
+    bras_ne = [(264.7, 116.3), (256.9, 110.2), (247.6, 104.1), (237.8, 100.3), (225.3, 99.4), (174.0, 98.2), (125.2, 97.6),
+               (112.4, 97.2), (106.6, 96.3), (100.6, 95.5), (95.3, 94.6), (91.3, 93.2), (87.3, 90.4), (82.8, 86.4), (78.4, 80.7), (75.8, 76.2), (73.6, 71.0)]
+    viaduc(bras_ne, rampe(bras_ne, 0.2, ZD), 8.5)
+    bras_ne_b = [(106.6, 96.3), (101.9, 93.8), (97.9, 90.9), (93.7, 86.9), (90.2, 82.6), (87.2, 78.2), (84.3, 73.0), (82.6, 68.8)]
+    viaduc(bras_ne_b, lambda s: ZD, 8.0)
+    bras_s = [(75.6, -77.5), (76.9, -80.5), (79.2, -84.2), (81.9, -87.3), (86.5, -91.4), (89.1, -92.9), (92.0, -93.9), (99.6, -95.7),
+              (107.7, -96.6), (132.7, -98.4), (178.7, -98.3), (208.3, -98.1), (234.3, -98.8), (243.9, -99.4)]
+    viaduc(bras_s, rampe(bras_s, ZD, 0.2), 8.5)
+    bras_s_b = [(84.9, -75.1), (87.0, -78.9), (90.1, -83.2), (94.1, -86.7), (107.7, -96.6)]
+    viaduc(bras_s_b, lambda s: ZD, 8.0)
+    # Voie des arrivées au sol, sous le tablier.
+    boite(72.0, -3.0, 0.0, 26.0, 150.0, 0.3, "bande_sombre")
+    # 5. Colonnes à branches sous le bord avant de la toiture, sur le tablier.
+    for y in range(-63, 64, 14):
+        x = toit_avant(y) - 4.5
+        zt = toit_bande(y, 1.0 - 4.5 / BANDE) - 0.3
+        cylindre(x, y, ZD, 0.45, 4.5, "blanc", n=12)
+        for dx, dy in ((-3.5, -3.0), (-3.5, 3.0), (3.0, -3.0), (3.0, 3.0)):
+            barre((x, y, ZD + 4.3), (x + dx, y + dy, zt + 0.6 * (dx < 0)), 0.18, "blanc", n=6)
+    # 6. Passerelles (relevées sur la vue aérienne) et avions à quai.
+    portes = [((-66.0, -99.2), (-101.7, -97.7), (-130.7, -104.4)),
+              ((-59.2, -59.9), (-98.4, -58.0), (-129.9, -63.2)),
+              ((-55.1, -12.8), (-97.0, -7.6), (-130.3, 1.2)),
+              ((-61.7, 50.8), (-100.4, 53.3), (-132.1, 44.6)),
+              ((-70.4, 115.1), (-106.1, 117.9), (-123.4, 129.6)),
+              ((-86.4, 128.5), (-96.2, 172.0), (-120.6, 214.2))]
+    for racine, rot, bout in portes:
+        passerelle(racine, rot, bout)
+    # Avions : porte avant gauche (4,6 m derrière le nez) contre la cabine ;
+    # escales en cours (repoussage, bagages, plein, groupe de parc).
+    escales = {0: ("repoussage", "gpu", "soute_av"), 2: ("gpu", "soute_av", "soute_ar", "plein"), 3: ("gpu", "soute_ar")}
+    for i, escale in escales.items():
+        _, rot, bout = portes[i]
+        nx, ny = normale(bout[1])
+        cap = math.atan2(-ny, -nx)            # nez vers l'aérogare
+        ca, sa = math.cos(cap), math.sin(cap)
+        cx = bout[0] - ca * (19.0 - 4.6) - (-sa) * 2.45
+        cy = bout[1] - sa * (19.0 - 4.6) - ca * 2.45
+        avion_ligne(cx, cy, cap, escale=escale)
+    # Poste éloigné (vue aérienne) : turbopropulseur régional, bus de piste.
+    avion_ligne(-144.7, -162.2, 0.0, "regional", escale=("gpu", "soute_g", "bus"))
+    poser("follow_me", -128.0, -186.0, math.pi / 2)
 
 
 def cathedrale_sacre_coeur():
@@ -572,6 +1029,7 @@ MONUMENTS = {
     "tours-jumelles": tours_jumelles,
     "pont-du-15-aout": pont_du_15_aout,
     "aerogare-maya-maya": aerogare_maya_maya,
+    "siege-ecair": siege_ecair,
     "cathedrale-sacre-coeur": cathedrale_sacre_coeur,
     "gare-pointe-noire": gare_pointe_noire,
 }
@@ -584,6 +1042,7 @@ def main():
     for nom in noms:
         bpy.ops.wm.read_factory_settings(use_empty=True)
         _MATS.clear()
+        _POSES.clear()
         MONUMENTS[nom]()
         bpy.ops.object.select_all(action="SELECT")
         path = os.path.normpath(os.path.join(SORTIE, f"{nom}.glb"))

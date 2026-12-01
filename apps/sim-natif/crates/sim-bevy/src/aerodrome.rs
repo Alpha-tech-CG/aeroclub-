@@ -787,6 +787,7 @@ pub(crate) fn setup_aerodrome(
     let root = commands
         .spawn((
             Name::new(format!("Aérodrome {}", crate::region::r().oaci)),
+            crate::collision::Solide::new("un bâtiment de l'aérodrome"),
             Transform::from_xyz(rwy_center_e(), field_elev() + REVETEMENT, -rwy_center_n())
                 .with_rotation(Quat::from_rotation_y(std::f32::consts::PI - hdg_rad())),
             Visibility::default(),

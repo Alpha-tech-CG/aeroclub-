@@ -645,6 +645,8 @@ pub(crate) fn maj_murs(
             let mut e = commands.spawn((crate::monde::Regional, Mesh3d(meshes.add(m)), MeshMaterial3d(mat), tr, boite, plage.clone(), Name::new(nom)));
             if nom == "Cours" {
                 e.insert(bevy::pbr::NotShadowCaster);
+            } else {
+                e.insert(crate::collision::Solide::new(if nom == "Murs" { "un mur de clôture" } else { "un portail" }));
             }
             es.push(e.id());
         }

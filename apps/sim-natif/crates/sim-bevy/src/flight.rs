@@ -24,12 +24,15 @@ pub(crate) fn dev_start_state() -> State {
             let (n, e) = crate::region::geo_to_local(lat, lon);
             // `ACADEMIE_DEPART_SOL=1` : hauteur comptée depuis le sol local (vues de rue).
             let zero = if std::env::var("ACADEMIE_DEPART_SOL").is_ok() { crate::world::terrain_height(n, e) } else { field_elev() };
-            let mut s = State::level_flight(zero + h as f32, 50.0);
+            // `ACADEMIE_DEPART_VITESSE=m/s` (défaut 50) : ex. 8 m/s roues au sol
+            // (hauteur 1,48 avec `ACADEMIE_DEPART_SOL=1`) pour un essai de roulage.
+            let v: f32 = std::env::var("ACADEMIE_DEPART_VITESSE").ok().and_then(|x| x.parse().ok()).unwrap_or(50.0);
+            let mut s = State::level_flight(zero + h as f32, v);
             let psi = (cap as f32).to_radians();
             s.position.x = n;
             s.position.y = e;
             s.orientation = Quat::from_rotation_z(psi);
-            s.velocity = Vec3::new(psi.cos() * 50.0, psi.sin() * 50.0, 0.0);
+            s.velocity = Vec3::new(psi.cos() * v, psi.sin() * v, 0.0);
             return s;
         }
     }
@@ -244,6 +247,10 @@ pub(crate) const SIM_HZ: f64 = 120.0;
 pub(crate) struct FlightPose {
     prev: Option<(Vec3, Quat)>,
     curr: Option<(Vec3, Quat)>,
+    /// Relèvement d'affichage (m) : écart entre la surface VISIBLE sous l'avion
+    /// (piste, photo HD, chaussée…) et le sol de la physique, effacé en montée
+    /// (`collision::maj_rehausse`). Avion, caméra et cockpit le partagent.
+    pub(crate) rehausse: f32,
 }
 
 fn pose_of(sim: &Sim) -> (Vec3, Quat) {
@@ -256,6 +263,12 @@ fn pose_of(sim: &Sim) -> (Vec3, Quat) {
 impl FlightPose {
     /// Pose à afficher : interpolation entre les deux derniers pas (`alpha` ∈ [0,1]).
     pub(crate) fn render(&self, sim: &Sim, alpha: f32) -> (Vec3, Quat) {
+        let (p, q) = self.render_physique(sim, alpha);
+        (p + Vec3::Y * self.rehausse, q)
+    }
+
+    /// Pose de la physique seule (sans le relèvement d'affichage).
+    pub(crate) fn render_physique(&self, sim: &Sim, alpha: f32) -> (Vec3, Quat) {
         match (self.prev, self.curr) {
             (Some((p0, q0)), Some((p1, q1))) => {
                 // Grand saut (nouveau vol, téléportation) : pas d'interpolation.

@@ -1133,6 +1133,19 @@ fn finalize_mission(
     am.first_time = first;
 }
 
+/// Accident pendant un vol encadré (`collision.rs`) : mission manquée, note
+/// nulle, la cause en tête des observations du débriefing.
+pub(crate) fn accident_mission(am: &mut ActiveMission, raison: &str) {
+    am.finished = true;
+    am.note = 0;
+    am.lettre = "E".into();
+    am.mention = format!("Accident — {raison}");
+    am.observations.insert(0, (format!("accident : {raison}"), 1));
+    am.gained_xp = 0;
+    am.gained_credits = 0;
+    am.first_time = false;
+}
+
 /// Fin de mission (sortie du débriefing) : plus de suivi d'objectifs.
 fn end_mission(mut am: ResMut<ActiveMission>) {
     am.active = false;

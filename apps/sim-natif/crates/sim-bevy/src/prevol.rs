@@ -390,6 +390,8 @@ fn graine_temps() -> u64 {
 pub(crate) fn preparer_visite(p: &mut Prevol, sim: &mut fdm::Simulation, input: &mut FlightInput, av: &mut Avionique) {
     p.nouvelle_visite(graine_temps());
     sim.cold_and_dark();
+    // Avion garé : verrou de commandes posé, portes ouvertes, ceintures défaites.
+    crate::commandes::demander_cabine_garee();
     if p.carburant_bas {
         sim.set_tanks(CARBURANT_BAS_L, CARBURANT_BAS_L);
     }
@@ -407,6 +409,11 @@ pub(crate) fn preparer_visite(p: &mut Prevol, sim: &mut fdm::Simulation, input: 
 pub(crate) fn monter_a_bord(p: &mut Prevol, sim: &mut fdm::Simulation, input: &mut FlightInput, av: &mut Avionique, moteur: bool) {
     p.actif = false;
     input.cockpit_view = true;
+    if moteur {
+        crate::commandes::demander_cabine_prete();
+    } else {
+        crate::commandes::demander_mise_en_route();
+    }
     if moteur {
         sim.magnetos = fdm::Magnetos::Both;
         sim.set_mixture(1.0);

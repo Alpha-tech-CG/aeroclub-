@@ -4183,6 +4183,7 @@ version = "0.2.0"
 dependencies = [
  "bevy",
  "fdm",
+ "fontdue",
  "serde",
  "serde_json",
  "toml",

@@ -220,14 +220,12 @@ impl Default for GameClock {
     }
 }
 
-/// Part de « nuit » (0 = plein jour, 1 = nuit noire) : l'éclairage urbain
-/// s'allume entre 17 h 45 et 18 h 45, s'éteint entre 5 h 45 et 6 h 30.
+/// Part de « nuit » pour l'éclairage urbain (0 = plein jour, 1 = nuit) : les
+/// lampes s'allument quand le soleil passe sous +2° et sont toutes allumées à
+/// −6° (fin du crépuscule civil), selon la vraie heure du coucher du jour.
 pub(crate) fn nuit(h: f32) -> f32 {
-    if h >= 12.0 {
-        smoothstep(17.75, 18.75, h)
-    } else {
-        1.0 - smoothstep(5.75, 6.5, h)
-    }
+    let y = crate::atmosphere::soleil_vrai(h).y;
+    1.0 - smoothstep(-0.105, 0.035, y)
 }
 
 /// Interpolation linéaire entre deux couleurs sRGB.
@@ -369,15 +367,19 @@ pub(crate) fn setup_relief(
 // Cycle jour/nuit : soleil animé et lumière selon l'heure (jour en 8 min).
 // ---------------------------------------------------------------------------
 
-/// Direction vers le soleil (repère monde, arc Est→Ouest) et élévation
-/// (0 la nuit, 1 à midi) à une heure donnée.
+/// Direction vers le soleil (repère monde : vraie course du jour, selon la
+/// date et la position de la région) et élévation (sinus de la hauteur, 0
+/// quand il est couché). La direction est bornée juste au-dessus de
+/// l'horizon pour l'éclairage (ombres) ; le ciel utilise `atmosphere::soleil_vrai`.
 pub(crate) fn soleil(h: f32) -> (Vec3, f32) {
-    // Progression du jour entre 6 h et 18 h ; élévation du soleil = sin.
-    let day = ((h - 6.0) / 12.0).clamp(0.0, 1.0);
-    let angle = day * std::f32::consts::PI;
-    let elev = if (6.0..=18.0).contains(&h) { angle.sin() } else { 0.0 };
-    (Vec3::new(angle.cos(), angle.sin().max(0.02), -0.25).normalize(), elev)
+    let s = crate::atmosphere::soleil_vrai(h);
+    (Vec3::new(s.x, s.y.max(0.02), s.z).normalize(), s.y.max(0.0))
 }
+
+/// Éclairement du soleil (lux de jeu) perpendiculairement à ses rayons, avant
+/// l'atmosphère. L'atmosphère (`transmission_soleil`) l'atténue ; l'angle
+/// d'incidence sur chaque surface est compté par le rendu, pas ici.
+const ECLAIREMENT_SOLEIL: f32 = 12_500.0;
 
 pub(crate) fn update_daynight(
     time: Res<Time>,
@@ -385,16 +387,22 @@ pub(crate) fn update_daynight(
     mut q: Query<(&mut Transform, &mut DirectionalLight), With<Sun>>,
 ) {
     if std::env::var("ACADEMIE_HEURE_FIGE").is_err() {
+        let avant = clock.hours;
         clock.hours = (clock.hours + time.delta_secs() * (24.0 / 480.0)) % 24.0;
+        if clock.hours < avant {
+            crate::atmosphere::jour_suivant();
+        }
     }
-    let (toward_sun, elev) = soleil(clock.hours);
+    let (toward_sun, _) = soleil(clock.hours);
     for (mut t, mut light) in &mut q {
         t.look_to(-toward_sun, Vec3::Y); // la lumière voyage à l'opposé du soleil
         // Couleur et force : la lumière qui traverse l'atmosphère (même modèle
-        // que le ciel) — blanche à midi, dorée puis rouge au ras de l'horizon.
+        // que le ciel) — blanche à midi, dorée puis rouge au ras de l'horizon,
+        // éteinte une fois le disque passé sous l'horizon.
         let tr = crate::atmosphere::transmission_soleil(crate::atmosphere::soleil_vrai(clock.hours), field_elev());
         let m = tr.max_element().max(1e-4);
-        light.illuminance = 11000.0 * elev * (0.4 + 0.6 * m);
+        let lum = tr.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+        light.illuminance = ECLAIREMENT_SOLEIL * lum;
         light.color = Color::linear_rgb(tr.x / m, tr.y / m, tr.z / m);
     }
 

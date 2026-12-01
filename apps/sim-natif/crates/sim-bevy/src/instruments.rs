@@ -27,6 +27,13 @@ use crate::aerodrome::{approach05, heading_delta, GS_DEG, rwy_hdg_deg};
 use crate::flight::*;
 use crate::pages;
 
+pub(crate) mod dessin;
+mod faces;
+use dessin::Toile;
+#[cfg(test)]
+use dessin::dir;
+use faces::{demi_phi, rpm_phi, CDI_L, ECHELLE_CDI, TURN_STD_DEG};
+
 /// Taille du bandeau d'instruments (px logiques) = zone rendue dans la texture.
 pub(crate) const PANEL_W: f32 = 930.0;
 /// Gris de la tôle du tableau (le même que le tableau 3D du cockpit).
@@ -45,7 +52,7 @@ pub(crate) fn taille_bandeau() -> Vec2 {
     Vec2::new(PANEL_W * OVERLAY_SCALE, TEXTURE_H * OVERLAY_SCALE)
 }
 /// Suréchantillonnage de la texture (netteté sur le tableau 3D).
-const PANEL_SCALE: f32 = 2.0;
+pub(crate) const PANEL_SCALE: f32 = 3.0;
 
 /// Texture où la caméra des instruments dessine les cadrans.
 #[derive(Resource)]
@@ -160,22 +167,6 @@ pub(crate) enum Needle {
     Ammeter,
     OilTemp,
     OilPress,
-    /// Graduation (k) de la bande du compas magnétique.
-    CompasTick(i32),
-}
-
-/// Textes animés : fenêtre de calage (hPa), drapeaux TO/FR et NAV, chiffres
-/// de la bande du compas.
-#[derive(Component, Clone, Copy)]
-pub(crate) enum Affiche {
-    Kollsman,
-    VersDe(usize),
-    DrapeauNav(usize),
-    CompasChiffre(i32),
-    /// Chronomètre numérique (heure du jeu).
-    Chrono,
-    /// Afficheur de la radio n° i (`AFFICHEURS`).
-    Radio(usize),
 }
 
 /// Réglages et états des instruments qui ne sont pas dans le modèle de vol :
@@ -215,6 +206,23 @@ pub(crate) struct Avionique {
     /// Accélération de l'avion (m/s², repère NED), lissée : penche la rose du compas.
     acc: Vec3,
     v_prec: Vec3,
+    /// Aiguilles affichées (amorties) : vitesse (kt), altitude (ft),
+    /// régime, carburant G/D (fraction), inclinaison de la maquette du
+    /// coordinateur (°), CDI (unités), glide (unités).
+    aff_kt: f32,
+    aff_alt: f32,
+    aff_rpm: f32,
+    aff_carbu: [f32; 2],
+    aff_turn: f32,
+    cdi: [f32; 2],
+    glide: f32,
+    /// Bille du coordinateur : position (unités) et vitesse.
+    bille: [f32; 2],
+    /// Gyroscope électrique du coordinateur (0 … 1).
+    gyro_tc: f32,
+    /// Erreur de l'horizon due aux accélérations (°, nez haut > 0), résorbée
+    /// lentement par le mécanisme d'érection.
+    erreur_ai: f32,
 }
 
 impl Default for Avionique {
@@ -233,6 +241,16 @@ impl Default for Avionique {
             huile_basse: false,
             acc: Vec3::ZERO,
             v_prec: Vec3::ZERO,
+            aff_kt: 0.0,
+            aff_alt: 0.0,
+            aff_rpm: 0.0,
+            aff_carbu: [0.0; 2],
+            aff_turn: 0.0,
+            cdi: [0.0; 2],
+            glide: 0.0,
+            bille: [0.0; 2],
+            gyro_tc: 0.0,
+            erreur_ai: 0.0,
         }
     }
 }
@@ -334,70 +352,72 @@ pub(crate) struct Ils {
     pub(crate) dist_m: f32,
 }
 
-/// Angle (rad) d'une aiguille de cadran : f∈[0,1] balaie ~300° dans le sens
-/// horaire, aiguille verticale (midi) à f=0.5.
-pub(crate) fn gauge_angle(f: f32) -> f32 {
-    (1.0 - 2.0 * f) * 150.0_f32.to_radians()
-}
-
-/// Spawne un cadran commun (fond + graduations + bezel) et renvoie sa racine,
-/// à laquelle l'appelant ajoute ensuite l'aiguille marquée.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn spawn_dial(
-    commands: &mut Commands,
-    layer: &RenderLayers,
-    pos: Vec2,
-    face: &Handle<ColorMaterial>,
-    bezel: &Handle<ColorMaterial>,
-    tick: &Handle<ColorMaterial>,
-    m_face: &Handle<Mesh>,
-    m_bezel: &Handle<Mesh>,
-    m_tick: &Handle<Mesh>,
-    ticks: usize,
-) -> Entity {
-    commands
-        .spawn((Transform::from_xyz(pos.x, pos.y, 1.0), Visibility::default(), layer.clone()))
-        .with_children(|p| {
-            p.spawn((
-                Mesh2d(m_face.clone()),
-                MeshMaterial2d(face.clone()),
-                Transform::from_xyz(0.0, 0.0, 0.0),
-                layer.clone(),
-            ));
-            for i in 0..ticks {
-                let a = i as f32 / ticks as f32 * std::f32::consts::TAU;
-                p.spawn((
-                    Mesh2d(m_tick.clone()),
-                    MeshMaterial2d(tick.clone()),
-                    Transform {
-                        translation: Vec3::new(a.cos() * (DIAL_R - 7.0), a.sin() * (DIAL_R - 7.0), 1.0),
-                        rotation: Quat::from_rotation_z(a - std::f32::consts::FRAC_PI_2),
-                        ..default()
-                    },
-                    layer.clone(),
-                ));
-            }
-            p.spawn((
-                Mesh2d(m_bezel.clone()),
-                MeshMaterial2d(bezel.clone()),
-                Transform::from_xyz(0.0, 0.0, 5.0),
-                layer.clone(),
-            ));
-        })
-        .id()
-}
-
 /// Caméra 2D des instruments (désactivée quand le bus électrique est coupé).
 #[derive(Component)]
 pub(crate) struct InstrumentCam;
+
+/// Ombre portée d'une aiguille : même mouvement que l'aiguille, décalée
+/// (lumière venant du haut, aiguille à ~3 mm de la face).
+#[derive(Component, Clone, Copy)]
+pub(crate) struct Ombre(Vec2);
+const OMBRE: Vec2 = Vec2::new(1.4, -2.0);
+
+/// Fenêtres défilantes (`Sprite::rect`) : tambour de calage, bande du compas.
+#[derive(Component, Clone, Copy)]
+pub(crate) enum Fenetre {
+    Kollsman,
+    Compas,
+}
+
+/// Afficheurs repeints quand leur texte change : montre, radios.
+#[derive(Component)]
+pub(crate) struct Ecran {
+    quoi: QuelEcran,
+    dernier: String,
+}
+#[derive(Clone, Copy, PartialEq)]
+enum QuelEcran {
+    Chrono,
+    Radio(usize),
+}
+
+/// Drapeaux des indicateurs de navigation.
+#[derive(Component, Clone, Copy)]
+pub(crate) enum Drapeau {
+    Vers(usize),
+    De(usize),
+    Nav(usize),
+    Gs,
+}
+
+/// Sphère de l'horizon (disque à UV recalculées) et couronne d'inclinaison.
+#[derive(Component)]
+pub(crate) struct Sphere;
+#[derive(Component)]
+pub(crate) struct Couronne;
+
+/// Rayon du disque de la sphère visible (sous la couronne).
+const R_SPHERE: f32 = DIAL_R * 0.81;
+/// Sommets du bord du disque de la sphère.
+const N_SPHERE: usize = 96;
+
+/// Heures de fonctionnement affichées par le compteur du compte-tours.
+const HEURES_MOTEUR: f32 = 1843.7;
+
+/// Pose un sprite peint (toile carrée de demi-côté `demi` ou rectangle).
+fn sprite(img: &Handle<Image>, taille: Vec2) -> Sprite {
+    Sprite { image: img.clone(), custom_size: Some(taille), ..default() }
+}
 
 pub(crate) fn setup_instruments(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<ColorMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    mut fonts: ResMut<Assets<Font>>,
     panel_img: Res<PanelImage>,
 ) {
-    use std::f32::consts::TAU;
+    use faces::*;
 
     // Caméra 2D des instruments : ne rend QUE la couche 1, dans la texture
     // `PanelImage`, cadrée exactement sur le bandeau. Ordre -1 : la texture
@@ -421,595 +441,308 @@ pub(crate) fn setup_instruments(
         InstrumentCam,
     ));
     let layer = RenderLayers::layer(1);
-    let label_col = Color::srgb(0.75, 0.75, 0.80);
+    let inter = fonts.add(Font::try_from_bytes(include_bytes!("../assets/fonts/Inter-SemiBold.ttf").to_vec()).expect("police Inter"));
 
-    // Matériaux.
-    let bezel = mats.add(Color::srgb(0.03, 0.03, 0.04));
-    let face = mats.add(Color::srgb(0.11, 0.12, 0.14));
-    let tick = mats.add(Color::srgb(0.80, 0.82, 0.86));
-    let white = mats.add(Color::srgb(0.92, 0.92, 0.95));
-    let red = mats.add(Color::srgb(0.90, 0.22, 0.18));
-    let yellow = mats.add(Color::srgb(0.98, 0.80, 0.15));
-    let orange = mats.add(Color::srgb(0.98, 0.55, 0.12));
-    let green = mats.add(Color::srgb(0.20, 0.72, 0.30));
-    let sky = mats.add(Color::srgb(0.26, 0.52, 0.80));
-    let ground = mats.add(Color::srgb(0.46, 0.33, 0.19));
-    let tube = mats.add(Color::srgb(0.03, 0.03, 0.035));
+    // Toutes les peintures sont faites ici, une fois (≈ 0,2 s en release).
+    let mut img = |t: Toile| images.add(t.image());
+    let carre = |d: f32| Vec2::splat(2.0 * d);
 
-    // Meshes partagés.
-    let m_face = meshes.add(Circle::new(DIAL_R));
-    let m_bezel = meshes.add(Annulus::new(DIAL_R, DIAL_R + 6.0));
-    let m_tick = meshes.add(Rectangle::new(2.5, 10.0));
-    let m_tick_s = meshes.add(Rectangle::new(1.5, 6.0));
-    // Aiguilles effilées avec contrepoids (même repère qu'un rectangle centré :
-    // l'axe du cadran est à −longueur/2).
-    let m_needle = meshes.add(aiguille_mesh(DIAL_R - 8.0, 4.5, 12.0));
-    let m_needle_s = meshes.add(aiguille_mesh(DIAL_R - 30.0, 8.0, 6.0));
-    let m_hub = meshes.add(Circle::new(5.5));
-    let m_hub_c = meshes.add(Circle::new(2.2));
-    let hub = mats.add(Color::srgb(0.10, 0.10, 0.11));
-    let hub_c = mats.add(Color::srgb(0.55, 0.55, 0.58));
-    let m_redline = meshes.add(Rectangle::new(3.0, 12.0));
+    // Textures partagées.
+    let i_aig = img(aiguille(R - 6.0, 5.0, 14.0, BLANC, 6.0));
+    let i_aig_o = img(ombre_aiguille(R - 6.0, 5.0, 14.0));
+    let d_aig = R - 6.0 + 2.0;
+    let d_aig_o = R - 6.0 + 4.0;
+    let i_face = img(face(R, DEMI));
+    let i_rose_nav = img(rose(R, R - 12.0, R - 25.0, R - 17.0, 9.5));
+    let i_index_cdi = img(index_cdi());
 
-    // Pas de fond : la texture est transparente hors des cadrans, pour que la
-    // tôle du tableau 3D (éclairée par le soleil) se voie autour. Le bandeau
-    // de la vue extérieure reçoit sa couleur de fond par l'interface.
-
-    // Disposition d'un Cessna 172 : six-pack sur deux rangées (anémomètre,
-    // horizon, altimètre / bille-aiguille, conservateur de cap, variomètre),
-    // puis compte-tours et jauge carburant à droite.
-    // (col[3] = colonne du compte-tours et du bloc moteur.)
-    let col = X6;
-    let (top, bot) = (STRIP_Y + Y_HAUT, STRIP_Y + Y_BAS);
-    let font = |size: f32| TextFont { font_size: size, ..default() };
-    // Graduation (petite ou grande) et chiffre le long d'un cadran.
-    let mark = |p: &mut ChildBuilder, mesh: &Handle<Mesh>, mat: &Handle<ColorMaterial>, phi: f32, r: f32| {
-        p.spawn((
-            Mesh2d(mesh.clone()),
-            MeshMaterial2d(mat.clone()),
-            Transform::from_translation((dir(phi) * r).extend(3.0)).with_rotation(Quat::from_rotation_z(phi)),
-            layer.clone(),
-        ));
+    // Racine d'un cadran (z = 1) ; les couches sont ses enfants.
+    let racine = |commands: &mut Commands, x: f32, y: f32| commands.spawn((Transform::from_xyz(x, STRIP_Y + y, 1.0), Visibility::default(), layer.clone())).id();
+    // Aiguille tournante et son ombre.
+    let aiguille_et_ombre = |p: &mut ChildBuilder, aig: &Handle<Image>, d: f32, ombre: &Handle<Image>, d_o: f32, z: f32, n: Needle| {
+        p.spawn((sprite(ombre, carre(d_o)), Transform::from_translation(OMBRE.extend(z - 0.05)), n, Ombre(OMBRE), layer.clone()));
+        p.spawn((sprite(aig, carre(d)), Transform::from_xyz(0.0, 0.0, z), n, layer.clone()));
     };
-    let number = |p: &mut ChildBuilder, txt: &str, phi: f32, r: f32, size: f32| {
-        p.spawn((Text2d::new(txt), font(size), TextColor(Color::srgb(0.92, 0.92, 0.95)), Transform::from_translation((dir(phi) * r).extend(4.0)), layer.clone()));
-    };
-    let arc = |meshes: &mut Assets<Mesh>, r0: f32, r1: f32, phi0: f32, phi1: f32| meshes.add(arc_mesh(r0, r1, phi0, phi1));
-    // Titre sous le cadran, assez bas pour ne pas être caché par la lunette 3D
-    // (qui dépasse du tableau et masque le bas du cadran vu d'en haut).
-    let title = |p: &mut ChildBuilder, txt: &str| {
-        p.spawn((Text2d::new(txt), font(11.0), TextColor(Color::srgb(0.08, 0.08, 0.09)), Transform::from_xyz(0.0, -DIAL_R - 25.0, 8.0), layer.clone()));
+    // Titre en français sous le cadran (aide de l'élève), assez bas pour ne
+    // pas être caché par la lunette 3D.
+    let titre = |p: &mut ChildBuilder, txt: &str| {
+        p.spawn((Text2d::new(txt), TextFont { font: inter.clone(), font_size: 10.5, ..default() }, TextColor(Color::srgb(0.07, 0.07, 0.08)), Transform::from_xyz(0.0, -DIAL_R - 25.0, 8.0), layer.clone()));
     };
 
-    // ---- Anémomètre (0–180 kt) : arcs blanc (volets), vert, jaune, trait rouge VNE. ----
-    let asi = |kt: f32| gauge_angle(kt / ASI_MAX_KT);
-    let a_white = arc(&mut meshes, DIAL_R - 12.0, DIAL_R - 7.0, asi(33.0), asi(85.0));
-    let a_green = arc(&mut meshes, DIAL_R - 6.0, DIAL_R - 1.0, asi(48.0), asi(129.0));
-    let a_yellow = arc(&mut meshes, DIAL_R - 6.0, DIAL_R - 1.0, asi(129.0), asi(163.0));
-    let d = spawn_dial(&mut commands, &layer, Vec2::new(col[0], top), &face, &bezel, &tick, &m_face, &m_bezel, &m_tick, 0);
-    commands.entity(d).with_children(|p| {
-        for (m, mat) in [(a_white, &white), (a_green, &green), (a_yellow, &yellow)] {
-            p.spawn((Mesh2d(m), MeshMaterial2d(mat.clone()), Transform::from_xyz(0.0, 0.0, 2.0), layer.clone()));
-        }
-        mark(p, &m_redline, &red, asi(163.0), DIAL_R - 4.0);
-        for k in (30..=180).step_by(10) {
-            let big = k % 20 == 0;
-            mark(p, if big { &m_tick } else { &m_tick_s }, &tick, asi(k as f32), DIAL_R - if big { 8.0 } else { 6.0 });
-            if big && k >= 40 {
-                number(p, &k.to_string(), asi(k as f32), DIAL_R - 24.0, 12.0);
-            }
-        }
-        p.spawn((Transform::from_xyz(0.0, 0.0, 7.0), Visibility::default(), Needle::Airspeed, layer.clone()))
-            .with_children(|n| {
-                n.spawn((Mesh2d(m_needle.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, (DIAL_R - 8.0) / 2.0, 0.0), layer.clone()));
-            });
-        p.spawn((Text2d::new("KNOTS"), font(9.0), TextColor(label_col), Transform::from_xyz(0.0, -24.0, 4.0), layer.clone()));
-        p.spawn((Text2d::new("AIRSPEED"), font(7.0), TextColor(label_col), Transform::from_xyz(0.0, 22.0, 4.0), layer.clone()));
-        title(p, "VITESSE kt");
+    // ---- Anémomètre. ----
+    let i = img(anemometre());
+    let e = racine(&mut commands, X6[0], Y_HAUT);
+    commands.entity(e).with_children(|p| {
+        p.spawn((sprite(&i, carre(DEMI)), Transform::default(), layer.clone()));
+        aiguille_et_ombre(p, &i_aig, d_aig, &i_aig_o, d_aig_o, 5.0, Needle::Airspeed);
+        titre(p, "VITESSE kt");
     });
 
-    // ---- Horizon artificiel : carte ciel/sol mobile + croix ILS. ----
-    // Ciel et sol : deux formes découpées EXACTEMENT au cadran, recalculées à
-    // chaque image.
-    let m_sky = meshes.add(attitude_half(0.0, 0.0, true));
-    let m_ground = meshes.add(attitude_half(0.0, 0.0, false));
-    let m_ring = meshes.add(Annulus::new(DIAL_R, DIAL_R + 6.0));
-    let m_wing = meshes.add(Rectangle::new(26.0, 4.0));
-    let m_coude = meshes.add(Rectangle::new(4.0, 9.0));
-    let m_dot = meshes.add(Circle::new(3.5));
-    let m_rollptr = meshes.add(Triangle2d::new(Vec2::new(0.0, 8.0), Vec2::new(-6.0, -4.0), Vec2::new(6.0, -4.0)));
-    let m_ligne = meshes.add(Rectangle::new(1.0, 2.0));
-    commands
-        .spawn((Transform::from_xyz(col[1], top, 1.0), Visibility::default(), layer.clone()))
-        .with_children(|p| {
-            p.spawn((Mesh2d(m_sky), MeshMaterial2d(sky.clone()), Transform::from_xyz(0.0, 0.0, 2.0), AttitudeHalf(true), layer.clone()));
-            p.spawn((Mesh2d(m_ground), MeshMaterial2d(ground.clone()), Transform::from_xyz(0.0, 0.0, 2.1), AttitudeHalf(false), layer.clone()));
-            p.spawn((Mesh2d(m_ring.clone()), MeshMaterial2d(bezel.clone()), Transform::from_xyz(0.0, 0.0, 4.0), layer.clone()));
-            // Ligne d'horizon et échelle de tangage (5, 10, 15, 20°) : elles
-            // suivent l'assiette et l'inclinaison (voir `update_attitude`).
-            p.spawn((Mesh2d(m_ligne.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, 0.0, 3.0), LigneTangage { deg: 0.0, demi: 0.0 }, layer.clone()));
-            for deg in [-20.0_f32, -15.0, -10.0, -5.0, 5.0, 10.0, 15.0, 20.0] {
-                let dix = deg.rem_euclid(10.0) == 0.0;
-                let demi = if dix { 17.0 } else { 9.0 };
-                p.spawn((Mesh2d(m_ligne.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, 0.0, 3.0).with_scale(Vec3::new(2.0 * demi, 0.75, 1.0)), LigneTangage { deg, demi }, layer.clone()))
-                    .with_children(|l| {
-                        if dix {
-                            // (Le parent est mis à l'échelle : on compense pour le texte.)
-                            for sx in [-1.0_f32, 1.0] {
-                                l.spawn((
-                                    Text2d::new(format!("{}", deg.abs() as i32)),
-                                    font(8.0),
-                                    TextColor(Color::srgb(0.95, 0.95, 0.97)),
-                                    Transform::from_xyz(sx * 0.72, 0.0, 0.1).with_scale(Vec3::new(1.0 / (2.0 * demi), 1.0 / 0.75, 1.0)),
-                                    layer.clone(),
-                                ));
-                            }
-                        }
-                    });
-            }
-            // Échelle d'inclinaison (10, 20, 30, 60, 90°) : elle tourne avec
-            // l'horizon sous l'index fixe du haut du cadran.
-            p.spawn((Transform::from_xyz(0.0, 0.0, 3.5), Visibility::default(), EchelleInclinaison, layer.clone()))
-                .with_children(|e| {
-                    for deg in [-90.0_f32, -60.0, -30.0, -20.0, -10.0, 0.0, 10.0, 20.0, 30.0, 60.0, 90.0] {
-                        let big = deg == 0.0 || deg.abs() == 30.0 || deg.abs() == 60.0 || deg.abs() == 90.0;
-                        mark(e, if big { &m_tick } else { &m_tick_s }, &white, deg.to_radians(), DIAL_R - if big { 6.0 } else { 4.0 });
-                    }
-                });
-            // Maquette fixe : deux demi-ailes coudées et un point central.
-            for sx in [-1.0_f32, 1.0] {
-                p.spawn((Mesh2d(m_wing.clone()), MeshMaterial2d(orange.clone()), Transform::from_xyz(sx * 27.0, 0.0, 6.0), layer.clone()));
-                p.spawn((Mesh2d(m_coude.clone()), MeshMaterial2d(orange.clone()), Transform::from_xyz(sx * 14.0, -3.5, 6.0), layer.clone()));
-            }
-            p.spawn((Mesh2d(m_dot.clone()), MeshMaterial2d(orange.clone()), Transform::from_xyz(0.0, 0.0, 6.1), layer.clone()));
-            // Index d'inclinaison fixe (triangle orange, pointe vers le haut).
-            p.spawn((Mesh2d(m_rollptr.clone()), MeshMaterial2d(orange.clone()), Transform::from_xyz(0.0, DIAL_R - 17.0, 6.0), layer.clone()));
-            title(p, "HORIZON");
-        });
-
-    // ---- Altimètre : chiffres 0–9, trois aiguilles (100, 1 000, 10 000 ft). ----
-    let m_dixmille_trait = meshes.add(Rectangle::new(1.6, DIAL_R - 14.0));
-    let m_dixmille_tri = meshes.add(Triangle2d::new(Vec2::new(0.0, -7.0), Vec2::new(-5.0, 4.0), Vec2::new(5.0, 4.0)));
-    let d = spawn_dial(&mut commands, &layer, Vec2::new(col[2], top), &face, &bezel, &tick, &m_face, &m_bezel, &m_tick, 0);
-    commands.entity(d).with_children(|p| {
-        for i in 0..50 {
-            let phi = -(i as f32) / 50.0 * TAU;
-            let big = i % 5 == 0;
-            mark(p, if big { &m_tick } else { &m_tick_s }, &tick, phi, DIAL_R - if big { 8.0 } else { 6.0 });
-            if big {
-                number(p, &(i / 5).to_string(), phi, DIAL_R - 24.0, 14.0);
-            }
-        }
-        p.spawn((Text2d::new("ALT"), font(9.0), TextColor(label_col), Transform::from_xyz(0.0, 22.0, 4.0), layer.clone()));
-        p.spawn((Text2d::new("100 FT"), font(6.5), TextColor(label_col), Transform::from_xyz(-22.0, -4.0, 4.0), layer.clone()));
-        p.spawn((Text2d::new("1000 FT"), font(6.5), TextColor(label_col), Transform::from_xyz(0.0, -26.0, 4.0), layer.clone()));
-        // Fenêtre de calage (hPa), à 3 h comme sur l'altimètre réel.
-        p.spawn((Mesh2d(meshes.add(Rectangle::new(34.0, 15.0))), MeshMaterial2d(bezel.clone()), Transform::from_xyz(30.0, 0.0, 4.0), layer.clone()));
-        p.spawn((Text2d::new("1013"), font(11.0), TextColor(Color::srgb(0.92, 0.92, 0.95)), Transform::from_xyz(30.0, 0.0, 4.5), Affiche::Kollsman, layer.clone()));
-        // Aiguille des 10 000 ft : trait fin terminé par un triangle au bord.
-        p.spawn((Transform::from_xyz(0.0, 0.0, 5.5), Visibility::default(), Needle::AltTenThousands, layer.clone()))
-            .with_children(|n| {
-                n.spawn((Mesh2d(m_dixmille_trait.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, (DIAL_R - 14.0) / 2.0, 0.0), layer.clone()));
-                n.spawn((Mesh2d(m_dixmille_tri.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, DIAL_R - 12.0, 0.0), layer.clone()));
-            });
-        p.spawn((Transform::from_xyz(0.0, 0.0, 6.0), Visibility::default(), Needle::AltThousands, layer.clone()))
-            .with_children(|n| {
-                n.spawn((Mesh2d(m_needle_s.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, (DIAL_R - 30.0) / 2.0, 0.0), layer.clone()));
-            });
-        p.spawn((Transform::from_xyz(0.0, 0.0, 7.0), Visibility::default(), Needle::AltHundreds, layer.clone()))
-            .with_children(|n| {
-                n.spawn((Mesh2d(m_needle.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, (DIAL_R - 8.0) / 2.0, 0.0), layer.clone()));
-            });
-        title(p, "ALTITUDE ft");
+    // ---- Horizon artificiel. ----
+    let i_sphere = img(sphere_horizon());
+    let i_cour = img(couronne_horizon());
+    let i_fixe = img(fixe_horizon());
+    let m_sphere = meshes.add(disque_sphere(0.0, 0.0));
+    let mat_sphere = mats.add(ColorMaterial { color: Color::WHITE, texture: Some(i_sphere) , ..default() });
+    let e = racine(&mut commands, X6[1], Y_HAUT);
+    commands.entity(e).with_children(|p| {
+        p.spawn((sprite(&i_face, carre(DEMI)), Transform::default(), layer.clone()));
+        p.spawn((Mesh2d(m_sphere), MeshMaterial2d(mat_sphere), Transform::from_xyz(0.0, 0.0, 1.0), Sphere, layer.clone()));
+        p.spawn((sprite(&i_cour, carre(R)), Transform::from_xyz(0.0, 0.0, 2.0), Couronne, layer.clone()));
+        p.spawn((sprite(&i_fixe, carre(R)), Transform::from_xyz(0.0, 0.0, 3.0), layer.clone()));
+        titre(p, "HORIZON");
     });
 
-    // ---- Compte-tours (0–3 500 tr/min) : arc vert 2 100–2 700, trait rouge 2 700. ----
-    let rpm_phi = |rpm: f32| gauge_angle(rpm / TACH_MAX_RPM);
-    let a_rpm = arc(&mut meshes, DIAL_R - 6.0, DIAL_R - 1.0, rpm_phi(2100.0), rpm_phi(2700.0));
-    let d = spawn_dial(&mut commands, &layer, Vec2::new(X6[2], STRIP_Y + Y_TACH), &face, &bezel, &tick, &m_face, &m_bezel, &m_tick, 0);
-    commands.entity(d).with_children(|p| {
-        p.spawn((Mesh2d(a_rpm), MeshMaterial2d(green.clone()), Transform::from_xyz(0.0, 0.0, 2.0), layer.clone()));
-        mark(p, &m_redline, &red, rpm_phi(2700.0), DIAL_R - 4.0);
-        for k in (0..=35).step_by(1) {
-            let big = k % 5 == 0;
-            mark(p, if big { &m_tick } else { &m_tick_s }, &tick, rpm_phi(k as f32 * 100.0), DIAL_R - if big { 8.0 } else { 6.0 });
-            if big {
-                number(p, &k.to_string(), rpm_phi(k as f32 * 100.0), DIAL_R - 24.0, 13.0);
-            }
-        }
-        p.spawn((Text2d::new("RPM x100"), font(9.0), TextColor(label_col), Transform::from_xyz(0.0, -24.0, 4.0), layer.clone()));
-        p.spawn((Transform::from_xyz(0.0, 0.0, 7.0), Visibility::default(), Needle::Tach, layer.clone()))
-            .with_children(|n| {
-                n.spawn((Mesh2d(m_needle.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, (DIAL_R - 8.0) / 2.0, 0.0), layer.clone()));
-            });
-        // Pas de titre : comme le vrai, « RPM x100 » est écrit sur la face.
+    // ---- Altimètre. ----
+    let i = img(altimetre());
+    let tambour = tambour_kollsman();
+    let tambour_px = Vec2::new(tambour.w as f32, tambour.h as f32);
+    let i_tambour = img(tambour);
+    let i_vitre_k = img(vitre_kollsman());
+    let i_dixm = img(aiguille_dixmille());
+    let i_mille = img(aiguille_mille());
+    let e = racine(&mut commands, X6[2], Y_HAUT);
+    commands.entity(e).with_children(|p| {
+        p.spawn((sprite(&i, carre(DEMI)), Transform::default(), layer.clone()));
+        let mut s = sprite(&i_tambour, 2.0 * KOLLSMAN_DEMI);
+        s.rect = Some(Rect::from_corners(Vec2::ZERO, tambour_px));
+        p.spawn((s, Transform::from_translation(KOLLSMAN_C.extend(0.5)), Fenetre::Kollsman, layer.clone()));
+        p.spawn((sprite(&i_vitre_k, 2.0 * KOLLSMAN_DEMI), Transform::from_translation(KOLLSMAN_C.extend(0.6)), layer.clone()));
+        p.spawn((sprite(&i_dixm, carre(R)), Transform::from_xyz(0.0, 0.0, 4.0), Needle::AltTenThousands, layer.clone()));
+        p.spawn((sprite(&i_mille, carre(R)), Transform::from_translation(OMBRE.extend(4.4)), Needle::AltThousands, Ombre(OMBRE), layer.clone()))
+            .insert(Sprite { color: Color::srgba(0.0, 0.0, 0.0, 0.35), ..sprite(&i_mille, carre(R)) });
+        p.spawn((sprite(&i_mille, carre(R)), Transform::from_xyz(0.0, 0.0, 4.5), Needle::AltThousands, layer.clone()));
+        aiguille_et_ombre(p, &i_aig, d_aig, &i_aig_o, d_aig_o, 5.0, Needle::AltHundreds);
+        titre(p, "ALTITUDE ft");
     });
 
-    // ---- Bille-aiguille (indicateur de virage) : maquette qui s'incline avec
-    // le taux de virage (repères « taux standard » 3°/s) + bille de dérapage. ----
-    // Maquette vue de derrière : ailes effilées, fuselage rond, dérive et plan fixe.
-    let m_tc_wing = meshes.add(poly_mesh(&[Vec2::new(-44.0, -1.2), Vec2::new(-7.0, -3.2), Vec2::new(7.0, -3.2), Vec2::new(44.0, -1.2), Vec2::new(44.0, 1.2), Vec2::new(7.0, 3.2), Vec2::new(-7.0, 3.2), Vec2::new(-44.0, 1.2)]));
-    let m_tc_body = meshes.add(Circle::new(7.5));
-    let m_tc_fin = meshes.add(poly_mesh(&[Vec2::new(-1.8, -6.0), Vec2::new(1.8, -6.0), Vec2::new(1.0, 7.0), Vec2::new(-1.0, 7.0)]));
-    let m_tc_plan = meshes.add(Rectangle::new(22.0, 2.4));
-    let m_tube = meshes.add(Rectangle::new(80.0, 15.0));
-    let m_ball = meshes.add(Circle::new(6.5));
-    let d = spawn_dial(&mut commands, &layer, Vec2::new(col[0], bot), &face, &bezel, &tick, &m_face, &m_bezel, &m_tick, 0);
-    commands.entity(d).with_children(|p| {
-        // Repères : ailes à plat (horizontal) et taux standard (20° en dessous).
-        for deg in [90.0_f32, -90.0, 90.0 + TURN_STD_DEG, -90.0 - TURN_STD_DEG] {
-            mark(p, &m_tick, &white, deg.to_radians(), DIAL_R - 8.0);
-        }
-        number(p, "L", (90.0 + TURN_STD_DEG + 14.0_f32).to_radians(), DIAL_R - 20.0, 12.0);
-        number(p, "R", (-90.0 - TURN_STD_DEG - 14.0_f32).to_radians(), DIAL_R - 20.0, 12.0);
-        p.spawn((Text2d::new("2 MIN"), font(9.0), TextColor(label_col), Transform::from_xyz(0.0, 24.0, 4.0), layer.clone()));
-        p.spawn((Transform::from_xyz(0.0, 4.0, 6.0), Visibility::default(), Needle::Turn, layer.clone()))
-            .with_children(|n| {
-                n.spawn((Mesh2d(m_tc_wing.clone()), MeshMaterial2d(white.clone()), Transform::default(), layer.clone()));
-                n.spawn((Mesh2d(m_tc_body.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, 0.0, 0.1), layer.clone()));
-                n.spawn((Mesh2d(m_tc_fin.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, 11.0, 0.1), layer.clone()));
-                n.spawn((Mesh2d(m_tc_plan.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, 9.0, 0.1), layer.clone()));
-            });
-        p.spawn((Text2d::new("TURN COORDINATOR"), font(6.5), TextColor(label_col), Transform::from_xyz(0.0, 38.0, 4.0), layer.clone()));
-        p.spawn((Text2d::new("NO PITCH INFORMATION"), font(5.5), TextColor(label_col), Transform::from_xyz(0.0, -48.0, 4.0), layer.clone()));
-        p.spawn((Mesh2d(m_tube.clone()), MeshMaterial2d(tube.clone()), Transform::from_xyz(0.0, -30.0, 4.0), layer.clone()));
-        for x in [-8.5_f32, 8.5] {
-            p.spawn((Mesh2d(m_tick_s.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(x, -30.0, 4.5).with_scale(Vec3::new(1.0, 2.6, 1.0)), layer.clone()));
-        }
-        p.spawn((Mesh2d(m_ball.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, -30.0, 5.0), Needle::Ball, layer.clone()));
-        title(p, "VIRAGE");
+    // ---- Coordinateur de virage. ----
+    let i = img(coordinateur());
+    let i_bille = img(bille());
+    let i_reflet = img(reflet_tube());
+    let i_maq = img(maquette_virage());
+    let e = racine(&mut commands, X6[0], Y_BAS);
+    commands.entity(e).with_children(|p| {
+        p.spawn((sprite(&i, carre(DEMI)), Transform::default(), layer.clone()));
+        p.spawn((sprite(&i_bille, carre(7.0)), Transform::from_xyz(0.0, tube_y(0.0), 1.0), Needle::Ball, layer.clone()));
+        p.spawn((sprite(&i_reflet, carre(DEMI)), Transform::from_xyz(0.0, 0.0, 1.5), layer.clone()));
+        p.spawn((sprite(&i_maq, carre(R - 6.0)), Transform::from_translation((Vec2::new(0.0, 8.0) + OMBRE).extend(2.9)), Needle::Turn, Ombre(OMBRE), layer.clone()))
+            .insert(Sprite { color: Color::srgba(0.0, 0.0, 0.0, 0.4), ..sprite(&i_maq, carre(R - 6.0)) });
+        p.spawn((sprite(&i_maq, carre(R - 6.0)), Transform::from_xyz(0.0, 8.0, 3.0), Needle::Turn, layer.clone()));
+        titre(p, "VIRAGE");
     });
 
-    // ---- Conservateur de cap : rose graduée tournante (N, 3, 6, E…) sous un
-    // index fixe, maquette d'avion au centre. ----
-    let d = spawn_dial(&mut commands, &layer, Vec2::new(col[1], bot), &face, &bezel, &tick, &m_face, &m_bezel, &m_tick, 0);
-    let m_index = meshes.add(Rectangle::new(4.0, 12.0));
-    let m_bug = meshes.add(Rectangle::new(12.0, 7.0));
-    // Maquette vue de dessus : fuselage effilé, ailes, plan fixe.
-    let m_dg_body = meshes.add(poly_mesh(&[Vec2::new(-2.6, -24.0), Vec2::new(2.6, -24.0), Vec2::new(3.2, 10.0), Vec2::new(0.0, 26.0), Vec2::new(-3.2, 10.0)]));
-    let m_dg_wing = meshes.add(poly_mesh(&[Vec2::new(-26.0, -3.0), Vec2::new(26.0, -3.0), Vec2::new(26.0, 0.5), Vec2::new(4.0, 4.0), Vec2::new(-4.0, 4.0), Vec2::new(-26.0, 0.5)]));
-    let m_dg_plan = meshes.add(Rectangle::new(20.0, 4.0));
-    let m_dg_45 = meshes.add(Triangle2d::new(Vec2::new(0.0, -5.0), Vec2::new(-4.0, 3.0), Vec2::new(4.0, 3.0)));
-    commands.entity(d).with_children(|p| {
-        p.spawn((Transform::from_xyz(0.0, 0.0, 3.0), Visibility::default(), Needle::Heading, layer.clone()))
-            .with_children(|c| {
-                for i in 0..72 {
-                    let h = i as f32 * 5.0;
-                    let phi = -h.to_radians();
-                    let big = i % 2 == 0;
-                    mark(c, if big { &m_tick } else { &m_tick_s }, &tick, phi, DIAL_R - if big { 8.0 } else { 6.0 });
-                    if i % 6 == 0 {
-                        let txt = match i / 6 {
-                            0 => "N".to_string(),
-                            3 => "E".to_string(),
-                            6 => "S".to_string(),
-                            9 => "W".to_string(),
-                            k => (k * 3).to_string(),
-                        };
-                        let col = if i == 0 { Color::srgb(0.98, 0.55, 0.12) } else { Color::srgb(0.92, 0.92, 0.95) };
-                        c.spawn((
-                            Text2d::new(txt),
-                            font(13.0),
-                            TextColor(col),
-                            Transform::from_translation((dir(phi) * (DIAL_R - 24.0)).extend(4.0)).with_rotation(Quat::from_rotation_z(phi)),
-                            layer.clone(),
-                        ));
-                    }
-                }
-                // Repère de cap (orange), réglé par l'équipage ; il tourne avec la rose.
-                c.spawn((Transform::default(), Visibility::default(), CapBug, layer.clone()))
-                    .with_children(|b| {
-                        b.spawn((Mesh2d(m_bug.clone()), MeshMaterial2d(orange.clone()), Transform::from_xyz(0.0, DIAL_R - 3.5, 2.0), layer.clone()));
-                    });
-            });
-        p.spawn((Mesh2d(m_index.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, DIAL_R - 4.0, 8.0), layer.clone()));
-        p.spawn((Mesh2d(m_dg_body.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, 0.0, 8.0), layer.clone()));
-        p.spawn((Mesh2d(m_dg_wing.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, 4.0, 8.0), layer.clone()));
-        p.spawn((Mesh2d(m_dg_plan.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, -19.0, 8.0), layer.clone()));
-        // Repères fixes tous les 45° au bord (lecture des caps relatifs).
-        for k in 1..8 {
-            let phi = k as f32 * std::f32::consts::FRAC_PI_4;
-            p.spawn((
-                Mesh2d(m_dg_45.clone()),
-                MeshMaterial2d(white.clone()),
-                Transform::from_translation((dir(phi) * (DIAL_R - 3.0)).extend(8.0)).with_rotation(Quat::from_rotation_z(phi)),
-                layer.clone(),
-            ));
-        }
-        title(p, "CAP");
+    // ---- Conservateur de cap. ----
+    let i_rose_dg = img(rose(R, R - 13.0, R - 31.0, R - 21.0, 12.0));
+    let i_fixe = img(fixe_conservateur());
+    let i_bug = img(repere_cap());
+    let e = racine(&mut commands, X6[1], Y_BAS);
+    commands.entity(e).with_children(|p| {
+        p.spawn((sprite(&i_face, carre(DEMI)), Transform::default(), layer.clone()));
+        p.spawn((sprite(&i_rose_dg, carre(R)), Transform::from_xyz(0.0, 0.0, 1.0), Needle::Heading, layer.clone()));
+        p.spawn((sprite(&i_bug, carre(R)), Transform::from_xyz(0.0, 0.0, 1.5), CapBug, layer.clone()));
+        p.spawn((sprite(&i_fixe, carre(R)), Transform::from_xyz(0.0, 0.0, 3.0), layer.clone()));
+        titre(p, "CAP");
     });
 
-    // ---- Variomètre (±2 000 ft/min, chiffres en centaines). ----
-    let d = spawn_dial(&mut commands, &layer, Vec2::new(col[2], bot), &face, &bezel, &tick, &m_face, &m_bezel, &m_tick, 0);
-    commands.entity(d).with_children(|p| {
-        for k in -20_i32..=20 {
-            let phi = vsi_angle(k as f32 * 100.0);
-            let big = k % 5 == 0;
-            mark(p, if big { &m_tick } else { &m_tick_s }, &tick, phi, DIAL_R - if big { 8.0 } else { 6.0 });
-            if big && k.abs() != 20 {
-                number(p, &k.abs().to_string(), phi, DIAL_R - 22.0, 12.0);
-            }
-        }
-        p.spawn((Text2d::new("UP"), font(9.0), TextColor(label_col), Transform::from_xyz(-24.0, 16.0, 4.0), layer.clone()));
-        p.spawn((Text2d::new("DN"), font(9.0), TextColor(label_col), Transform::from_xyz(-24.0, -16.0, 4.0), layer.clone()));
-        p.spawn((Text2d::new("VERTICAL\nSPEED"), font(6.5), TextColor(label_col), Transform::from_xyz(22.0, 14.0, 4.0), layer.clone()));
-        p.spawn((Text2d::new("100 FEET\nPER MINUTE"), font(5.5), TextColor(label_col), Transform::from_xyz(24.0, -14.0, 4.0), layer.clone()));
-        p.spawn((Transform::from_xyz(0.0, 0.0, 7.0), Visibility::default(), Needle::Vsi, layer.clone()))
-            .with_children(|n| {
-                n.spawn((Mesh2d(m_needle.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, (DIAL_R - 8.0) / 2.0, 0.0), layer.clone()));
-            });
-        title(p, "VARIO x100 ft/min");
+    // ---- Variomètre. ----
+    let i = img(variometre());
+    let e = racine(&mut commands, X6[2], Y_BAS);
+    commands.entity(e).with_children(|p| {
+        p.spawn((sprite(&i, carre(DEMI)), Transform::default(), layer.clone()));
+        aiguille_et_ombre(p, &i_aig, d_aig, &i_aig_o, d_aig_o, 5.0, Needle::Vsi);
+        titre(p, "VARIO x100 ft/min");
     });
 
-    // Moyeux des aiguilles (anémomètre, altimètre, variomètre, compte-tours).
-    for c in [Vec2::new(col[0], top), Vec2::new(col[2], top), Vec2::new(col[2], bot), Vec2::new(X6[2], STRIP_Y + Y_TACH)] {
-        commands.spawn((Mesh2d(m_hub.clone()), MeshMaterial2d(hub.clone()), Transform::from_xyz(c.x, c.y, 9.4), layer.clone()));
-        commands.spawn((Mesh2d(m_hub_c.clone()), MeshMaterial2d(hub_c.clone()), Transform::from_xyz(c.x, c.y, 9.5), layer.clone()));
-    }
+    // ---- Compte-tours. ----
+    let i = img(compte_tours(HEURES_MOTEUR));
+    let e = racine(&mut commands, X6[2], Y_TACH);
+    commands.entity(e).with_children(|p| {
+        p.spawn((sprite(&i, carre(DEMI)), Transform::default(), layer.clone()));
+        aiguille_et_ombre(p, &i_aig, d_aig, &i_aig_o, d_aig_o, 5.0, Needle::Tach);
+    });
 
-    // ---- Indicateurs de navigation, colonne à droite du six-pack : NAV 1
-    // (VOR/ILS avec glide), NAV 2 (VOR), ADF. ----
-    let m_cdi = meshes.add(Rectangle::new(3.5, 2.0 * (DIAL_R - 22.0)));
-    let m_gsn = meshes.add(Rectangle::new(2.0 * (DIAL_R - 22.0), 3.5));
-    let m_point = meshes.add(Circle::new(2.6));
-    let m_tri = meshes.add(Triangle2d::new(Vec2::new(0.0, -7.0), Vec2::new(-6.0, 4.0), Vec2::new(6.0, 4.0)));
-    let echelle = DIAL_R - 22.0;
-    // Rose graduée tous les 5°, chiffrée tous les 30° (N, E, S, W en lettres).
-    let rose = |c: &mut ChildBuilder| {
-        for i in 0..72 {
-            let phi = -(i as f32 * 5.0).to_radians();
-            let big = i % 2 == 0;
-            mark(c, if big { &m_tick } else { &m_tick_s }, &tick, phi, DIAL_R - if big { 7.0 } else { 5.0 });
-            if i % 6 == 0 {
-                let txt = match i / 6 {
-                    0 => "N".to_string(),
-                    3 => "E".to_string(),
-                    6 => "S".to_string(),
-                    9 => "W".to_string(),
-                    k => (k * 3).to_string(),
-                };
-                c.spawn((
-                    Text2d::new(txt),
-                    font(11.0),
-                    TextColor(Color::srgb(0.92, 0.92, 0.95)),
-                    Transform::from_translation((dir(phi) * (DIAL_R - 20.0)).extend(1.0)).with_rotation(Quat::from_rotation_z(phi)),
-                    layer.clone(),
-                ));
-            }
-        }
-    };
+    // ---- NAV 1 (VOR/ILS avec glide) et NAV 2 (VOR). ----
+    let i_cdi = img(aiguille_cdi());
+    let i_cdi_o = img(ombre_cdi());
+    let d_cdi = 2.0 * CDI_L + 2.0;
+    let i_nav = img(drapeau("NAV", 22.0, 9.0));
+    let i_gs = img(drapeau("GS", 16.0, 8.0));
+    let i_to = img(drapeau_vers_de(true));
+    let i_fr = img(drapeau_vers_de(false));
     for nav in 0..2 {
-        let d = spawn_dial(&mut commands, &layer, Vec2::new(NAV_X, STRIP_Y + NAV_Y[nav]), &face, &bezel, &tick, &m_face, &m_bezel, &m_tick, 0);
-        commands.entity(d).with_children(|p| {
-            p.spawn((Transform::from_xyz(0.0, 0.0, 2.0), Visibility::default(), Needle::ObsCard(nav), layer.clone()))
-                .with_children(|c| rose(c));
-            // Index de route (haut) et index réciproque (bas).
-            p.spawn((Mesh2d(m_tri.clone()), MeshMaterial2d(yellow.clone()), Transform::from_xyz(0.0, DIAL_R - 2.0, 6.0), layer.clone()));
-            p.spawn((Mesh2d(m_index.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, -DIAL_R + 5.0, 6.0), layer.clone()));
-            // Points d'écart (2° par point en VOR), 5 de chaque côté ; glide à droite.
-            for k in -5..=5_i32 {
-                if k != 0 {
-                    p.spawn((Mesh2d(m_point.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(k as f32 * echelle / 5.0, 0.0, 6.0), layer.clone()));
-                    if nav == 0 && k.abs() <= 2 {
-                        p.spawn((Mesh2d(m_point.clone()), MeshMaterial2d(yellow.clone()), Transform::from_xyz(echelle + 6.0, k as f32 * echelle * 0.3, 6.0), layer.clone()));
-                    }
-                }
-            }
-            p.spawn((Mesh2d(m_point.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, 0.0, 6.0).with_scale(Vec3::splat(2.2)), layer.clone()));
-            p.spawn((Mesh2d(m_cdi.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, 0.0, 7.0), Needle::Cdi(nav), layer.clone()));
+        let i = img(fond_cdi(nav == 0));
+        let e = racine(&mut commands, NAV_X, NAV_Y[nav]);
+        commands.entity(e).with_children(|p| {
+            p.spawn((sprite(&i, carre(DEMI)), Transform::default(), layer.clone()));
+            p.spawn((sprite(&i_rose_nav, carre(R)), Transform::from_xyz(0.0, 0.0, 1.0), Needle::ObsCard(nav), layer.clone()));
+            p.spawn((sprite(&i_index_cdi, carre(R)), Transform::from_xyz(0.0, 0.0, 1.5), layer.clone()));
+            p.spawn((sprite(&i_to, Vec2::new(18.0, 14.0)), Transform::from_xyz(20.0, 17.0, 2.0), Drapeau::Vers(nav), layer.clone()));
+            p.spawn((sprite(&i_fr, Vec2::new(18.0, 14.0)), Transform::from_xyz(20.0, -17.0, 2.0), Drapeau::De(nav), layer.clone()));
+            p.spawn((sprite(&i_nav, Vec2::new(22.0, 9.0)), Transform::from_xyz(-20.0, 17.0, 2.1), Drapeau::Nav(nav), layer.clone()));
             if nav == 0 {
-                p.spawn((Mesh2d(m_gsn.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, 0.0, 7.1), Needle::Glide, layer.clone()));
+                p.spawn((sprite(&i_gs, Vec2::new(16.0, 8.0)), Transform::from_xyz(26.0, -30.0, 2.1), Drapeau::Gs, layer.clone()));
             }
-            // Drapeaux : TO / FR, et NAV (rouge) quand le signal manque.
-            p.spawn((Text2d::new(""), font(11.0), TextColor(Color::WHITE), Transform::from_xyz(-24.0, 22.0, 8.0), Affiche::VersDe(nav), layer.clone()));
-            p.spawn((Text2d::new("NAV"), font(11.0), TextColor(Color::srgb(0.95, 0.25, 0.2)), Transform::from_xyz(24.0, 22.0, 8.0), Affiche::DrapeauNav(nav), layer.clone()));
-            p.spawn((Text2d::new("OBS"), font(8.0), TextColor(label_col), Transform::from_xyz(-46.0, -52.0, 8.0), layer.clone()));
-            title(p, if nav == 0 { "NAV 1 · ILS 05" } else { "NAV 2 · VOR" });
+            // Aiguille de route (verticale) et de glide (horizontale, NAV 1).
+            p.spawn((sprite(&i_cdi_o, carre(d_cdi)), Transform::from_translation(Vec2::new(0.0, CDI_L).extend(4.9) + OMBRE.extend(0.0)), Needle::Cdi(nav), Ombre(OMBRE), layer.clone()));
+            p.spawn((sprite(&i_cdi, carre(d_cdi)), Transform::from_xyz(0.0, CDI_L, 5.0), Needle::Cdi(nav), layer.clone()));
+            if nav == 0 {
+                let quart = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+                p.spawn((sprite(&i_cdi_o, carre(d_cdi)), Transform::from_translation(Vec2::new(-CDI_L, 0.0).extend(5.4) + OMBRE.extend(0.0)).with_rotation(quart), Needle::Glide, Ombre(OMBRE), layer.clone()));
+                p.spawn((sprite(&i_cdi, carre(d_cdi)), Transform::from_xyz(-CDI_L, 0.0, 5.5).with_rotation(quart), Needle::Glide, layer.clone()));
+            }
+            titre(p, if nav == 0 { "NAV 1 · ILS 05" } else { "NAV 2 · VOR" });
         });
     }
-    // ADF : rose réglable (bouton HDG) et aiguille vers la balise NDB.
-    let m_adf = meshes.add(Triangle2d::new(Vec2::new(0.0, DIAL_R - 12.0), Vec2::new(-4.0, 0.0), Vec2::new(4.0, 0.0)));
-    let m_adf_queue = meshes.add(Rectangle::new(3.0, DIAL_R - 20.0));
-    let d = spawn_dial(&mut commands, &layer, Vec2::new(NAV_X, STRIP_Y + ADF_Y), &face, &bezel, &tick, &m_face, &m_bezel, &m_tick, 0);
-    commands.entity(d).with_children(|p| {
-        p.spawn((Transform::from_xyz(0.0, 0.0, 2.0), Visibility::default(), Needle::AdfCard, layer.clone()))
-            .with_children(|c| rose(c));
-        p.spawn((Mesh2d(m_tri.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, DIAL_R - 2.0, 6.0), layer.clone()));
-        p.spawn((Transform::from_xyz(0.0, 0.0, 7.0), Visibility::default(), Needle::Adf, layer.clone()))
-            .with_children(|n| {
-                n.spawn((Mesh2d(m_adf.clone()), MeshMaterial2d(yellow.clone()), Transform::default(), layer.clone()));
-                n.spawn((Mesh2d(m_adf_queue.clone()), MeshMaterial2d(yellow.clone()), Transform::from_xyz(0.0, -(DIAL_R - 20.0) / 2.0, 0.0), layer.clone()));
-            });
-        p.spawn((Mesh2d(m_dg_wing.clone()), MeshMaterial2d(orange.clone()), Transform::from_xyz(0.0, 0.0, 8.0), layer.clone()));
-        p.spawn((Mesh2d(m_dg_body.clone()), MeshMaterial2d(orange.clone()), Transform::from_xyz(0.0, -4.0, 8.0), layer.clone()));
-        p.spawn((Text2d::new("HDG"), font(8.0), TextColor(label_col), Transform::from_xyz(-46.0, -52.0, 8.0), layer.clone()));
-        title(p, "ADF");
+
+    // ---- ADF. ----
+    let i = img(fond_adf());
+    let i_fixe = img(fixe_adf());
+    let i_adf = img(aiguille_adf());
+    let e = racine(&mut commands, NAV_X, ADF_Y);
+    commands.entity(e).with_children(|p| {
+        p.spawn((sprite(&i, carre(DEMI)), Transform::default(), layer.clone()));
+        p.spawn((sprite(&i_rose_nav, carre(R)), Transform::from_xyz(0.0, 0.0, 1.0), Needle::AdfCard, layer.clone()));
+        p.spawn((sprite(&i_index_cdi, carre(R)), Transform::from_xyz(0.0, 0.0, 1.5), layer.clone()));
+        p.spawn((sprite(&i_fixe, carre(R)), Transform::from_xyz(0.0, 0.0, 1.6), layer.clone()));
+        p.spawn((sprite(&i_adf, carre(R)), Transform::from_translation(OMBRE.extend(4.9)), Needle::Adf, Ombre(OMBRE), layer.clone()))
+            .insert(Sprite { color: Color::srgba(0.0, 0.0, 0.0, 0.4), ..sprite(&i_adf, carre(R)) });
+        p.spawn((sprite(&i_adf, carre(R)), Transform::from_xyz(0.0, 0.0, 5.0), Needle::Adf, layer.clone()));
+        titre(p, "ADF");
     });
 
-    // ---- Jauges moteur doubles (C172S), à gauche : deux demi-échelles par
-    // cadran, aiguille gauche à gauche, aiguille droite à droite. ----
-    let r_d = R_DOUBLE;
-    let m_dface = meshes.add(Circle::new(r_d));
-    let m_dbezel = meshes.add(Annulus::new(r_d, r_d + 4.0));
-    let m_dneedle = meshes.add(Rectangle::new(3.0, r_d - 10.0));
-    // (titre gauche, titre droit, zones gauche, zones droite, aiguilles)
-    type Zones = Vec<(f32, f32, Handle<ColorMaterial>)>;
+    // ---- Jauges moteur doubles (C172S). ----
+    let rd = R_DOUBLE;
     let ft = |f: f32| (f - OIL_T_MIN) / (OIL_T_MAX - OIL_T_MIN);
     let fp = |p: f32| p / OIL_P_MAX;
-    let jauges: [(Vec2, &str, &str, Zones, Zones, Needle, Needle); 4] = [
-        (Vec2::new(MOTEUR_X[0], MOTEUR_Y[0]), "FUEL L", "FUEL R", vec![(0.0, 0.1, red.clone())], vec![(0.0, 0.1, red.clone())], Needle::Fuel(0), Needle::Fuel(1)),
-        (Vec2::new(MOTEUR_X[1], MOTEUR_Y[0]), "EGT", "GPH", vec![], vec![(0.0, 0.7, green.clone())], Needle::Egt, Needle::FuelFlow),
+    let carbu = |titre| DemiEchelle { zones: vec![(0.0, 0.05, ROUGE)], n: 6, chiffres: vec![(0.0, "0"), (0.5, "12"), (1.0, "24")], titre };
+    let jauges: [(Vec2, &str, &str, DemiEchelle, DemiEchelle, Needle, Needle); 4] = [
+        (Vec2::new(MOTEUR_X[0], MOTEUR_Y[0]), "FUEL QTY", "U.S. GAL", carbu("L"), carbu("R"), Needle::Fuel(0), Needle::Fuel(1)),
+        (
+            Vec2::new(MOTEUR_X[1], MOTEUR_Y[0]),
+            "",
+            "",
+            DemiEchelle { zones: vec![], n: 8, chiffres: vec![], titre: "EGT" },
+            DemiEchelle { zones: vec![(0.0, 12.0 / FF_MAX_GPH, VERT)], n: 4, chiffres: vec![(0.0, "0"), (0.5, "10"), (1.0, "20")], titre: "GPH" },
+            Needle::Egt,
+            Needle::FuelFlow,
+        ),
         (
             Vec2::new(MOTEUR_X[0], MOTEUR_Y[1]),
-            "OIL °F",
-            "OIL PSI",
-            vec![(ft(100.0), ft(245.0), green.clone()), (ft(245.0), 1.0, red.clone())],
-            vec![(0.0, fp(20.0), red.clone()), (fp(50.0), fp(90.0), green.clone()), (fp(110.0), 1.0, red.clone())],
+            "OIL TEMP",
+            "OIL PRESS",
+            DemiEchelle { zones: vec![(ft(100.0), ft(245.0), VERT), (ft(245.0), 1.0, ROUGE)], n: 7, chiffres: vec![(ft(100.0), "100"), (ft(245.0), "245")], titre: "°F" },
+            DemiEchelle { zones: vec![(0.0, fp(20.0), ROUGE), (fp(50.0), fp(90.0), VERT), (fp(112.0), 1.0, ROUGE)], n: 5, chiffres: vec![(0.0, "0"), (1.0, "115")], titre: "PSI" },
             Needle::OilTemp,
             Needle::OilPress,
         ),
-        (Vec2::new(MOTEUR_X[1], MOTEUR_Y[1]), "VAC", "AMP", vec![(0.375, 0.625, green.clone())], vec![], Needle::Suction, Needle::Ammeter),
+        (
+            Vec2::new(MOTEUR_X[1], MOTEUR_Y[1]),
+            "SUCTION",
+            "AMPS",
+            DemiEchelle { zones: vec![(0.375, 0.625, VERT)], n: 4, chiffres: vec![(0.0, "3"), (1.0, "7")], titre: "IN HG" },
+            DemiEchelle { zones: vec![], n: 4, chiffres: vec![(0.0, "-"), (0.5, "0"), (1.0, "+")], titre: "AMP" },
+            Needle::Suction,
+            Needle::Ammeter,
+        ),
     ];
-    for (pos, tg, td, zg, zd, ng, nd) in jauges {
-        let mut arcs = Vec::new();
-        for (side, zones) in [(0usize, zg), (1, zd)] {
-            for (a, b, m) in zones {
-                arcs.push((meshes.add(arc_mesh(r_d - 6.0, r_d - 1.0, demi_angle(side, a), demi_angle(side, b))), m));
+    let i_aj = img(aiguille_jauge(rd));
+    let i_moyeu = img(moyeu_jauge(rd));
+    for (pos, haut, bas, g, d, ng, nd) in jauges {
+        let i = img(jauge_double(rd, haut, bas, &g, &d));
+        let e = racine(&mut commands, pos.x, pos.y);
+        commands.entity(e).with_children(|p| {
+            p.spawn((sprite(&i, carre(rd + 5.0)), Transform::default(), layer.clone()));
+            for n in [ng, nd] {
+                p.spawn((sprite(&i_aj, carre(rd)), Transform::from_translation(OMBRE.extend(4.9)), n, Ombre(OMBRE), layer.clone()))
+                    .insert(Sprite { color: Color::srgba(0.0, 0.0, 0.0, 0.4), ..sprite(&i_aj, carre(rd)) });
+                p.spawn((sprite(&i_aj, carre(rd)), Transform::from_xyz(0.0, 0.0, 5.0), n, layer.clone()));
             }
-        }
-        commands
-            .spawn((Transform::from_xyz(pos.x, STRIP_Y + pos.y, 1.0), Visibility::default(), layer.clone()))
-            .with_children(|p| {
-                p.spawn((Mesh2d(m_dface.clone()), MeshMaterial2d(face.clone()), Transform::default(), layer.clone()));
-                p.spawn((Mesh2d(m_dbezel.clone()), MeshMaterial2d(bezel.clone()), Transform::from_xyz(0.0, 0.0, 5.0), layer.clone()));
-                for (m, mat) in arcs {
-                    p.spawn((Mesh2d(m), MeshMaterial2d(mat), Transform::from_xyz(0.0, 0.0, 2.0), layer.clone()));
-                }
-                for side in 0..2 {
-                    for k in 0..=4 {
-                        mark(p, &m_tick_s, &tick, demi_angle(side, k as f32 / 4.0), r_d - 6.0);
-                    }
-                }
-                p.spawn((Text2d::new(tg.to_string()), font(8.0), TextColor(label_col), Transform::from_xyz(-14.0, 14.0, 4.0), layer.clone()));
-                p.spawn((Text2d::new(td.to_string()), font(8.0), TextColor(label_col), Transform::from_xyz(14.0, -14.0, 4.0), layer.clone()));
-                for needle in [ng, nd] {
-                    p.spawn((Transform::from_xyz(0.0, 0.0, 7.0), Visibility::default(), needle, layer.clone()))
-                        .with_children(|n| {
-                            n.spawn((Mesh2d(m_dneedle.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(0.0, (r_d - 10.0) / 2.0, 0.0), layer.clone()));
-                        });
-                }
-            });
+            p.spawn((sprite(&i_moyeu, carre(rd)), Transform::from_xyz(0.0, 0.0, 6.0), layer.clone()));
+        });
     }
 
-    // ---- Chronomètre numérique (heure du jeu, afficheur LCD). ----
-    commands
-        .spawn((Transform::from_xyz(CHRONO.x, STRIP_Y + CHRONO.y, 1.0), Visibility::default(), layer.clone()))
-        .with_children(|p| {
-            p.spawn((Mesh2d(meshes.add(Circle::new(R_CHRONO))), MeshMaterial2d(face.clone()), Transform::default(), layer.clone()));
-            p.spawn((Mesh2d(meshes.add(Annulus::new(R_CHRONO, R_CHRONO + 5.0))), MeshMaterial2d(bezel.clone()), Transform::from_xyz(0.0, 0.0, 5.0), layer.clone()));
-            p.spawn((Mesh2d(meshes.add(Rectangle::new(58.0, 26.0))), MeshMaterial2d(mats.add(Color::srgb(0.10, 0.17, 0.10))), Transform::from_xyz(0.0, 2.0, 2.0), layer.clone()));
-            p.spawn((Text2d::new("00:00"), font(18.0), TextColor(Color::srgb(0.55, 0.95, 0.45)), Transform::from_xyz(0.0, 2.0, 3.0), Affiche::Chrono, layer.clone()));
-            p.spawn((Text2d::new("CHRONOMETER"), font(7.0), TextColor(label_col), Transform::from_xyz(0.0, 24.0, 3.0), layer.clone()));
-            p.spawn((Text2d::new("UT   LT   ET"), font(7.0), TextColor(label_col), Transform::from_xyz(0.0, -20.0, 3.0), layer.clone()));
-        });
+    // ---- Montre numérique (heure du jeu). ----
+    let i = img(montre(R_CHRONO));
+    let i_lcd = img(lcd_montre("00:00"));
+    let e = racine(&mut commands, CHRONO.x, CHRONO.y);
+    commands.entity(e).with_children(|p| {
+        p.spawn((sprite(&i, carre(R_CHRONO + 6.0)), Transform::default(), layer.clone()));
+        p.spawn((sprite(&i_lcd, 2.0 * LCD_DEMI), Transform::from_xyz(0.0, 3.0, 1.0), Ecran { quoi: QuelEcran::Chrono, dernier: String::new() }, layer.clone()));
+    });
 
     // ---- Bande du haut de la texture (hors tableau) : compas magnétique et
     // afficheurs des radios, posés sur leurs fenêtres en 3D par `cockpit.rs`. ----
     let c = Vec2::new(COMPAS_CENTRE.x, STRIP_Y + COMPAS_CENTRE.y);
-    commands.spawn((Mesh2d(meshes.add(Rectangle::new(COMPAS_TAILLE.x, COMPAS_TAILLE.y))), MeshMaterial2d(tube.clone()), Transform::from_xyz(c.x, c.y, 1.0), layer.clone()));
-    commands.spawn((Mesh2d(meshes.add(Rectangle::new(2.5, COMPAS_TAILLE.y - 6.0))), MeshMaterial2d(orange.clone()), Transform::from_xyz(c.x, c.y, 4.0), layer.clone()));
-    for k in -6..=6 {
-        commands.spawn((Mesh2d(m_tick_s.clone()), MeshMaterial2d(white.clone()), Transform::from_xyz(c.x, c.y - 18.0, 3.0), Needle::CompasTick(k), layer.clone()));
-    }
-    for k in -1..=1 {
-        commands.spawn((Text2d::new(""), font(15.0), TextColor(Color::WHITE), Transform::from_xyz(c.x, c.y + 4.0, 3.0), Affiche::CompasChiffre(k), layer.clone()));
-    }
-    let lcd = mats.add(Color::srgb(0.02, 0.02, 0.025));
+    let bande = bande_compas(COMPAS_TAILLE.y);
+    let bande_px = Vec2::new(bande.w as f32, bande.h as f32);
+    let i_bande = img(bande);
+    let i_vitre = img(vitre_compas(COMPAS_TAILLE));
+    let mut s = sprite(&i_bande, COMPAS_TAILLE);
+    s.rect = Some(Rect::from_corners(Vec2::ZERO, bande_px));
+    commands.spawn((s, Transform::from_xyz(c.x, c.y, 1.0), Fenetre::Compas, layer.clone()));
+    commands.spawn((sprite(&i_vitre, COMPAS_TAILLE), Transform::from_xyz(c.x, c.y, 2.0), layer.clone()));
     for (i, a) in AFFICHEURS.iter().enumerate() {
         let c = Vec2::new(a.centre.x, STRIP_Y + a.centre.y);
-        commands.spawn((Mesh2d(meshes.add(Rectangle::new(a.taille.x, a.taille.y))), MeshMaterial2d(lcd.clone()), Transform::from_xyz(c.x, c.y, 1.0), layer.clone()));
-        commands.spawn((
-            Text2d::new(""),
-            font(a.taille.y * 0.5),
-            TextColor(Color::srgb(1.0, 0.55, 0.12)),
-            Transform::from_xyz(c.x, c.y, 3.0),
-            Affiche::Radio(i),
-            layer.clone(),
-        ));
+        let h = img(afficheur_radio(a.taille / 2.0, "", false));
+        commands.spawn((sprite(&h, a.taille), Transform::from_xyz(c.x, c.y, 1.0), Ecran { quoi: QuelEcran::Radio(i), dernier: "?".into() }, layer.clone()));
     }
 }
 
-/// Marque le repère de cap (enfant de la rose du conservateur).
+/// Disque de la sphère de l'horizon : éventail centré, UV dans la texture
+/// `faces::sphere_horizon` selon l'assiette et l'inclinaison.
+fn disque_sphere(pitch_deg: f32, roll_deg: f32) -> Mesh {
+    use bevy::render::mesh::{Indices, PrimitiveTopology};
+    let mut pos = vec![[0.0, 0.0, 0.0]];
+    for k in 0..N_SPHERE {
+        let a = k as f32 / N_SPHERE as f32 * std::f32::consts::TAU;
+        pos.push([a.cos() * R_SPHERE, a.sin() * R_SPHERE, 0.0]);
+    }
+    let uv: Vec<[f32; 2]> = pos.iter().map(|p| uv_sphere(Vec2::new(p[0], p[1]), pitch_deg, roll_deg).to_array()).collect();
+    let mut idx = Vec::new();
+    for k in 0..N_SPHERE as u32 {
+        idx.extend_from_slice(&[0, 1 + k, 1 + (k + 1) % N_SPHERE as u32]);
+    }
+    let n = pos.len();
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 0.0, 1.0]; n])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+        .with_inserted_indices(Indices::U32(idx))
+}
+
+/// Point `p` du cadran → UV de la sphère. En virage à droite (roll > 0), le
+/// monde tourne dans le sens inverse des aiguilles d'une montre vu du
+/// pilote : le ciel passe en haut à GAUCHE. Le décalage de tangage est
+/// limité (butée de l'instrument).
+fn uv_sphere(p: Vec2, pitch_deg: f32, roll_deg: f32) -> Vec2 {
+    use faces::{PX_DEG, SPHERE_DEMI_H, SPHERE_DEMI_L};
+    let r = roll_deg.to_radians();
+    let t = Vec2::new(r.cos(), r.sin());
+    let n = Vec2::new(-r.sin(), r.cos());
+    let off = (pitch_deg * PX_DEG).clamp(-DIAL_R * 0.9, DIAL_R * 0.9);
+    let q = Vec2::new(p.dot(t), p.dot(n) + off);
+    Vec2::new(q.x / (2.0 * SPHERE_DEMI_L) + 0.5, 0.5 - q.y / (2.0 * SPHERE_DEMI_H))
+}
+
+/// Marque le repère de cap (au-dessus de la rose du conservateur).
 #[derive(Component)]
 pub(crate) struct CapBug;
 
-/// Échelles des cadrans d'huile.
+/// Échelles des cadrans d'huile et du débit d'essence.
 const OIL_T_MIN: f32 = 75.0;
 const OIL_T_MAX: f32 = 250.0;
 const OIL_P_MAX: f32 = 115.0;
-
-/// Angle d'une aiguille de jauge double (f ∈ [0, 1]). Moitié gauche (0) :
-/// bas à 7 h 30, haut à 10 h 30 ; moitié droite (1) : symétrique.
-fn demi_angle(side: usize, f: f32) -> f32 {
-    let a = (135.0 - 90.0 * f.clamp(0.0, 1.0)).to_radians();
-    if side == 0 { a } else { -a }
-}
+const FF_MAX_GPH: f32 = 20.0;
 
 /// Balise NDB (nord, est), m.
-fn ndb_ne() -> [f32; 2] {
+pub(crate) fn ndb_ne() -> [f32; 2] {
     let p = crate::aerodrome::final_approach_state(5500.0, 0.0, 0.0).position;
     [p.x, p.y]
 }
 
-/// Direction (unitaire) d'une aiguille tournée de `phi` (0 = midi, > 0 = sens
-/// inverse des aiguilles d'une montre).
-fn dir(phi: f32) -> Vec2 {
-    Vec2::new(-phi.sin(), phi.cos())
-}
-
-/// Arc de couronne entre deux angles d'aiguille (zones colorées des cadrans).
-/// Polygone convexe plein (éventail de triangles), points dans le sens trigonométrique.
-fn poly_mesh(pts: &[Vec2]) -> Mesh {
-    use bevy::render::mesh::{Indices, PrimitiveTopology};
-    let pos: Vec<[f32; 3]> = pts.iter().map(|p| [p.x, p.y, 0.0]).collect();
-    let mut idx = Vec::new();
-    for i in 1..pts.len() as u32 - 1 {
-        idx.extend_from_slice(&[0, i, i + 1]);
-    }
-    let n = pos.len();
-    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 0.0, 1.0]; n])
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0, 0.0]; n])
-        .with_inserted_indices(Indices::U32(idx))
-}
-
-/// Aiguille effilée, dans le repère d'un rectangle centré de hauteur `l` :
-/// pointe en +l/2, axe de rotation en −l/2, contrepoids de `queue` px derrière.
-fn aiguille_mesh(l: f32, larg: f32, queue: f32) -> Mesh {
-    let (h, w) = (l / 2.0, larg / 2.0);
-    poly_mesh(&[
-        Vec2::new(-w, -h - queue),
-        Vec2::new(w, -h - queue),
-        Vec2::new(w, h - 2.2 * larg),
-        Vec2::new(0.0, h),
-        Vec2::new(-w, h - 2.2 * larg),
-    ])
-}
-
-fn arc_mesh(r0: f32, r1: f32, phi0: f32, phi1: f32) -> Mesh {
-    use bevy::render::mesh::{Indices, PrimitiveTopology};
-    const N: u32 = 24;
-    let mut pos = Vec::new();
-    let mut idx = Vec::new();
-    for i in 0..=N {
-        let d = dir(phi0 + (phi1 - phi0) * i as f32 / N as f32);
-        pos.push([d.x * r0, d.y * r0, 0.0]);
-        pos.push([d.x * r1, d.y * r1, 0.0]);
-    }
-    for i in 0..N {
-        let a = 2 * i;
-        idx.extend_from_slice(&[a, a + 1, a + 2, a + 1, a + 3, a + 2]);
-    }
-    let n = pos.len();
-    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 0.0, 1.0]; n])
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0, 0.0]; n])
-        .with_inserted_indices(Indices::U32(idx))
-}
-
-/// Pleine échelle de l'anémomètre (kt) et du compte-tours (tr/min).
-const ASI_MAX_KT: f32 = 180.0;
+/// Pleine échelle du compte-tours (tr/min).
 const TACH_MAX_RPM: f32 = 3500.0;
-/// Inclinaison de la maquette du bille-aiguille au taux standard (3°/s).
-const TURN_STD_DEG: f32 = 20.0;
-
-/// Angle de l'aiguille du variomètre : 0 à 9 h, montée dans le sens horaire.
-fn vsi_angle(fpm: f32) -> f32 {
-    let f = (fpm / 2000.0).clamp(-1.0, 1.0);
-    (90.0 - f * 160.0).to_radians()
-}
 
 /// Régime moteur affiché (tr/min) : ralenti ≈ 650, plein gaz ≈ 2 700 au
 /// point fixe (+ un peu avec la vitesse) ; hélice en moulinet moteur arrêté.
@@ -1060,9 +793,12 @@ pub(crate) fn update_instruments(
     clock: Res<crate::world::GameClock>,
     mut av: ResMut<Avionique>,
     mut ils: ResMut<Ils>,
-    mut q: Query<(&Needle, &mut Transform, &mut Visibility)>,
+    mut q: Query<(&Needle, &mut Transform, Option<&Ombre>)>,
     mut bugs: Query<&mut Transform, (With<CapBug>, Without<Needle>)>,
-    mut textes: Query<(&Affiche, &mut Text2d, &mut Transform, &mut Visibility), (Without<Needle>, Without<CapBug>)>,
+    mut fenetres: Query<(&Fenetre, &mut Sprite), Without<Ecran>>,
+    mut ecrans: Query<(&mut Ecran, &Sprite)>,
+    mut drapeaux: Query<(&Drapeau, &mut Visibility)>,
+    mut images: ResMut<Assets<Image>>,
     mut commandes: EventReader<crate::input::SimCommand>,
 ) {
     use std::f32::consts::TAU;
@@ -1096,6 +832,12 @@ pub(crate) fn update_instruments(
         av.vsi = vs;
         av.hdg_prec = hdg;
         av.v_prec = Vec3::new(s.velocity.x, s.velocity.y, s.velocity.z);
+        // Aiguilles déjà à leur place (pas de balayage au premier affichage).
+        av.aff_kt = kt;
+        av.aff_alt = alt;
+        av.aff_rpm = rpm;
+        av.aff_carbu = if elec { fuel } else { [0.0; 2] };
+        av.gyro_tc = if elec { 1.0 } else { 0.0 };
         if tourne {
             av.gyro = 1.0;
             av.dg = magnetique(hdg);
@@ -1156,6 +898,14 @@ pub(crate) fn update_instruments(
     let rigidite = (av.gyro / 0.6).clamp(0.0, 1.0).powi(3);
     let (p_vrai, r_vrai) = (s.pitch_deg(), s.roll_deg());
     let k = (dt * 25.0 * rigidite).min(1.0);
+    // Erreur d'accélération : en accélérant, le pendule d'érection fait
+    // précesser le gyroscope (horizon « nez haut » de quelques degrés), puis
+    // l'érection (~5°/min) le ramène.
+    let a_long = av.acc.dot(Vec3::new(f[0], f[1], f[2]));
+    av.erreur_ai += (AI_ACC_DEG_S * a_long * rigidite) * dt;
+    let erection = (AI_ERECTION_DEG_S * dt).min(av.erreur_ai.abs());
+    av.erreur_ai = (av.erreur_ai - erection * av.erreur_ai.signum()).clamp(-AI_ERREUR_MAX, AI_ERREUR_MAX);
+    let p_vrai = p_vrai + av.erreur_ai;
     av.horizon[0] += (p_vrai - av.horizon[0]) * k;
     av.horizon[1] += ecart(r_vrai - av.horizon[1]) * k;
     let chute = (dt * 0.05 * (1.0 - rigidite)).min(1.0);
@@ -1205,176 +955,205 @@ pub(crate) fn update_instruments(
     let vor_ok = avio && dist_vor < PORTEE_VOR_M && dist_vor > 150.0;
     let (cdi_vor, vers) = indication_vor(radial, av.obs[1]);
 
-    let scale = DIAL_R - 22.0;
     let h_jeu = clock.hours;
     let ndb = ndb_ne();
     let rlm_ndb = (ndb[1] - pos[1]).atan2(ndb[0] - pos[0]).to_degrees().rem_euclid(360.0);
     av.adf_carte = (av.adf_carte + 20.0 * dt * input.adf_cmd).rem_euclid(360.0);
     let alt_pression_ft = (s.altitude() * 3.280_84).max(0.0);
 
-    for (needle, mut tr, mut _v) in &mut q {
-        match needle {
-            Needle::Airspeed => {
-                tr.rotation = Quat::from_rotation_z(gauge_angle((kt / ASI_MAX_KT).clamp(0.0, 1.0)));
-            }
-            Needle::AltHundreds => {
-                let f = alt.rem_euclid(1000.0) / 1000.0;
-                tr.rotation = Quat::from_rotation_z(-f * TAU);
-            }
-            Needle::AltTenThousands => {
-                let f = alt.rem_euclid(100_000.0) / 100_000.0;
-                tr.rotation = Quat::from_rotation_z(-f * TAU);
-            }
-            Needle::AltThousands => {
-                let f = alt.rem_euclid(10000.0) / 10000.0;
-                tr.rotation = Quat::from_rotation_z(-f * TAU);
-            }
-            Needle::Vsi => {
-                tr.rotation = Quat::from_rotation_z(vsi_angle(av.vsi));
-            }
-            Needle::Heading => {
-                tr.rotation = Quat::from_rotation_z(av.dg.to_radians());
-            }
+    // --- Inerties des équipages mobiles (aiguilles amorties, bille dans son liquide). ---
+    let suivre = |v: &mut f32, cible: f32, tau: f32| *v += (cible - *v) * (dt / tau).min(1.0);
+    suivre(&mut av.aff_kt, kt, ASI_TAU_S);
+    suivre(&mut av.aff_alt, alt, ALT_TAU_S);
+    suivre(&mut av.aff_rpm, rpm, TACH_TAU_S);
+    for k in 0..2 {
+        let q = if elec { fuel[k] } else { 0.0 };
+        suivre(&mut av.aff_carbu[k], q, CARBU_TAU_S);
+    }
+    // Bille : ressort amorti vers la position d'équilibre (dérapage).
+    // À l'arrêt, le dérapage n'a pas de sens : la bille roule simplement
+    // vers l'aile basse (sol en dévers, ou pente du parking).
+    let poids_beta = ((t.airspeed - 5.0) / 10.0).clamp(0.0, 1.0);
+    let cible = (t.beta.to_degrees() * 2.5 * poids_beta + s.roll_deg() * 1.6 * (1.0 - poids_beta)).clamp(-BILLE_MAX, BILLE_MAX);
+    let (w, z) = (BILLE_OMEGA, BILLE_ZETA);
+    let acc_b = w * w * (cible - av.bille[0]) - 2.0 * z * w * av.bille[1];
+    av.bille[1] += acc_b * dt;
+    let v_b = av.bille[1];
+    av.bille[0] += v_b * dt;
+    if av.bille[0].abs() > BILLE_MAX {
+        av.bille[0] = av.bille[0].clamp(-BILLE_MAX, BILLE_MAX);
+        av.bille[1] = -0.3 * av.bille[1];
+    }
+    // Coordinateur : gyroscope électrique, lent à se lancer et à s'arrêter.
+    let cible_tc = if elec { 1.0 } else { 0.0 };
+    let tau_tc = if elec { 8.0 } else { 40.0 };
+    suivre(&mut av.gyro_tc, cible_tc, tau_tc);
+    let turn_aff = (turn / 3.0 * TURN_STD_DEG).clamp(-40.0, 40.0) * (av.gyro_tc / 0.5).clamp(0.0, 1.0);
+    suivre(&mut av.aff_turn, turn_aff, 0.35);
+    // Aiguilles des indicateurs de navigation (amorties).
+    let cdi_cible = [if loc_ok { -dev_loc } else { 0.0 } * ECHELLE_CDI, if vor_ok { cdi_vor } else { 0.0 } * ECHELLE_CDI];
+    for k in 0..2 {
+        suivre(&mut av.cdi[k], cdi_cible[k], CDI_TAU_S);
+    }
+    suivre(&mut av.glide, if gs_ok { -dev_gs * ECHELLE_CDI * 0.6 } else { 0.0 }, CDI_TAU_S);
+
+    let av = &*av;
+    for (needle, mut tr, ombre) in &mut q {
+        let decal = ombre.map(|o| o.0).unwrap_or(Vec2::ZERO);
+        let a = match needle {
+            Needle::Airspeed => faces::asi_phi(av.aff_kt),
+            Needle::AltHundreds => -av.aff_alt.rem_euclid(1000.0) / 1000.0 * TAU,
+            Needle::AltThousands => -av.aff_alt.rem_euclid(10_000.0) / 10_000.0 * TAU,
+            Needle::AltTenThousands => -av.aff_alt.rem_euclid(100_000.0) / 100_000.0 * TAU,
+            Needle::Vsi => faces::vsi_phi(av.vsi),
+            Needle::Heading => av.dg.to_radians(),
             // Virage à droite → maquette inclinée à droite (sens horaire).
-            // Instrument électrique : au repos sans courant.
-            Needle::Turn => {
-                let a = if elec { (turn / 3.0 * TURN_STD_DEG).clamp(-45.0, 45.0) } else { 0.0 };
-                tr.rotation = Quat::from_rotation_z(-a.to_radians());
-            }
-            // Dérapage : la bille part du côté d'où vient le vent relatif.
+            Needle::Turn => -av.aff_turn.to_radians(),
+            // Dérapage : la bille part du côté d'où vient le vent relatif, le
+            // long du tube courbe.
             Needle::Ball => {
-                tr.translation.x = (t.beta.to_degrees() * 2.5).clamp(-31.0, 31.0);
+                tr.translation.x = av.bille[0];
+                tr.translation.y = faces::tube_y(av.bille[0]);
+                continue;
             }
-            Needle::Tach => {
-                tr.rotation = Quat::from_rotation_z(gauge_angle(rpm / TACH_MAX_RPM));
-            }
-            // Jauges électriques : à E sans courant.
-            Needle::Fuel(side) => {
-                let q = if elec { fuel[*side] } else { 0.0 };
-                tr.rotation = Quat::from_rotation_z(demi_angle(*side, q));
-            }
-            Needle::AdfCard => {
-                tr.rotation = Quat::from_rotation_z(av.adf_carte.to_radians());
-            }
+            Needle::Tach => rpm_phi(av.aff_rpm),
+            Needle::Fuel(side) => demi_phi(*side, av.aff_carbu[*side]),
+            Needle::AdfCard => av.adf_carte.to_radians(),
             // Gisement de la balise (relatif à l'axe de l'avion), lu sur la rose ;
             // sans courant, l'aiguille reste en position « parking » (90°).
-            Needle::Adf => {
-                let g = if avio { ecart(rlm_ndb - hdg) } else { 90.0 };
-                tr.rotation = Quat::from_rotation_z(-g.to_radians());
-            }
-            Needle::Egt => {
-                let f = if tourne { 0.25 + 0.55 * input.throttle } else { 0.0 };
-                tr.rotation = Quat::from_rotation_z(demi_angle(0, f));
-            }
+            Needle::Adf => -(if avio { ecart(rlm_ndb - hdg) } else { 90.0 }).to_radians(),
+            Needle::Egt => demi_phi(0, if tourne { 0.25 + 0.55 * input.throttle } else { 0.0 }),
             Needle::FuelFlow => {
                 let gph = if tourne { sim.0.aircraft.fuel_burn_lph * (0.15 + 0.85 * input.throttle) / 3.785 } else { 0.0 };
-                tr.rotation = Quat::from_rotation_z(demi_angle(1, gph / 19.0));
+                demi_phi(1, gph / FF_MAX_GPH)
             }
-            Needle::ObsCard(nav) => {
-                tr.rotation = Quat::from_rotation_z(av.obs[*nav].to_radians());
-            }
-            // L'aiguille montre où est la route : avion à droite de l'axe → aiguille à gauche.
+            Needle::ObsCard(nav) => av.obs[*nav].to_radians(),
+            // L'aiguille montre où est la route : avion à droite de l'axe →
+            // aiguille à gauche. Articulée en haut, elle se déplace et s'incline un peu.
             Needle::Cdi(nav) => {
-                let x = match nav {
-                    0 if loc_ok => -dev_loc,
-                    1 if vor_ok => cdi_vor,
-                    _ => 0.0,
-                };
-                tr.translation.x = x * scale;
+                let x = av.cdi[*nav];
+                tr.translation.x = x + decal.x;
+                tr.translation.y = CDI_L + decal.y;
+                (x / (3.0 * CDI_L)).atan()
             }
             // Avion au-dessus du plan → aiguille vers le bas (il faut descendre).
             Needle::Glide => {
-                tr.translation.y = if gs_ok { -dev_gs * scale * 0.6 } else { 0.0 };
+                tr.translation.x = -CDI_L + decal.x;
+                tr.translation.y = av.glide + decal.y;
+                std::f32::consts::FRAC_PI_2 - (av.glide / (3.0 * CDI_L)).atan()
             }
             // Dépression (inHg) : échelle 3–7 sur la moitié gauche.
-            Needle::Suction => {
-                tr.rotation = Quat::from_rotation_z(demi_angle(0, (depression - 3.0) / 4.0));
-            }
-            Needle::Ammeter => {
-                tr.rotation = Quat::from_rotation_z(demi_angle(1, 0.5 + amperes / 120.0));
-            }
-            Needle::OilTemp => {
-                tr.rotation = Quat::from_rotation_z(demi_angle(0, (av.huile_t - OIL_T_MIN) / (OIL_T_MAX - OIL_T_MIN)));
-            }
-            Needle::OilPress => {
-                tr.rotation = Quat::from_rotation_z(demi_angle(1, av.huile_p / OIL_P_MAX));
-            }
-            // Compas : rose vue de dos, les caps croissent vers la GAUCHE de la
-            // ligne de foi (comme sur un vrai compas de C172).
-            Needle::CompasTick(k) => {
-                let h = (av.compas / 5.0).floor() * 5.0 + *k as f32 * 5.0;
-                let x = -ecart(h - av.compas) * COMPAS_PX_PAR_DEG;
-                tr.translation.x = COMPAS_CENTRE.x + x;
-                let grand = (h.rem_euclid(360.0) % 30.0).abs() < 0.5;
-                tr.scale = Vec3::new(1.0, if grand { 2.2 } else { 1.2 }, 1.0);
-                *_v = if x.abs() <= COMPAS_TAILLE.x / 2.0 - 4.0 { Visibility::Inherited } else { Visibility::Hidden };
-            }
-        }
+            Needle::Suction => demi_phi(0, (depression - 3.0) / 4.0),
+            Needle::Ammeter => demi_phi(1, 0.5 + amperes / 120.0),
+            Needle::OilTemp => demi_phi(0, (av.huile_t - OIL_T_MIN) / (OIL_T_MAX - OIL_T_MIN)),
+            Needle::OilPress => demi_phi(1, av.huile_p / OIL_P_MAX),
+        };
+        tr.rotation = Quat::from_rotation_z(a);
     }
     for mut tr in &mut bugs {
-        tr.rotation = Quat::from_rotation_z(-av.cap_bug.to_radians());
+        // Le repère tourne avec la rose : cap affiché - cap du repère.
+        tr.rotation = Quat::from_rotation_z((av.dg - av.cap_bug).to_radians());
     }
 
-    for (aff, mut txt, mut tr, mut v) in &mut textes {
-        let (texte, visible) = match aff {
-            Affiche::Kollsman => (format!("{:.0}", sim.0.qnh_set()), true),
-            Affiche::VersDe(nav) => {
-                let ok = if *nav == 0 { loc_ok } else { vor_ok };
-                // Un localizer n'a pas de TO/FROM ; le VOR oui.
-                let s = if *nav == 1 && ok { if vers { "TO" } else { "FR" } } else { "" };
-                (s.to_string(), true)
+    // Fenêtres défilantes : tambour de calage (hPa), rose du compas.
+    for (f, mut sprite) in &mut fenetres {
+        let Some(img) = images.get(&sprite.image) else { continue };
+        let taille = img.size().as_vec2();
+        let ech = faces::ECH;
+        let rect = match f {
+            Fenetre::Kollsman => {
+                let mil = (faces::KOLLSMAN_MIN + faces::KOLLSMAN_MAX) / 2.0;
+                let qnh = sim.0.qnh_set().clamp(faces::KOLLSMAN_MIN, faces::KOLLSMAN_MAX);
+                // Valeurs croissantes vers le bas du tambour.
+                let cy = taille.y / 2.0 + (qnh - mil) * faces::KOLLSMAN_PAS * ech;
+                let h = faces::KOLLSMAN_DEMI.y * ech;
+                Rect::new(0.0, cy - h, taille.x, cy + h)
             }
-            Affiche::DrapeauNav(nav) => {
-                let ok = if *nav == 0 { loc_ok } else { vor_ok };
-                ("NAV".to_string(), !ok)
-            }
-            Affiche::Chrono => {
-                let m = (h_jeu * 60.0) as i32;
-                (format!("{:02}:{:02}", (m / 60) % 24, m % 60), true)
-            }
-            Affiche::Radio(i) => {
-                let txt = match i {
-                    // COM 1 / COM 2 : fréquences du terrain (actif / attente).
-                    0 => { let o = crate::radio::organisme(); format!("{:.2} {:.2}  110.30 113.10", o.tour, o.sol) }
-                    1 => { let o = crate::radio::organisme(); format!("{:.2} {:.2}  113.10 110.30", o.sol, o.tour) }
-                    2 => "ADF  345      FRQ  278".to_string(),
-                    3 => format!("ALT  FL{:03}    7000", (alt_pression_ft / 100.0).round() as i32),
-                    _ => "AP   OFF".to_string(),
-                };
-                (txt, avio)
-            }
-            Affiche::CompasChiffre(k) => {
-                let h = ((av.compas / 30.0).round() + *k as f32) * 30.0;
-                let x = -ecart(h - av.compas) * COMPAS_PX_PAR_DEG;
-                tr.translation.x = COMPAS_CENTRE.x + x;
-                let nom = match h.rem_euclid(360.0).round() as i32 {
-                    0 | 360 => "N".to_string(),
-                    90 => "E".to_string(),
-                    180 => "S".to_string(),
-                    270 => "W".to_string(),
-                    a => (a / 10).to_string(),
-                };
-                (nom, x.abs() <= COMPAS_TAILLE.x / 2.0 - 10.0)
+            Fenetre::Compas => {
+                let cx = faces::compas_x(av.compas) * ech;
+                let w = COMPAS_TAILLE.x / 2.0 * ech;
+                Rect::new(cx - w, 0.0, cx + w, taille.y)
             }
         };
-        if txt.0 != texte {
-            txt.0 = texte;
+        if sprite.rect != Some(rect) {
+            sprite.rect = Some(rect);
         }
-        v.set_if_neq(if visible { Visibility::Inherited } else { Visibility::Hidden });
+    }
+
+    // Drapeaux : TO / FR (VOR seulement), NAV quand le signal manque, GS.
+    for (d, mut v) in &mut drapeaux {
+        let ok = |nav: usize| if nav == 0 { loc_ok } else { vor_ok };
+        let montre = match d {
+            Drapeau::Vers(nav) => *nav == 1 && ok(1) && vers,
+            Drapeau::De(nav) => *nav == 1 && ok(1) && !vers,
+            Drapeau::Nav(nav) => !ok(*nav),
+            Drapeau::Gs => !gs_ok,
+        };
+        v.set_if_neq(if montre { Visibility::Inherited } else { Visibility::Hidden });
+    }
+
+    // Afficheurs repeints quand leur texte change.
+    for (mut e, sprite) in &mut ecrans {
+        let texte = match e.quoi {
+            QuelEcran::Chrono => {
+                let m = (h_jeu * 60.0) as i32;
+                format!("{:02}:{:02}", (m / 60) % 24, m % 60)
+            }
+            QuelEcran::Radio(i) if avio => match i {
+                // COM 1 / COM 2 : fréquences du terrain (actif / attente), NAV.
+                0 => {
+                    let o = crate::radio::organisme();
+                    format!("{:.2} {:.2}  110.30 113.10", o.tour, o.sol)
+                }
+                1 => {
+                    let o = crate::radio::organisme();
+                    format!("{:.2} {:.2}  113.10 110.30", o.sol, o.tour)
+                }
+                2 => "ADF  345      FRQ  278".to_string(),
+                3 => format!("ALT  FL{:03}    7000", (alt_pression_ft / 100.0).round() as i32),
+                _ => "AP   OFF".to_string(),
+            },
+            QuelEcran::Radio(_) => String::new(),
+        };
+        if texte == e.dernier {
+            continue;
+        }
+        let toile = match e.quoi {
+            QuelEcran::Chrono => faces::lcd_montre(&texte),
+            QuelEcran::Radio(i) => faces::afficheur_radio(AFFICHEURS[i].taille / 2.0, &texte, avio),
+        };
+        if let Some(img) = images.get_mut(&sprite.image) {
+            *img = toile.image();
+        }
+        e.dernier = texte;
     }
 }
 
-/// Échelle de la bande du compas (px par degré) : ±25° visibles.
-const COMPAS_PX_PAR_DEG: f32 = 2.0;
+/// Constantes de temps des aiguilles (s) : anémomètre, altimètre,
+/// compte-tours, jauges carburant (ballottement), CDI.
+const ASI_TAU_S: f32 = 0.15;
+const ALT_TAU_S: f32 = 0.25;
+const TACH_TAU_S: f32 = 0.12;
+const CARBU_TAU_S: f32 = 2.5;
+const CDI_TAU_S: f32 = 0.6;
+/// Bille du coordinateur : course (unités), pulsation (rad/s), amortissement.
+const BILLE_MAX: f32 = faces::TUBE_DEMI - 6.5;
+const BILLE_OMEGA: f32 = 7.0;
+const BILLE_ZETA: f32 = 0.55;
 
 /// Constante de temps du variomètre (s).
-const VSI_TAU_S: f32 = 1.8;
+const VSI_TAU_S: f32 = 2.5;
 /// Dérive du conservateur de cap, gyroscope à pleine vitesse (°/s) : ~3° en
 /// 15 min, d'où le recalage sur le compas tous les quarts d'heure.
 const DG_DERIVE_DEG_S: f32 = 3.0 / 900.0;
 /// Lancement et ralentissement des gyroscopes (s).
 const GYRO_LANCEMENT_S: f32 = 20.0;
 const GYRO_ARRET_S: f32 = 150.0;
+/// Horizon : précession par accélération longitudinale (°/s par m/s²),
+/// vitesse d'érection (°/s) et erreur maximale (°).
+const AI_ACC_DEG_S: f32 = 0.12;
+const AI_ERECTION_DEG_S: f32 = 5.0 / 60.0;
+const AI_ERREUR_MAX: f32 = 5.0;
 /// Horizon d'un gyroscope arrêté : penché sur le côté, maquette basse.
 const HORIZON_AU_REPOS: [f32; 2] = [-8.0, 22.0];
 /// Inclinaison magnétique à Brazzaville (FCBB) : ~ -28° (champ remontant,
@@ -1414,133 +1193,56 @@ pub(crate) fn magnetique(vrai: f32) -> f32 {
     (vrai - crate::plan_vol::DECLINAISON_DEG).rem_euclid(360.0)
 }
 
-/// Trait de l'échelle de tangage de l'horizon (`deg` au-dessus de l'horizon ;
-/// `demi` = demi-largeur en px, 0 pour la ligne d'horizon qui va d'un bord à l'autre).
-#[derive(Component)]
-pub(crate) struct LigneTangage {
-    deg: f32,
-    demi: f32,
-}
-
-/// Échelle d'inclinaison de l'horizon (tourne avec le roulis).
-#[derive(Component)]
-pub(crate) struct EchelleInclinaison;
-
-/// Pixels par degré de tangage sur l'horizon artificiel.
-const PX_PAR_DEG_TANGAGE: f32 = 2.0;
-
-/// Position (centre) et demi-largeur visible d'un trait de tangage, ou `None`
-/// s'il sort de la fenêtre de l'instrument.
-fn trait_tangage(deg: f32, demi: f32, pitch: f32, roll_deg: f32) -> Option<(Vec2, f32)> {
-    let r = roll_deg.to_radians();
-    let n = Vec2::new(-r.sin(), r.cos());
-    let d = ((deg - pitch) * PX_PAR_DEG_TANGAGE).clamp(-DIAL_R * 2.0, DIAL_R * 2.0);
-    let limite = DIAL_R - 9.0;
-    if demi == 0.0 {
-        // Ligne d'horizon : même butée que les moitiés ciel / sol.
-        let d = (-pitch * PX_PAR_DEG_TANGAGE).clamp(-DIAL_R * 0.9, DIAL_R * 0.9);
-        return Some((n * d, (DIAL_R * DIAL_R - d * d).max(0.0).sqrt()));
-    }
-    // Trait entièrement dans la fenêtre, à l'écart de l'échelle d'inclinaison.
-    (d.hypot(demi) < limite - 8.0).then_some((n * d, demi))
-}
-
-/// Moitié de l'horizon artificiel : `true` = ciel, `false` = sol.
-#[derive(Component)]
-pub(crate) struct AttitudeHalf(bool);
-
-/// Forme ciel (ou sol) de l'horizon artificiel : le disque du cadran coupé par
-/// la ligne d'horizon, décalée par l'assiette et tournée par l'inclinaison.
-fn attitude_half(pitch_deg: f32, roll_deg: f32, sky: bool) -> Mesh {
-    use bevy::render::mesh::{Indices, PrimitiveTopology};
-    use bevy::render::render_asset::RenderAssetUsages;
-    const N: usize = 72;
-    let r = DIAL_R;
-    // Normale de la ligne d'horizon (côté ciel) et point de passage. En
-    // virage à droite (roll > 0), le monde tourne dans le sens inverse des
-    // aiguilles d'une montre vu du pilote : le ciel passe en haut à GAUCHE.
-    let roll = roll_deg.to_radians();
-    let n = Vec2::new(-roll.sin(), roll.cos());
-    let c = n * (-pitch_deg * 2.0).clamp(-r * 0.9, r * 0.9);
-    let side = |p: Vec2| (p - c).dot(n) * if sky { 1.0 } else { -1.0 };
-
-    // Découpe du polygone du cercle par le demi-plan (Sutherland–Hodgman).
-    let circle: Vec<Vec2> = (0..N)
-        .map(|i| {
-            let a = i as f32 / N as f32 * std::f32::consts::TAU;
-            Vec2::new(a.cos(), a.sin()) * r
-        })
-        .collect();
-    let mut poly = Vec::with_capacity(N + 2);
-    for i in 0..N {
-        let (a, b) = (circle[i], circle[(i + 1) % N]);
-        let (da, db) = (side(a), side(b));
-        if da >= 0.0 {
-            poly.push(a);
-        }
-        if (da >= 0.0) != (db >= 0.0) {
-            let t = da / (da - db);
-            poly.push(a + (b - a) * t);
-        }
-    }
-    let positions: Vec<[f32; 3]> = poly.iter().map(|p| [p.x, p.y, 0.0]).collect();
-    let mut indices = Vec::new();
-    for i in 1..poly.len().saturating_sub(1) {
-        indices.extend_from_slice(&[0u32, i as u32, i as u32 + 1]);
-    }
-    let normals = vec![[0.0, 0.0, 1.0]; positions.len()];
-    let uvs = vec![[0.0, 0.0]; positions.len()];
-    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
-        .with_inserted_indices(Indices::U32(indices))
-}
-
-/// Recalcule les formes ciel/sol selon l'assiette et l'inclinaison.
+/// Met à jour la sphère (UV selon l'assiette et l'inclinaison affichées) et
+/// la couronne d'inclinaison de l'horizon artificiel.
 pub(crate) fn update_attitude(
     av: Res<Avionique>,
     mut meshes: ResMut<Assets<Mesh>>,
-    q: Query<(&AttitudeHalf, &Mesh2d)>,
-    mut lignes: Query<(&LigneTangage, &mut Transform, &mut Visibility), Without<EchelleInclinaison>>,
-    mut echelle: Query<&mut Transform, With<EchelleInclinaison>>,
+    q: Query<&Mesh2d, With<Sphere>>,
+    mut couronne: Query<&mut Transform, With<Couronne>>,
+    time: Res<Time>,
+    mut export: Local<(f32, usize)>,
+    mut commands: Commands,
+    panel: Res<PanelImage>,
 ) {
     let [pitch, roll] = av.horizon;
-    for (half, mesh) in &q {
+    for mesh in &q {
         if let Some(m) = meshes.get_mut(&mesh.0) {
-            *m = attitude_half(pitch, roll, half.0);
-        }
-    }
-    let rot = Quat::from_rotation_z(roll.to_radians());
-    for (l, mut tr, mut vis) in &mut lignes {
-        match trait_tangage(l.deg, l.demi, pitch, roll) {
-            Some((c, demi)) => {
-                tr.translation.x = c.x;
-                tr.translation.y = c.y;
-                tr.rotation = rot;
-                tr.scale.x = 2.0 * demi;
-                vis.set_if_neq(Visibility::Inherited);
-            }
-            None => {
-                vis.set_if_neq(Visibility::Hidden);
+            if let Some(bevy::render::mesh::VertexAttributeValues::Float32x2(uv)) = m.attribute_mut(Mesh::ATTRIBUTE_UV_0) {
+                uv[0] = uv_sphere(Vec2::ZERO, pitch, roll).to_array();
+                for k in 0..N_SPHERE {
+                    let a = k as f32 / N_SPHERE as f32 * std::f32::consts::TAU;
+                    uv[k + 1] = uv_sphere(Vec2::new(a.cos(), a.sin()) * R_SPHERE, pitch, roll).to_array();
+                }
             }
         }
     }
-    for mut tr in &mut echelle {
-        tr.rotation = rot;
+    for mut tr in &mut couronne {
+        tr.rotation = Quat::from_rotation_z(roll.to_radians());
+    }
+    export_tableau(&time, &mut export, &mut commands, &panel);
+}
+
+/// Outil de capture : avec `ACADEMIE_CAPTURES=t1,t2,…`, la texture du tableau
+/// d'instruments (pleine définition, fond transparent) est aussi enregistrée à
+/// chaque instant dans `ACADEMIE_CAPTURES_DOSSIER/tableau_<t>s.png`.
+fn export_tableau(time: &Time, etat: &mut (f32, usize), commands: &mut Commands, panel: &PanelImage) {
+    let Ok(liste) = std::env::var("ACADEMIE_CAPTURES") else { return };
+    etat.0 += time.delta_secs();
+    let instants: Vec<f32> = liste.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    if let Some(&ti) = instants.get(etat.1) {
+        if etat.0 >= ti {
+            use bevy::render::view::screenshot::{save_to_disk, Screenshot};
+            let dossier = std::env::var("ACADEMIE_CAPTURES_DOSSIER").unwrap_or_else(|_| ".".into());
+            commands.spawn(Screenshot::image(panel.0.clone())).observe(save_to_disk(format!("{dossier}/tableau_{:05.1}s.png", ti)));
+            etat.1 += 1;
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn centroid_x(m: &Mesh) -> f32 {
-        let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(p)) = m.attribute(Mesh::ATTRIBUTE_POSITION) else {
-            panic!("positions")
-        };
-        p.iter().map(|v| v[0]).sum::<f32>() / p.len() as f32
-    }
 
     #[test]
     fn compte_tours_ralenti_plein_gaz_moulinet() {
@@ -1576,9 +1278,9 @@ mod tests {
     #[test]
     fn jauges_doubles_symetriques() {
         // Gauche : bas à gauche à 0, haut à gauche à 1 ; droite : symétrique.
-        assert!(dir(demi_angle(0, 0.0)).x < 0.0 && dir(demi_angle(0, 0.0)).y < 0.0);
-        assert!(dir(demi_angle(0, 1.0)).x < 0.0 && dir(demi_angle(0, 1.0)).y > 0.0);
-        assert!((dir(demi_angle(1, 0.5)) - Vec2::new(1.0, 0.0)).length() < 1e-5);
+        assert!(dir(demi_phi(0, 0.0)).x < 0.0 && dir(demi_phi(0, 0.0)).y < 0.0);
+        assert!(dir(demi_phi(0, 1.0)).x < 0.0 && dir(demi_phi(0, 1.0)).y > 0.0);
+        assert!((dir(demi_phi(1, 0.5)) - Vec2::new(1.0, 0.0)).length() < 1e-5);
     }
 
     #[test]
@@ -1647,34 +1349,35 @@ mod tests {
     }
 
     #[test]
-    fn echelle_de_tangage_suit_l_assiette() {
-        // À plat : le trait +10° est 20 px au-dessus du centre.
-        let (c, demi) = trait_tangage(10.0, 17.0, 0.0, 0.0).unwrap();
-        assert!((c - Vec2::new(0.0, 20.0)).length() < 1e-4 && demi == 17.0);
-        // Nez haut de 10° : il passe au centre ; le trait −20° sort de la fenêtre.
-        let (c, _) = trait_tangage(10.0, 17.0, 10.0, 0.0).unwrap();
-        assert!(c.length() < 1e-4);
-        assert!(trait_tangage(-20.0, 17.0, 15.0, 0.0).is_none());
-        // Incliné à droite de 90° : « au-dessus de l'horizon » pointe à gauche.
-        let (c, _) = trait_tangage(10.0, 17.0, 0.0, 90.0).unwrap();
-        assert!((c - Vec2::new(-20.0, 0.0)).length() < 1e-3);
-        // La ligne d'horizon reste dans le cadran et le traverse.
-        let (c, demi) = trait_tangage(0.0, 0.0, 80.0, 0.0).unwrap();
-        assert!(c.length() <= DIAL_R * 0.9 + 1e-3 && demi > 0.0);
-    }
-
-    #[test]
-    fn variometre_zero_a_neuf_heures() {
-        // 0 ft/min : aiguille horizontale vers la gauche ; montée = sens horaire.
-        assert!((dir(vsi_angle(0.0)) - Vec2::new(-1.0, 0.0)).length() < 1e-5);
-        assert!(dir(vsi_angle(1000.0)).y > 0.9);
+    fn sphere_suit_l_assiette() {
+        use faces::{PX_DEG, SPHERE_DEMI_H};
+        // À plat, le centre du cadran voit l'horizon (milieu de la texture).
+        assert!((uv_sphere(Vec2::ZERO, 0.0, 0.0) - Vec2::splat(0.5)).length() < 1e-5);
+        // Nez haut de 10° : le centre voit le trait +10° (plus haut dans la texture).
+        let uv = uv_sphere(Vec2::ZERO, 10.0, 0.0);
+        assert!((uv.y - (0.5 - 10.0 * PX_DEG / (2.0 * SPHERE_DEMI_H))).abs() < 1e-5);
+        // Butée : au-delà de ~30°, la sphère ne défile plus.
+        assert_eq!(uv_sphere(Vec2::ZERO, 60.0, 0.0), uv_sphere(Vec2::ZERO, 80.0, 0.0));
     }
 
     #[test]
     fn virage_a_droite_ciel_en_haut_a_gauche() {
-        let sky = attitude_half(0.0, 30.0, true);
-        assert!(centroid_x(&sky) < -1.0, "ciel côté gauche : {}", centroid_x(&sky));
-        let ground = attitude_half(0.0, 30.0, false);
-        assert!(centroid_x(&ground) > 1.0);
+        // Incliné à droite de 30° : un point en haut à gauche du cadran est
+        // dans le ciel (v < 0,5), le point symétrique en haut à droite plus bas.
+        let g = uv_sphere(Vec2::new(-30.0, 10.0), 0.0, 30.0);
+        let d = uv_sphere(Vec2::new(30.0, 10.0), 0.0, 30.0);
+        assert!(g.y < 0.5 && g.y < d.y, "{g} {d}");
+        let m = disque_sphere(0.0, 30.0);
+        assert_eq!(m.count_vertices(), N_SPHERE + 1);
+    }
+
+    #[test]
+    fn instruments_peints() {
+        // Toutes les peintures se font sans paniquer et produisent des images.
+        for t in [faces::anemometre(), faces::altimetre(), faces::coordinateur(), faces::variometre(), faces::compte_tours(HEURES_MOTEUR), faces::fond_cdi(true), faces::montre(R_CHRONO)] {
+            assert!(t.w > 100 && t.h == t.w);
+        }
+        let img = faces::afficheur_radio(AFFICHEURS[0].taille / 2.0, "118.70 121.90  110.30 113.10", true).image();
+        assert_eq!(img.width(), (AFFICHEURS[0].taille.x * faces::ECH) as u32);
     }
 }

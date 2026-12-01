@@ -416,6 +416,13 @@ def hauteur_batiment(t, oid, a=None):
         return max(1.0, float(t["building:levels"])) * 3.2
     except (KeyError, ValueError):
         pass
+    if "hauteur_25d" in t:
+        # Google Open Buildings 2.5D (tools/hauteurs_25d.py) : le modèle compte
+        # le toit et surestime les maisons basses ; on en tire un nombre d'étages.
+        niveaux = max(1, round((float(t["hauteur_25d"]) - 2.5) / 3.2))
+        if niveaux == 1:
+            return 3.2 + 1.2 * h32(oid, 7)
+        return niveaux * 3.1 + 0.4 + 0.6 * h32(oid, 7)
     kind = t.get("building", "yes")
     if kind in ("apartments", "commercial", "office", "hotel", "hospital", "university"):
         return 9.0 + 14.0 * h32(oid, 7)
@@ -447,6 +454,7 @@ def monuments(region_dir, rep):
         return set(), []
     ids, zones = set(), []
     PONTS.clear()
+    VIADUCS.clear()
     for p in json.load(open(path, encoding="utf-8"))["pois"]:
         if not p.get("modele"):
             continue
@@ -455,6 +463,8 @@ def monuments(region_dir, rep):
         if p["type"] == "pont":  # le modèle remplace la chaussée du pont, pas les maisons
             PONTS.append((e, n, r))
             continue
+        if p.get("viaducs_m"):  # viaducs routiers modélisés avec le monument (rampe des départs…)
+            VIADUCS.append((e, n, float(p["viaducs_m"])))
         src = p.get("source") or ""
         if src.startswith("osm:way/"):
             ids.add(int(src.split("/")[1]))
@@ -463,6 +473,8 @@ def monuments(region_dir, rep):
 
 
 PONTS = []
+# Zones (est, nord, rayon) où les chaussées en viaduc OSM sont dessinées par un monument.
+VIADUCS = []
 DEGAGEES = {}
 
 
@@ -579,6 +591,10 @@ def generer(osm, rep, relief, cx, cy, lod):
             if all(hors_routes(x + ox, y + oy) for x, y in dens):
                 continue
             pont = t.get("bridge") == "yes"
+            if t.get("bridge") in ("yes", "viaduct") and VIADUCS:
+                mx, my = dens[len(dens) // 2]
+                if any(math.hypot(mx + ox - e, my + oy - n) < r for e, n, r in VIADUCS):
+                    continue  # viaduc modélisé avec le monument (au bon niveau)
             if pont and PONTS:
                 mx, my = dens[len(dens) // 2]
                 if any(math.hypot(mx + ox - e, my + oy - n) < r for e, n, r in PONTS):
@@ -906,8 +922,9 @@ def relever_maison(boite, ox, oy, base, h, aire_, oid):
     ang = math.atan2(c[1][1] - c[0][1], c[1][0] - c[0][0])
     ce = sum(p[0] for p in c) / 4 + ox
     cn = sum(p[1] for p in c) / 4 + oy
-    # 0 : maison (toit en pente, ≤ 8 m) ; 1 : petit immeuble (toit plat).
-    cat = 0 if (h <= 8.0 and aire_ <= 300.0) else 1
+    # 0 : maison (toit en pente, ≤ 8 m, y compris les grandes emprises de
+    # plain-pied : écoles, entrepôts) ; 1 : petit immeuble (toit plat, R+2 et plus).
+    cat = 0 if h <= 8.0 else 1
     faitage = min(max(0.15 * W, 0.5), 2.0) if cat == 0 else 0.0
     MAISONS.append((ce, cn, L, W, ang, base, h + 0.4 + faitage, cat, int(h32(oid, 9) * 255)))
 
@@ -977,6 +994,16 @@ def charger_osm(region_dir, cx, cy):
         ajout = json.load(open(ob, encoding="utf-8"))["elements"]
         osm["elements"].extend(ajout)
         print(f"chunk {cx},{cy} : +{len(ajout)} bâtiments Open Buildings")
+    hf = os.path.join(region_dir, "cache", "hauteurs", f"{cx}_{cy}.json")
+    if os.path.exists(hf):
+        hauteurs = json.load(open(hf, encoding="utf-8"))
+        n = 0
+        for el in osm["elements"]:
+            h = hauteurs.get(str(el.get("id")))
+            if h is not None and "building" in el.get("tags", {}):
+                el.setdefault("tags", {})["hauteur_25d"] = h
+                n += 1
+        print(f"chunk {cx},{cy} : {n} hauteurs Open Buildings 2.5D")
     return osm
 
 

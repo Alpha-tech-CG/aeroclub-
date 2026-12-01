@@ -469,6 +469,13 @@ pub(crate) fn streamer_chunks(
                 Name::new(format!("chunk {cx},{cy} LOD {voulu}")),
             ))
             .id();
+        // Bâtiments du LOD 0 (autour de la caméra, donc de l'avion) : solides.
+        if voulu == 0 {
+            commands.entity(e).insert(crate::collision::Solide {
+                noms: &["batiments", "maisons"],
+                ..crate::collision::Solide::new("un bâtiment")
+            });
+        }
         if let Some(old) = actifs.charges.insert((cx, cy), ChunkCharge { entite: e, lod: voulu }) {
             actifs.retraits.push((old.entite, now + 1.5));
         }
@@ -558,6 +565,7 @@ pub(crate) fn placer_monuments(
             Visibility::Hidden,
             Monument { zone: poi.zone.clone() },
             Name::new(poi.nom.clone()),
+            crate::collision::Solide { visible_seulement: true, ..crate::collision::Solide::new(poi.nom.clone()) },
         ));
         // Modèle de travail (ex. généré par IA, licence non commerciale) dans
         // assets/dev-only/ : prioritaire, jamais versionné ni distribué.

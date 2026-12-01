@@ -98,24 +98,53 @@ def train_principal(s, cote):
     return objs
 
 
+PIVOT_AVANT = (0.0, Y_AVANT + 0.01, -1.12)  # bas du fût : axe d'orientation et coulisse
+
+
 def train_avant():
+    """Jambe avant oléopneumatique. Le fût (peint), le soufflet et
+    l'amortisseur de shimmy sont fixes ; tout ce qui est sous le fût (tige
+    chromée, fourche, roue, carénage, compas) est rattaché au nœud
+    « roulette_avant » : le jeu le fait pivoter autour de l'axe de la jambe
+    (orientation conjuguée aux palonniers) et coulisser le long de cet axe
+    (amortisseur détendu en vol)."""
+    import bpy
+
     objs = []
     c = (0.0, Y_AVANT, Z_SOL + R_AVANT)
-    objs += pneu("roue_avant", c, R_AVANT, L_AVANT)
-    # Jambe : fût (peint), tige chromée, fourche cachée dans le carénage.
+    mobiles = []
+    mobiles += pneu("roue_avant", c, R_AVANT, L_AVANT)
     z_fut = Zp(457) + 0.07
     objs.append(barre((0, c[1] + 0.02, z_fut), (0, c[1] + 0.01, -1.115), [(0, 0.046), (0.85, 0.046), (1, 0.040)], "jambe_avant_fut", ("peinture",), n=20))
-    objs.append(barre((0, c[1] + 0.01, -1.12), (0, c[1], -1.175), [(0, 0.030), (1, 0.030)], "jambe_avant_tige", ("chrome",), n=16))
-    # Compas (deux bielles en V devant la jambe).
+    # Tige chromée : remonte dans le fût (reste couverte quand la jambe se détend).
+    mobiles.append(barre((0, c[1] + 0.01, -0.98), (0, c[1], -1.175), [(0, 0.030), (1, 0.030)], "jambe_avant_tige", ("chrome",), n=16))
+    # Fourche : tête au bas de la tige, deux bras jusqu'à l'axe de roue.
+    h = L_AVANT / 2 + 0.018
+    tete = Vector((0, c[1], -1.19))
+    mobiles.append(barre(tete + Vector((-h - 0.012, 0, 0)), tete + Vector((h + 0.012, 0, 0)), [(0, 0.022), (1, 0.022)], "fourche_tete", ("peinture",), n=10))
+    for sx in (-1, 1):
+        mobiles.append(barre(tete + Vector((sx * h, 0, 0)), Vector((sx * h, c[1] - 0.01, c[2])), [(0, 0.016), (1, 0.013)], f"fourche_bras_{'g' if sx < 0 else 'd'}", ("peinture",), n=10))
+    # Compas (deux bielles en V devant la jambe) : relie le fût à la fourche.
     a, b, d = Vector((0, c[1] + 0.05, -1.09)), Vector((0, c[1] + 0.12, -1.135)), Vector((0, c[1] + 0.05, -1.17))
-    objs.append(barre(a, b, [(0, 0.011), (1, 0.009)], "compas_haut", ("alu",), n=8))
-    objs.append(barre(b, d, [(0, 0.009), (1, 0.011)], "compas_bas", ("alu",), n=8))
+    mobiles.append(barre(a, b, [(0, 0.011), (1, 0.009)], "compas_haut", ("alu",), n=8))
+    mobiles.append(barre(b, d, [(0, 0.009), (1, 0.011)], "compas_bas", ("alu",), n=8))
+    mobiles.append(carenage("carenage_avant", c, R_AVANT, Yp(160) - Yp(295), 0.125, 0.170, Yp(160) - Y_AVANT))
     # Amortisseur de shimmy, côté droit.
     objs.append(barre((0.065, c[1] - 0.10, -1.07), (0.065, c[1] + 0.06, -1.085), [(0, 0.018), (0.6, 0.018), (0.62, 0.010), (1, 0.010)], "amortisseur_shimmy", ("alu",), n=12))
     # Soufflet de sortie sous le capot.
     objs.append(barre((0, c[1] + 0.02, z_fut + 0.05), (0, c[1] + 0.02, z_fut - 0.05), [(0, 0.075), (1, 0.052)], "soufflet_avant", ("noir_mat",), n=20))
-    objs.append(carenage("carenage_avant", c, R_AVANT, Yp(160) - Yp(295), 0.125, 0.170, Yp(160) - Y_AVANT))
-    return objs
+    # Nœud vide « roulette_avant » (axe local Z = axe de la jambe, vertical).
+    noeud = bpy.data.objects.new("roulette_avant", None)
+    noeud.empty_display_size = 0.1
+    bpy.context.scene.collection.objects.link(noeud)
+    noeud.location = PIVOT_AVANT
+    bpy.context.view_layer.update()
+    for o in mobiles:
+        mw = o.matrix_world.copy()
+        o.parent = noeud
+        o.matrix_parent_inverse = noeud.matrix_world.inverted()
+        o.matrix_world = mw
+    return objs + [noeud] + mobiles
 
 
 def construire():

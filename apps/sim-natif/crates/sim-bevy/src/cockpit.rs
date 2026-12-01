@@ -1,5 +1,6 @@
-//! Vue cockpit : habitacle 3D simple (tableau de bord, auvent, capot, montants
-//! de pare-brise, aile haute et hauban, deux manches animés) et regard libre.
+//! Vue cockpit : habitacle 3D (tableau de bord, auvent, montants, deux manches
+//! liés au débattement réel du C172 : ±90° en roulis, ~16 cm en tangage) et
+//! regard libre. Les autres commandes sont animées par `commandes.rs`.
 //!
 //! Le tableau affiche les VRAIS instruments : la caméra des instruments rend
 //! dans une texture (`instruments::PanelImage`), posée ici sur le tableau et,
@@ -237,16 +238,20 @@ fn fov_cockpit(zoom: f32) -> f32 {
     FOV_COCKPIT_DEG * (1.0 - ZOOM_FOV_REDUCTION * zoom.clamp(0.0, 1.0))
 }
 
-/// Manette des gaz (bouton noir) : avance avec les gaz.
-#[derive(Component)]
-pub(crate) struct ManetteGaz {
-    base: Vec3,
-}
+/// Débattements réels des manches du C172 (volant « corne de bélier ») :
+/// ±90° en roulis, ~16 cm en tangage (tiré de 9 cm pour cabrer à fond,
+/// poussé de 7,5 cm pour piquer), mesurés dans le repère du tableau.
+pub(crate) const MANCHE_ROULIS_RAD: f32 = std::f32::consts::FRAC_PI_2;
+pub(crate) const MANCHE_TIRE_M: f32 = 0.09;
+pub(crate) const MANCHE_POUSSE_M: f32 = 0.075;
 
-/// Levier de volets : descend avec le braquage.
-#[derive(Component)]
-pub(crate) struct LevierVolets {
-    base: Vec3,
+/// Position (recul, rotation) d'un manche pour une commande de profondeur et
+/// d'ailerons : cabrer (> 0) = tiré vers le pilote (+Z) ; ailerons à droite
+/// (> 0) = volant tourné dans le sens horaire vu du pilote.
+pub(crate) fn pose_manche(profondeur: f32, ailerons: f32) -> (f32, Quat) {
+    let p = profondeur.clamp(-1.0, 1.0);
+    let recul = if p >= 0.0 { p * MANCHE_TIRE_M } else { p * MANCHE_POUSSE_M };
+    (recul, Quat::from_rotation_z(-ailerons.clamp(-1.0, 1.0) * MANCHE_ROULIS_RAD))
 }
 
 pub(crate) fn setup_cockpit(
@@ -332,20 +337,8 @@ pub(crate) fn setup_cockpit(
                 // Plancher.
                 p.spawn((Mesh3d(cube_t.clone()), MeshMaterial3d(moquette.clone()), boxed(Vec3::new(0.0, 0.05, -0.6), Vec3::new(1.2, 0.04, 1.6))));
             }
-            // Manette des gaz (tige chromée + gros bouton noir) et levier de volets.
-            let base_gaz = Vec3::new(0.014, 0.335, -1.30);
-            p.spawn((Transform::from_translation(base_gaz), Visibility::default(), ManetteGaz { base: base_gaz }))
-                .with_children(|g| {
-                    g.spawn((Mesh3d(meshes.add(Cylinder::new(0.005, 0.16))), MeshMaterial3d(metal.clone()),
-                        Transform::from_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2))));
-                    g.spawn((Mesh3d(meshes.add(Cylinder::new(0.028, 0.03))), MeshMaterial3d(metal.clone()),
-                        Transform::from_xyz(0.0, 0.0, 0.08).with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2))));
-                });
-            let base_volets = Vec3::new(0.265, 0.36, -1.225);
-            p.spawn((Transform::from_translation(base_volets), Visibility::default(), LevierVolets { base: base_volets }))
-                .with_children(|v| {
-                    v.spawn((Mesh3d(cube.clone()), MeshMaterial3d(paint.clone()), boxed(Vec3::new(0.0, 0.0, 0.02), Vec3::new(0.05, 0.03, 0.04))));
-                });
+            // Gaz, mixture, volets, trim… : pièces nommées du modèle Blender,
+            // animées par `commandes.rs`.
             // Capot moteur blanc, incliné vers l'avant (visible au-dessus de l'auvent).
             p.spawn((
                 Mesh3d(cube.clone()),
@@ -542,7 +535,6 @@ pub(crate) fn update_cockpit(
     modele: Query<(), With<crate::aircraft_view::GltfAvion>>,
     mut root: Query<&mut Transform, (With<CockpitRoot>, Without<AircraftRoot>, Without<Yoke>)>,
     mut yokes: Query<(&Yoke, &mut Transform), (Without<CockpitRoot>, Without<AircraftRoot>)>,
-    mut leviers: Query<(Option<&ManetteGaz>, Option<&LevierVolets>, &mut Transform), (Without<Yoke>, Without<CockpitRoot>, Without<AircraftRoot>, Or<(With<ManetteGaz>, With<LevierVolets>)>)>,
 ) {
     let cockpit = input.cockpit_view;
     if let Ok(src) = aircraft.get_single() {
@@ -569,19 +561,12 @@ pub(crate) fn update_cockpit(
     if !cockpit {
         return;
     }
+    // Les deux manches sont liés (même pose) ; verrou de commandes : au neutre.
+    let (recul, rot) = pose_manche(input.elevator, input.aileron);
     for (y, mut t) in &mut yokes {
-        // Cabrer (> 0) = manche tiré vers le pilote (+Z).
-        t.translation = y.base + Vec3::Z * (input.elevator * 0.07);
-        // Ailerons à droite (> 0) = volant tourné dans le sens horaire vu du pilote.
-        t.rotation = Quat::from_rotation_z(-input.aileron * 0.7);
-    }
-    for (gaz, volets, mut t) in &mut leviers {
-        if let Some(g) = gaz {
-            // Plein gaz = bouton enfoncé vers le tableau (7 cm de course).
-            t.translation = g.base + Vec3::Z * (0.07 * (1.0 - input.throttle));
-        }
-        if let Some(v) = volets {
-            t.translation = v.base - Vec3::Y * (0.09 * input.flaps);
+        let n = Transform { translation: y.base + Vec3::Z * recul, rotation: rot, ..*t };
+        if *t != n {
+            *t = n;
         }
     }
 }

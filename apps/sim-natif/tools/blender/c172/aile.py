@@ -21,6 +21,7 @@ VOLET = (0.62, 2.54, 0.72)  # envergure début, fin, corde du longeron arrière
 AILERON = (2.62, 5.02, 0.76)
 FENTE = 0.012  # jeu entre partie fixe et gouverne (fraction de corde)
 PHARES = (2.95, 3.25)  # phares d'atterrissage / de roulage (aile gauche)
+VOLET_PIVOT = (0.69, -0.24)  # pivot virtuel du volet (fraction de corde, hauteur / corde)
 
 
 def corde(b):
@@ -115,10 +116,16 @@ def aile(s, cote):
     loft(bm, secs)
     objs.append(objet(f"aile_{cote}", bm, mats=("peinture", "joint", "sombre"), angle=35.0))
 
-    # Volet.
+    # Volet à fente (type Fowler) : sur le C172 il roule dans des rails courbes,
+    # recule puis s'abaisse. Mouvement reproduit par une rotation autour d'un
+    # pivot virtuel situé sous l'intrados (VOLET_PIVOT) : à 30°, le bord
+    # d'attaque du volet recule d'environ 0,2 m et ouvre la fente.
     bm = bmesh.new()
-    loft(bm, [section(s, b, VOLET[2] + FENTE, 1, nez=True) for b in pas(VOLET[0] + 0.01, VOLET[1] - 0.01)])
-    objs.append(objet(f"volet_{cote}", bm, angle=35.0))
+    b0, b1 = VOLET[0] + 0.01, VOLET[1] - 0.01
+    loft(bm, [section(s, b, VOLET[2] + FENTE, 1, nez=True) for b in pas(b0, b1)])
+    p0, p1 = Vector(placer(s, b0, *VOLET_PIVOT)), Vector(placer(s, b1, *VOLET_PIVOT))
+    objs.append(objet(f"volet_{cote}", bm, angle=35.0, pivot=(p0 + p1) / 2, axe=(p1 - p0) * s, axe_local="X"))
+    # (Rails et galets sont dans l'aile, invisibles volets rentrés.)
     # Aileron : pivot sur la charnière.
     bm = bmesh.new()
     b0, b1 = AILERON[0] + 0.01, AILERON[1] - 0.01
@@ -198,8 +205,53 @@ def details_aile(s, cote):
     return objs
 
 
+def aerateur(s, cote):
+    """Prise d'air frais de la cabine, au bord d'attaque près de l'emplanture
+    (elle alimente les aérateurs orientables du plafond)."""
+    p = Vector(placer(s, 0.70, 0.004, -0.012))
+    return [ellipsoide(p, (0.055, 0.016, 0.022), f"aerateur_{cote}", "sombre", nu=20, nv=8)]
+
+
+def lucarnes():
+    """Lucarnes de toit teintées, entre les emplantures (au-dessus des sièges
+    avant) : patchs posés sur l'extrados, joint noir autour."""
+    from commun import grille
+
+    objs = []
+    for s, cote in ((-1, "g"), (1, "d")):
+        bm = bmesh.new()
+        bj = bmesh.new()
+        b0, b1, x0, x1 = 0.07, 0.42, 0.16, 0.44
+        nb, nx = 6, 8
+        rangs = []
+        for i in range(nb + 1):
+            b = b0 + (b1 - b0) * i / nb
+            rangs.append([bm.verts.new(surface(s, b, x0 + (x1 - x0) * j / nx) + normale(s, b, x0 + (x1 - x0) * j / nx) * 0.003) for j in range(nx + 1)])
+        grille(bm, rangs)
+        bm.normal_update()
+        bmesh.ops.reverse_faces(bm, faces=[f for f in bm.faces if f.normal.z < 0])
+        objs.append(objet(f"lucarne_{cote}", bm, mats=("vitre",), angle=80.0, recalc=False))
+        # Joint : contour un peu plus grand, juste sous la vitre.
+        bord = [(b0, x0 + (x1 - x0) * j / nx) for j in range(nx)] + [(b0 + (b1 - b0) * i / nb, x1) for i in range(nb)]
+        bord += [(b1, x1 - (x1 - x0) * j / nx) for j in range(nx)] + [(b1 - (b1 - b0) * i / nb, x0) for i in range(nb)]
+        r0, r1 = [], []
+        for b, x in bord:
+            cb, cx = (b0 + b1) / 2, (x0 + x1) / 2
+            bo, xo = cb + (b - cb) * 1.10, cx + (x - cx) * 1.10
+            r0.append(bj.verts.new(surface(s, b, x) + normale(s, b, x) * 0.002))
+            r1.append(bj.verts.new(surface(s, bo, xo) + normale(s, bo, xo) * 0.002))
+        grille(bj, [r0, r1], fermer_u=True)
+        bj.normal_update()
+        bmesh.ops.reverse_faces(bj, faces=[f for f in bj.faces if f.normal.z < 0])
+        objs.append(objet(f"joint_lucarne_{cote}", bj, mats=("joint_vitre",), recalc=False))
+    return objs
+
+
 def construire():
     objs, feux_pos = [], {}
+    objs += lucarnes()
+    for s, cote in ((-1, "g"), (1, "d")):
+        objs += aerateur(s, cote)
     for s, cote in ((-1, "g"), (1, "d")):
         objs += aile(s, cote)
         f, p = feux(s, cote)

@@ -373,6 +373,11 @@ impl Instructeur {
         self.dire(texte, false);
     }
 
+    /// Message urgent (bulle rouge) : accident, danger immédiat.
+    pub(crate) fn alerter(&mut self, texte: &str) {
+        self.dire(texte, true);
+    }
+
     /// Consigne d'un exercice préparé (situation chargée) : reste affichée
     /// assez longtemps pour être lue tranquillement, même pendant le chargement.
     pub(crate) fn consigne_exercice(&mut self, texte: &str) {

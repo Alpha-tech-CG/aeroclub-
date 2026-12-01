@@ -24,3 +24,5 @@ direction = "direction"
 helice = "helice"
 helice_lente = "helice_lente"
 helice_rapide = "helice_rapide"
+# Pièces animées sous leur nom fixe (aircraft_view.rs) : volet_g, volet_d,
+# tab_trim (enfant de profondeur_d), roulette_avant, porte_g, porte_d.

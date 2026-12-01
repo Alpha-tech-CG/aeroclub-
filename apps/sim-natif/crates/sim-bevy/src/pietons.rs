@@ -1,7 +1,7 @@
 //! Piétons et véhicules de piste : foules sur les marchés (OSM,
 //! `tools/marches_region.py` → `marches.json`) avec étals bâchés, passagers
-//! devant l'aérogare de Maya-Maya, agents de piste en gilet orange et
-//! véhicules de service sur l'aire de trafic.
+//! devant l'aérogare de Maya-Maya et agents de piste en gilet orange (les
+//! véhicules de service sont posés à l'escale par `aire_trafic.rs`).
 //!
 //! Tout est masqué au-dessus de `PLAFOND` m sol (une personne n'y fait plus
 //! qu'un pixel) ; seuls les groupes à moins de `PORTEE` m de la caméra bougent.
@@ -12,6 +12,7 @@ use serde::Deserialize;
 
 use crate::aerodrome::aire_principale;
 use crate::camera::ChaseCam;
+use crate::pilotes::{Geste, Humain, Tenue};
 use crate::region::geo_to_local;
 use crate::world::terrain_mesh_height;
 
@@ -177,15 +178,12 @@ pub(crate) fn setup_pietons(
         .map(|c| mat(&mut materials, c, 0.85))
         .collect();
     let bois = mat(&mut materials, [0.40, 0.28, 0.18], 0.9);
-    let jaune = mat(&mut materials, [0.95, 0.80, 0.10], 0.5);
-    let blanc = mat(&mut materials, [0.92, 0.92, 0.92], 0.5);
-    let pneu = mat(&mut materials, [0.04, 0.04, 0.04], 0.9);
 
     let racine = commands.spawn((RacinePietons, Transform::default(), Visibility::Hidden, Name::new("Piétons"))).id();
     let b = |c: Vec3, s: Vec3| Transform::from_translation(c).with_scale(s);
 
-    // Une personne : jambes (ou pagne long), buste, tête, éventuellement une
-    // bassine sur la tête ; agents : gilet orange.
+    // Une personne des marchés : jambes (ou pagne long), buste, tête,
+    // éventuellement une bassine sur la tête.
     let personne = |commands: &mut Commands, al: &mut Alea, zone: Zone, parent: Entity, agent: bool, marche: bool| {
         let pick = |al: &mut Alea, v: &Vec<Handle<StandardMaterial>>| v[(al.f() * v.len() as f32) as usize % v.len()].clone();
         let haut = if agent { gilet.clone() } else { pick(al, &tissus) };
@@ -255,17 +253,19 @@ pub(crate) fn setup_pietons(
     // --- Aéroport : passagers devant l'aérogare, agents et véhicules sur l'aire. ---
     let (centre_aire, rayon_aire) = aire_principale();
     let aire_trafic = Zone::Disque { centre: centre_aire, rayon: rayon_aire * 0.8 };
-    let (ac, ar) = aire_trafic.centre_rayon();
+    let (ac, _) = aire_trafic.centre_rayon();
     let (tn, te) = geo_to_local(-4.258667, 15.2515); // aérogare (OSM)
     let terminal = Vec2::new(te, tn);
     let parvis = Zone::Disque { centre: terminal + (terminal - ac).normalize_or_zero() * 90.0, rayon: 45.0 };
     // Parking de l'aéroclub : mécaniciens et agents autour des avions école.
     let (pn, pe) = crate::aerodrome::rwy_to_ned(-545.0, 612.0);
     let parking_club = Zone::Disque { centre: Vec2::new(pe, pn), rayon: 95.0 };
-    for (zone, n, agent, nom) in [
-        (parvis, 60, false, "Passagers"),
-        (aire_trafic.clone(), 30, true, "Agents de piste"),
-        (parking_club, 8, true, "Mécaniciens de l'aéroclub"),
+    // Personnages réalistes (pilotes.rs : modèles homme/femme animés, tenues
+    // teintes ; silhouettes simples dans la version distribuée).
+    for (zone, n, metier, nom) in [
+        (parvis, 60, Metier::Passager, "Passagers"),
+        (aire_trafic.clone(), 30, Metier::Agent, "Agents de piste"),
+        (parking_club, 8, Metier::Mecanicien, "Mécaniciens de l'aéroclub"),
     ] {
         let (c, r) = zone.centre_rayon();
         let g = commands
@@ -273,156 +273,40 @@ pub(crate) fn setup_pietons(
             .id();
         commands.entity(racine).add_child(g);
         for _ in 0..n {
-            personne(&mut commands, &mut al, zone.clone(), g, agent, false);
+            let pos = al.dans(&zone);
+            let cible = al.suivant(&zone, pos);
+            let femme = al.f() < if metier == Metier::Passager { 0.5 } else { 0.2 };
+            let tenue = match metier {
+                // Quelques équipages en uniforme parmi les passagers.
+                Metier::Passager if al.f() < 0.12 => Tenue::UNIFORME,
+                Metier::Passager => Tenue::civile(al.f(), al.f(), al.f()),
+                Metier::Agent => Tenue { peau: 0.8 + 0.45 * al.f(), ..Tenue::GILET },
+                Metier::Mecanicien => Tenue { peau: 0.8 + 0.45 * al.f(), ..Tenue::COMBINAISON },
+            };
+            let mut h = Humain::foule(femme, tenue);
+            h.phase = al.f() * 10.0;
+            let e = commands
+                .spawn((
+                    Marcheur { zone: zone.clone(), pos, cible, vitesse: 0.9 + 0.5 * al.f(), phase: al.f() * 6.0, pause: al.f() * 4.0 },
+                    h,
+                    Transform::from_translation(sol(pos)).with_scale(Vec3::splat(0.95 + 0.1 * al.f())),
+                    Visibility::Inherited,
+                ))
+                .id();
+            commands.entity(g).add_child(e);
         }
     }
-    // Véhicules de service : tracteurs à bagages, citerne, voiture « follow-me ».
-    let g = commands
-        .spawn((Groupe { centre: ac, rayon: ar }, Transform::default(), Visibility::Hidden, Name::new("Véhicules de piste")))
-        .id();
-    commands.entity(racine).add_child(g);
-    let pieces = PiecesVehicule {
-        cube: cube.clone(),
-        roue: meshes.add(Cylinder::new(0.5, 1.0)),
-        cuve: meshes.add(Capsule3d::new(0.5, 1.0).mesh().longitudes(16).latitudes(8)),
-        jaune: jaune.clone(),
-        blanc: blanc.clone(),
-        pneu: pneu.clone(),
-        alu: alu.clone(),
-        vitre: materials.add(StandardMaterial { base_color: Color::srgb(0.05, 0.08, 0.10), perceptual_roughness: 0.1, reflectance: 0.6, ..default() }),
-        rouge: mat(&mut materials, [0.75, 0.08, 0.06], 0.5),
-        noir: mat(&mut materials, [0.06, 0.06, 0.07], 0.6),
-        gyro: materials.add(StandardMaterial { base_color: Color::srgb(1.0, 0.55, 0.05), emissive: LinearRgba::rgb(6.0, 2.5, 0.2), ..default() }),
-        baches: baches.clone(),
-    };
-    for k in 0..10 {
-        let pos = al.dans(&aire_trafic);
-        let cible = al.dans(&aire_trafic);
-        let e = commands
-            .spawn((
-                Marcheur { zone: aire_trafic.clone(), pos, cible, vitesse: 3.0 + 3.0 * al.f(), phase: 0.0, pause: al.f() * 10.0 },
-                Transform::from_translation(sol(pos)),
-                Visibility::Inherited,
-            ))
-            .with_children(|p| vehicule(p, k % 4, &pieces))
-            .id();
-        commands.entity(g).add_child(e);
-    }
+    // Véhicules de service : posés à l'escale autour des avions de ligne
+    // (aire_trafic.rs), plus de véhicules errants qui traverseraient les avions.
     info!("piétons : {} marchés, aérogare et aire de trafic", marches.marches.len());
 }
 
-/// Maillages et matériaux partagés des véhicules de piste.
-struct PiecesVehicule {
-    cube: Handle<Mesh>,
-    roue: Handle<Mesh>,
-    cuve: Handle<Mesh>,
-    jaune: Handle<StandardMaterial>,
-    blanc: Handle<StandardMaterial>,
-    pneu: Handle<StandardMaterial>,
-    alu: Handle<StandardMaterial>,
-    vitre: Handle<StandardMaterial>,
-    rouge: Handle<StandardMaterial>,
-    noir: Handle<StandardMaterial>,
-    gyro: Handle<StandardMaterial>,
-    baches: Vec<Handle<StandardMaterial>>,
-}
-
-/// Véhicule de piste assemblé (avant vers -Z, comme `look_to`) :
-/// 0 tracteur à bagages, 1 camion-citerne, 2 voiture « follow-me », 3 chariot.
-fn vehicule(p: &mut ChildBuilder, genre: usize, v: &PiecesVehicule) {
-    let boite = |p: &mut ChildBuilder, m: &Handle<StandardMaterial>, c: [f32; 3], s: [f32; 3]| {
-        p.spawn((Mesh3d(v.cube.clone()), MeshMaterial3d(m.clone()), Transform::from_translation(Vec3::from(c)).with_scale(Vec3::from(s)), NotShadowCaster));
-    };
-    // Roue : cylindre couché (axe X), rayon r, largeur w.
-    let roue = |p: &mut ChildBuilder, x: f32, z: f32, r: f32, w: f32| {
-        p.spawn((
-            Mesh3d(v.roue.clone()),
-            MeshMaterial3d(v.pneu.clone()),
-            Transform::from_xyz(x, r, z).with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)).with_scale(Vec3::new(2.0 * r, w, 2.0 * r)),
-            NotShadowCaster,
-        ));
-    };
-    let gyro = |p: &mut ChildBuilder, c: [f32; 3]| {
-        p.spawn((Mesh3d(v.cube.clone()), MeshMaterial3d(v.gyro.clone()), Transform::from_translation(Vec3::from(c)).with_scale(Vec3::splat(0.18)), NotShadowCaster));
-    };
-    match genre {
-        0 => {
-            // Tracteur à bagages : châssis bas, capot avant, siège ouvert,
-            // arceau et toit, crochet d'attelage.
-            boite(p, &v.noir, [0.0, 0.45, 0.0], [1.3, 0.25, 2.6]);
-            boite(p, &v.jaune, [0.0, 0.85, -0.75], [1.3, 0.55, 1.0]);
-            boite(p, &v.noir, [0.0, 0.75, 0.45], [0.6, 0.1, 0.5]); // siège
-            boite(p, &v.noir, [0.0, 1.0, 0.68], [0.6, 0.5, 0.1]); // dossier
-            boite(p, &v.noir, [0.0, 1.2, -0.15], [0.05, 0.4, 0.05]); // colonne de direction
-            for x in [-0.6, 0.6] {
-                boite(p, &v.jaune, [x, 1.45, 0.2], [0.07, 1.4, 0.07]);
-            }
-            boite(p, &v.jaune, [0.0, 2.15, 0.2], [1.27, 0.06, 1.3]); // toit
-            boite(p, &v.alu, [0.0, 0.45, 1.45], [0.2, 0.12, 0.4]); // attelage
-            gyro(p, [0.0, 2.27, 0.2]);
-            for (x, z) in [(-0.62, -0.85), (0.62, -0.85), (-0.62, 0.85), (0.62, 0.85)] {
-                roue(p, x, z, 0.32, 0.25);
-            }
-        }
-        1 => {
-            // Camion-citerne : cabine avancée, cuve cylindrique, enrouleur.
-            boite(p, &v.noir, [0.0, 0.7, 0.0], [2.0, 0.3, 7.2]);
-            boite(p, &v.blanc, [0.0, 1.65, -2.9], [2.3, 1.7, 1.6]); // cabine
-            boite(p, &v.vitre, [0.0, 2.0, -3.71], [2.1, 0.8, 0.04]); // pare-brise
-            for x in [-1.16, 1.16] {
-                boite(p, &v.vitre, [x, 2.0, -3.0], [0.04, 0.7, 1.0]);
-            }
-            boite(p, &v.rouge, [0.0, 1.0, -3.72], [2.3, 0.25, 0.05]); // pare-chocs
-            // Capsule : axe Y couché le long de Z ; longueur = 2,6 × (1 + 2 × 0,5).
-            p.spawn((
-                Mesh3d(v.cuve.clone()),
-                MeshMaterial3d(v.blanc.clone()),
-                Transform::from_xyz(0.0, 1.95, 0.75).with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)).with_scale(Vec3::new(2.1, 2.3, 2.0)),
-                NotShadowCaster,
-            ));
-            boite(p, &v.rouge, [0.0, 1.95, 0.75], [2.14, 0.25, 4.0]); // bande
-            boite(p, &v.alu, [0.0, 3.0, 0.75], [0.5, 0.15, 3.6]); // passerelle
-            boite(p, &v.alu, [0.0, 1.3, 3.4], [1.6, 0.9, 0.3]); // enrouleur arrière
-            gyro(p, [0.0, 2.6, -2.9]);
-            for z in [-2.6, 1.6, 2.8] {
-                for x in [-1.0, 1.0] {
-                    roue(p, x, z, 0.5, 0.4);
-                }
-            }
-        }
-        2 => {
-            // Voiture « follow-me » : caisse, habitacle vitré, panneau en
-            // damier sur le toit et rampe de gyrophares.
-            boite(p, &v.jaune, [0.0, 0.7, 0.0], [1.8, 0.65, 4.2]);
-            boite(p, &v.vitre, [0.0, 1.3, 0.25], [1.65, 0.55, 2.2]);
-            boite(p, &v.jaune, [0.0, 1.6, 0.3], [1.66, 0.06, 1.9]); // pavillon
-            for k in 0..4 {
-                let m = if k % 2 == 0 { &v.noir } else { &v.jaune };
-                boite(p, m, [0.0, 1.95, -0.45 + k as f32 * 0.3], [1.4, 0.55, 0.3]);
-            }
-            for x in [-0.5, 0.0, 0.5] {
-                gyro(p, [x, 1.72, 0.9]);
-            }
-            for (x, z) in [(-0.85, -1.35), (0.85, -1.35), (-0.85, 1.35), (0.85, 1.35)] {
-                roue(p, x, z, 0.33, 0.22);
-            }
-        }
-        _ => {
-            // Chariot à bagages : plateau, ridelles, timon, bagages bâchés.
-            boite(p, &v.alu, [0.0, 0.55, 0.0], [1.4, 0.08, 2.8]);
-            for x in [-0.68, 0.68] {
-                boite(p, &v.alu, [x, 0.8, 0.0], [0.04, 0.45, 2.8]);
-            }
-            boite(p, &v.alu, [0.0, 0.45, -1.8], [0.08, 0.06, 0.9]); // timon
-            for (i, z) in [-0.9f32, 0.0, 0.9].into_iter().enumerate() {
-                let m = &v.baches[i % v.baches.len()];
-                boite(p, m, [0.0, 0.9, z], [1.2, 0.6 - 0.12 * i as f32, 0.8]);
-            }
-            for (x, z) in [(-0.55, -1.05), (0.55, -1.05), (-0.55, 1.05), (0.55, 1.05)] {
-                roue(p, x, z, 0.22, 0.15);
-            }
-        }
-    }
+/// Métier des personnes de l'aéroport (leur tenue).
+#[derive(Clone, Copy, PartialEq)]
+enum Metier {
+    Passager,
+    Agent,
+    Mecanicien,
 }
 
 /// Déplace piétons et véhicules de service (marche, pauses, nouvelle cible).
@@ -432,7 +316,7 @@ pub(crate) fn maj_pietons(
     cam: Query<&GlobalTransform, With<ChaseCam>>,
     mut racine: Query<&mut Visibility, (With<RacinePietons>, Without<Groupe>, Without<Marcheur>)>,
     mut groupes: Query<(&Groupe, &mut Visibility, &Children), Without<Marcheur>>,
-    mut q: Query<(&mut Marcheur, &mut Transform)>,
+    mut q: Query<(&mut Marcheur, &mut Transform, Option<&mut Humain>)>,
     mut graine: Local<u64>,
 ) {
     let (Ok(cam), Ok(mut vr)) = (cam.get_single(), racine.get_single_mut()) else { return };
@@ -455,9 +339,19 @@ pub(crate) fn maj_pietons(
             continue;
         }
         for e in enfants.iter() {
-            let Ok((mut m, mut t)) = q.get_mut(*e) else { continue };
+            let Ok((mut m, mut t, mut humain)) = q.get_mut(*e) else { continue };
+            // Personnage animé : marche ou attente (sans écrire si rien ne change).
+            let mut geste = |g: Geste, v: f32| {
+                if let Some(h) = humain.as_mut() {
+                    if h.geste != g {
+                        h.geste = g;
+                        h.vitesse = v;
+                    }
+                }
+            };
             if m.pause > 0.0 {
                 m.pause -= dt;
+                geste(Geste::Repos, 1.0);
                 continue;
             }
             let d = m.cible - m.pos;
@@ -469,10 +363,14 @@ pub(crate) fn maj_pietons(
             }
             let dir = d.normalize();
             let v = m.vitesse;
+            // Cycle de marche du modèle : ~2,6 m en 2,33 s à vitesse 1.
+            geste(Geste::Marche, v / 1.12);
             m.pos += dir * v * dt;
             m.phase += v * dt * 4.0;
             let mut p = sol(m.pos);
-            p.y += 0.03 * m.phase.sin().abs(); // pas
+            if humain.is_none() {
+                p.y += 0.03 * m.phase.sin().abs(); // pas des silhouettes
+            }
             t.translation = p;
             t.look_to(Vec3::new(dir.x, 0.0, -dir.y), Vec3::Y);
         }

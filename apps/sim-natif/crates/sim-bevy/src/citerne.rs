@@ -5,15 +5,20 @@
 //!
 //! Positions dans le repère piste (along, lat), comme `circulation_aerienne`.
 
-use bevy::pbr::NotShadowCaster;
 use bevy::prelude::*;
 
 use crate::aerodrome::{rwy_to_ned, REVETEMENT};
+use crate::aire_trafic::ModeleAire;
 use crate::circulation_aerienne::{AvionIA, Phase};
 use crate::world::field_elev;
 
-/// Dépôt carburant (along, lat), derrière la rangée de places de l'aéroclub.
-const DEPOT: (f32, f32) = (-730.0, 645.0);
+/// Dépôt carburant (along, lat), derrière la rangée de places de l'aéroclub, au
+/// nord-est (l'ancien dépôt à −730 tombait dans le hall de l'aérogare, recalé
+/// depuis sur l'empreinte OSM).
+const DEPOT: (f32, f32) = (-300.0, 645.0);
+/// Places (along, lat) du véhicule incendie et de la voiture « follow-me ».
+const GARAGE_POMPIERS: (f32, f32) = (-262.0, 648.0);
+const GARAGE_FOLLOW_ME: (f32, f32) = (-280.0, 648.0);
 /// Voie de service parallèle au parking (lat).
 const VOIE: f32 = 645.0;
 /// Écart (lat) entre la place de l'avion et l'arrêt du camion.
@@ -59,23 +64,20 @@ fn monde(p: Vec2, h: f32) -> Vec3 {
     Vec3::new(e, field_elev() + REVETEMENT + h, -n)
 }
 
-fn creer(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
-    let m = |materials: &mut Assets<StandardMaterial>, c: Color, r: f32, metal: f32| {
-        materials.add(StandardMaterial { base_color: c, perceptual_roughness: r, metallic: metal, ..default() })
-    };
-    let blanc = m(&mut materials, Color::srgb(0.92, 0.92, 0.90), 0.35, 0.0);
-    let rouge = m(&mut materials, Color::srgb(0.75, 0.08, 0.06), 0.4, 0.0);
-    let alu = m(&mut materials, Color::srgb(0.78, 0.79, 0.80), 0.3, 0.8);
-    let pneu = m(&mut materials, Color::srgb(0.03, 0.03, 0.03), 0.9, 0.0);
-    let vitre = m(&mut materials, Color::srgb(0.08, 0.10, 0.12), 0.08, 0.0);
-    let gilet = m(&mut materials, Color::srgb(1.0, 0.45, 0.05), 0.6, 0.0);
-    let bleu = m(&mut materials, Color::srgb(0.12, 0.16, 0.30), 0.8, 0.0);
-    let peau = m(&mut materials, Color::srgb(0.30, 0.19, 0.12), 0.7, 0.0);
-    let cube = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
-    let cyl = meshes.add(Cylinder::new(0.5, 1.0));
-    let sphere = meshes.add(Sphere::new(0.5));
-    let b = |p: Vec3, s: Vec3| Transform::from_translation(p).with_scale(s);
+fn creer(mut commands: Commands) {
     let pos = Vec2::new(DEPOT.0, DEPOT.1);
+    // Véhicules garés le long de la voie de service, près du dépôt : véhicule
+    // incendie (prêt à sortir, face à la piste) et voiture « follow-me ».
+    for (nom, (a, l), (da, dl)) in [("pompiers", GARAGE_POMPIERS, (0.0, -1.0)), ("follow_me", GARAGE_FOLLOW_ME, (0.0, -1.0))] {
+        let p = Vec2::new(a, l);
+        let (dn, de) = crate::aerodrome::rwy_dir_to_ned(da, dl);
+        commands.spawn((
+            Transform::from_translation(monde(p, 0.0)).with_rotation(Quat::from_rotation_y(-de.atan2(dn))),
+            Visibility::Inherited,
+            ModeleAire::avant_moins_z(nom),
+            Name::new(nom),
+        ));
+    }
     commands
         .spawn((
             Citerne { etat: Etat::AuDepot, route: Vec::new(), servi: None, a_servir: Vec::new(), vues: Vec::new(), pos, cap: 0.0 },
@@ -84,38 +86,16 @@ fn creer(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials
             Name::new("Camion-citerne"),
         ))
         .with_children(|p| {
-            // Châssis, cabine (avant = −Z), citerne cylindrique couchée, roues.
-            p.spawn((Mesh3d(cube.clone()), MeshMaterial3d(pneu.clone()), b(Vec3::new(0.0, 0.55, 0.0), Vec3::new(2.2, 0.25, 7.0)), NotShadowCaster));
-            p.spawn((Mesh3d(cube.clone()), MeshMaterial3d(blanc.clone()), b(Vec3::new(0.0, 1.45, -2.6), Vec3::new(2.3, 1.6, 1.8))));
-            p.spawn((Mesh3d(cube.clone()), MeshMaterial3d(vitre.clone()), b(Vec3::new(0.0, 1.8, -3.52), Vec3::new(2.0, 0.7, 0.05)), NotShadowCaster));
-            p.spawn((Mesh3d(cube.clone()), MeshMaterial3d(rouge.clone()), b(Vec3::new(0.0, 0.95, -3.5), Vec3::new(2.32, 0.25, 0.08)), NotShadowCaster));
-            p.spawn((
-                Mesh3d(cyl.clone()),
-                MeshMaterial3d(blanc.clone()),
-                Transform::from_xyz(0.0, 1.75, 0.9).with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)).with_scale(Vec3::new(2.1, 4.6, 2.1)),
-            ));
-            // Bande rouge « AVGAS 100LL » autour de la citerne.
-            p.spawn((
-                Mesh3d(cyl.clone()),
-                MeshMaterial3d(rouge.clone()),
-                Transform::from_xyz(0.0, 1.75, 0.9).with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)).with_scale(Vec3::new(2.13, 0.5, 2.13)),
-                NotShadowCaster,
-            ));
-            p.spawn((Mesh3d(cube.clone()), MeshMaterial3d(alu.clone()), b(Vec3::new(0.0, 1.05, 3.3), Vec3::new(1.6, 0.6, 0.4)), NotShadowCaster));
-            for (x, z) in [(-1.05, -2.5), (1.05, -2.5), (-1.05, 1.6), (1.05, 1.6), (-1.05, 2.6), (1.05, 2.6)] {
-                p.spawn((
-                    Mesh3d(cyl.clone()),
-                    MeshMaterial3d(pneu.clone()),
-                    Transform::from_xyz(x, 0.45, z).with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)).with_scale(Vec3::new(0.9, 0.35, 0.9)),
-                    NotShadowCaster,
-                ));
-            }
+            // Camion AVGAS 2 essieux modélisé (aire_trafic.rs, avant = −Z).
+            p.spawn((Transform::default(), Visibility::Inherited, ModeleAire::avant_moins_z("citerne_avgas")));
             // Pompiste : à côté de la citerne, visible seulement pendant le plein.
-            p.spawn((Transform::from_xyz(-1.9, 0.0, 1.0), Visibility::Hidden, Pompiste)).with_children(|h| {
-                h.spawn((Mesh3d(cube.clone()), MeshMaterial3d(bleu.clone()), b(Vec3::new(0.0, 0.45, 0.0), Vec3::new(0.34, 0.9, 0.22))));
-                h.spawn((Mesh3d(cube.clone()), MeshMaterial3d(gilet.clone()), b(Vec3::new(0.0, 1.2, 0.0), Vec3::new(0.44, 0.6, 0.26))));
-                h.spawn((Mesh3d(sphere.clone()), MeshMaterial3d(peau.clone()), b(Vec3::new(0.0, 1.66, 0.0), Vec3::splat(0.24))));
-            });
+            // Personnage réaliste en gilet (pilotes.rs), tourné vers le camion.
+            p.spawn((
+                Transform::from_xyz(-1.9, 0.0, 1.0).with_rotation(Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2)),
+                Visibility::Hidden,
+                Pompiste,
+                crate::pilotes::Humain::foule(false, crate::pilotes::Tenue::GILET),
+            ));
         });
 }
 

@@ -1,0 +1,262 @@
+{
+ "case_px": 256,
+ "cases": 8,
+ "roles": {
+  "mur_blanc": [
+   0,
+   0
+  ],
+  "fenetre_blanc": [
+   1,
+   0
+  ],
+  "porte_blanc": [
+   2,
+   0
+  ],
+  "balcon_blanc": [
+   5,
+   0
+  ],
+  "claustra_blanc": [
+   6,
+   0
+  ],
+  "mur_creme": [
+   0,
+   1
+  ],
+  "fenetre_creme": [
+   1,
+   1
+  ],
+  "porte_creme": [
+   2,
+   1
+  ],
+  "balcon_creme": [
+   5,
+   1
+  ],
+  "claustra_creme": [
+   6,
+   1
+  ],
+  "mur_jaune": [
+   0,
+   2
+  ],
+  "fenetre_jaune": [
+   1,
+   2
+  ],
+  "porte_jaune": [
+   2,
+   2
+  ],
+  "balcon_jaune": [
+   5,
+   2
+  ],
+  "claustra_jaune": [
+   6,
+   2
+  ],
+  "mur_bleu": [
+   0,
+   3
+  ],
+  "fenetre_bleu": [
+   1,
+   3
+  ],
+  "porte_bleu": [
+   2,
+   3
+  ],
+  "balcon_bleu": [
+   5,
+   3
+  ],
+  "claustra_bleu": [
+   6,
+   3
+  ],
+  "mur_rose": [
+   0,
+   4
+  ],
+  "fenetre_rose": [
+   1,
+   4
+  ],
+  "porte_rose": [
+   2,
+   4
+  ],
+  "balcon_rose": [
+   5,
+   4
+  ],
+  "claustra_rose": [
+   6,
+   4
+  ],
+  "mur_vert": [
+   0,
+   5
+  ],
+  "fenetre_vert": [
+   1,
+   5
+  ],
+  "porte_vert": [
+   2,
+   5
+  ],
+  "balcon_vert": [
+   5,
+   5
+  ],
+  "claustra_vert": [
+   6,
+   5
+  ],
+  "mur_ciment": [
+   0,
+   6
+  ],
+  "fenetre_ciment": [
+   1,
+   6
+  ],
+  "porte_ciment": [
+   2,
+   6
+  ],
+  "balcon_ciment": [
+   5,
+   6
+  ],
+  "claustra_ciment": [
+   6,
+   6
+  ],
+  "mur_parpaing": [
+   0,
+   7
+  ],
+  "fenetre_parpaing": [
+   1,
+   7
+  ],
+  "porte_parpaing": [
+   2,
+   7
+  ],
+  "toit_galva": [
+   3,
+   0
+  ],
+  "toit_rouille": [
+   3,
+   1
+  ],
+  "toit_rouille_mixte": [
+   3,
+   2
+  ],
+  "toit_rouge": [
+   3,
+   3
+  ],
+  "toit_bleu": [
+   3,
+   4
+  ],
+  "toit_vert": [
+   3,
+   5
+  ],
+  "toit_brun": [
+   3,
+   6
+  ],
+  "toit_fibro": [
+   3,
+   7
+  ],
+  "dalle": [
+   4,
+   0
+  ],
+  "beton_brut": [
+   4,
+   1
+  ],
+  "rideau": [
+   4,
+   2
+  ],
+  "boutique_bleu": [
+   4,
+   3
+  ],
+  "boutique_jaune": [
+   4,
+   4
+  ],
+  "sous_face": [
+   4,
+   5
+  ],
+  "citerne": [
+   4,
+   6
+  ],
+  "fer": [
+   4,
+   7
+  ],
+  "boutique_rouge": [
+   5,
+   7
+  ],
+  "sol_beton": [
+   6,
+   7
+  ],
+  "terre_0": [
+   7,
+   0
+  ],
+  "terre_1": [
+   7,
+   1
+  ],
+  "terre_2": [
+   7,
+   2
+  ],
+  "terre_3": [
+   7,
+   3
+  ],
+  "terre_4": [
+   7,
+   4
+  ],
+  "terre_5": [
+   7,
+   5
+  ],
+  "terre_6": [
+   7,
+   6
+  ],
+  "terre_7": [
+   7,
+   7
+  ]
+ }
+}

@@ -224,12 +224,89 @@ def abscisses():
     return ys
 
 
+def dans_poly(u, v, poly):
+    """Point (u, v) dans le polygone (liste de (u, v)) ?"""
+    dedans = False
+    n = len(poly)
+    for i in range(n):
+        (u1, v1), (u2, v2) = poly[i], poly[(i + 1) % n]
+        if (v1 > v) != (v2 > v) and u < u1 + (v - v1) * (u2 - u1) / (v2 - v1):
+            dedans = not dedans
+    return dedans
+
+
+def dans_ouverture(Y, a):
+    """Le point (Y, a) de la peau est-il sous une vitre ou une porte ?
+    (vitres transparentes en vue extérieure : la peau y est percée)."""
+    a = math.atan2(math.sin(a), math.cos(a))
+    p = S(Y, a)
+    angles, y_ar, y_av = _contour_pb()
+    if angles[0] <= a <= angles[-1] and y_ar(a) <= Y <= y_av(a):
+        return True
+    if abs(math.cos(a)) > 0.25:
+        if dans_poly(Y, p.z, PORTE) or dans_poly(Y, p.z, VITRE_ARRIERE):
+            return True
+    if math.sin(a) > 0.3 and dans_poly(Y, p.x / coupe(Y)[2], LUNETTE):
+        return True
+    return False
+
+
+_PB = []
+
+
+def _contour_pb():
+    if not _PB:
+        _PB.append(contour_pare_brise())
+    return _PB[0]
+
+
 def peau():
+    """Peau du fuselage, percée sous les vitres et aux portes : faces
+    entièrement dans une ouverture retirées, puis chaque sommet resté dedans
+    glissé le long d'une arête jusqu'au bord exact (pas d'escalier)."""
     bm = bmesh.new()
-    rangs = [[bm.verts.new(S(Y, 2 * math.pi * i / NA)) for i in range(NA)] for Y in abscisses()]
+    params = {}
+    rangs = []
+    for Y in abscisses():
+        rang = []
+        for i in range(NA):
+            a = 2 * math.pi * i / NA
+            v = bm.verts.new(S(Y, a))
+            params[v] = (Y, a)
+            rang.append(v)
+        rangs.append(rang)
     grille(bm, rangs, fermer_u=True)
     # Bout du cône de queue fermé.
     bm.faces.new(rangs[-1])
+    dedans = {v: dans_ouverture(*params[v]) for v in params}
+    trou = [f for f in bm.faces if all(dedans[v] for v in f.verts)]
+    bmesh.ops.delete(bm, geom=trou, context="FACES_ONLY")
+    for v in list(params):
+        if not v.is_valid or not v.link_faces or not dedans[v]:
+            continue
+        best = None
+        for e in v.link_edges:
+            w = e.other_vert(v)
+            if dedans.get(w, True):
+                continue
+            (y0, a0), (y1, a1) = params[v], params[w]
+            if a1 - a0 > math.pi:
+                a1 -= 2 * math.pi
+            elif a0 - a1 > math.pi:
+                a1 += 2 * math.pi
+            lo, hi = 0.0, 1.0  # lo dedans, hi dehors
+            for _ in range(24):
+                m = (lo + hi) / 2
+                if dans_ouverture(y0 + (y1 - y0) * m, a0 + (a1 - a0) * m):
+                    lo = m
+                else:
+                    hi = m
+            q = S(y0 + (y1 - y0) * hi, a0 + (a1 - a0) * hi)
+            if best is None or (q - v.co).length < (best - v.co).length:
+                best = q
+        if best is not None:
+            v.co = best
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if v.is_valid and not v.link_faces], context="VERTS")
     orienter(bm, dehors)
     return objet("fuselage", bm, angle=55.0, recalc=False)
 
@@ -378,7 +455,6 @@ def vitre(nom, params):
 def vitrages():
     objs = pare_brise()
     for s, cote in ((1, "d"), (-1, "g")):
-        objs += vitre(f"vitre_porte_{cote}", cote_vers_params(VITRE_PORTE, s))
         objs += vitre(f"vitre_arriere_{cote}", cote_vers_params(VITRE_ARRIERE, s))
     objs += vitre("lunette", [(Y, a_dessus(Y, v * coupe(Y)[2])) for Y, v in LUNETTE])
     return objs
@@ -421,20 +497,12 @@ def joints():
     orienter(bm, dehors)
     objs.append(objet("attaches_capot", bm, mats=("acier",), recalc=False))
 
-    # Poignées de porte (creux sombre + levier chromé), serrure de soute,
-    # prise de pression statique (gauche).
-    bm_creux, bm_levier = bmesh.new(), bmesh.new()
-    for s in (1, -1):
-        creux = rect_arrondi(Yp(487), Yp(468), Zp(352), Zp(345), 0.012, n=3)
-        tache(bm_creux, cote_vers_params(creux, s), 0.0012, k=3)
-        Y, z = Yp(478), Zp(348.5)
-        p = sur(Y, a_cote(Y, z, s), 0.006)
-        boite(bm_levier, p, Vector((0.012, 0.085, 0.012)))
+    # Serrure de soute, prise de pression statique (gauche, devant la porte).
+    bm_creux = bmesh.new()
     disque(bm_creux, Yp(640), a_cote(Yp(640), Zp(400), -1), 0.009, 0.0012)
     disque(bm_creux, Yp(330), a_cote(Yp(330), Zp(395), -1), 0.006, 0.0012)
     orienter(bm_creux, dehors)
     objs.append(objet("creux_poignees", bm_creux, mats=("noir",), recalc=False))
-    objs.append(objet("leviers_portes", bm_levier, mats=("chrome",)))
     return objs
 
 
@@ -478,10 +546,163 @@ def dessous_capot():
     return objs
 
 
+# ---------------------------------------------------------------------------
+# Portes ouvrantes (charnières sur le chant avant), encadrements
+# ---------------------------------------------------------------------------
+EP_PORTE = 0.045  # épaisseur de la porte (peau + garnissage)
+Y_CHARNIERE = Yp(373) - 0.012  # chant avant : axe des deux charnières
+
+
+def retrecir(poly, d):
+    """Contour (u, v) rapproché de son centre de `d` (m)."""
+    cu = sum(p[0] for p in poly) / len(poly)
+    cv = sum(p[1] for p in poly) / len(poly)
+    out = []
+    for u, v in poly:
+        w = Vector((u - cu, v - cv))
+        k = max(w.length - d, 0.0) / max(w.length, 1e-9)
+        out.append((cu + w.x * k, cv + w.y * k))
+    return out
+
+
+def anneau_porte(bm, s, off, k=5):
+    """Peau de la porte entre son contour et celui de sa vitre (mêmes nombres
+    de points : rect_arrondi aux mêmes subdivisions) ; rend les faces."""
+    ext = cote_vers_params(PORTE, s)
+    vit = cote_vers_params(VITRE_PORTE, s)
+    pe = [(Y, z) for Y, z in PORTE]
+    pv = [(Y, z) for Y, z in VITRE_PORTE]
+    rangs = []
+    for j in range(k + 1):
+        t = j / k
+        rang = []
+        for (ye, ze), (yv, zv) in zip(pe, pv):
+            Y, z = ye + (yv - ye) * t, ze + (zv - ze) * t
+            rang.append(bm.verts.new(sur(Y, a_cote(Y, z, s), off)))
+        rangs.append(rang)
+    return grille(bm, rangs, fermer_u=True)
+
+
+def charniere_porte(s):
+    """Pivot et axe (vers le haut) de la porte du côté s."""
+    bas = sur(Y_CHARNIERE, a_cote(Y_CHARNIERE, Zp(400), s), 0.006)
+    haut = sur(Y_CHARNIERE, a_cote(Y_CHARNIERE, Zp(300), s), 0.006)
+    return (bas + haut) / 2, haut - bas
+
+
+def attacher(enfants, racine):
+    for o in enfants:
+        mw = o.matrix_world.copy()
+        o.parent = racine
+        o.matrix_parent_inverse = racine.matrix_world.inverted()
+        o.matrix_world = mw
+
+
+def porte(s, cote):
+    """Porte : peau, vitre, poignée ; chant et garnissage intérieur à part
+    (« interieur_… », masqués en cockpit où l'habitacle les remplace).
+    Origine sur l'axe des charnières, axe local Z = axe des charnières (le
+    jeu la fait pivoter autour)."""
+    params = cote_vers_params(PORTE, s)
+    bm = bmesh.new()
+    anneau_porte(bm, s, 0.0015)
+    orienter(bm, dehors)
+    pivot, axe = charniere_porte(s)
+    racine = objet(f"porte_{cote}", bm, angle=60.0, recalc=False, pivot=pivot, axe=axe, axe_local="Z")
+    enfants = []
+    enfants += vitre(f"vitre_porte_{cote}", cote_vers_params(VITRE_PORTE, s))
+    # Poignée extérieure : creux sombre + levier chromé.
+    bm = bmesh.new()
+    creux = rect_arrondi(Yp(487), Yp(468), Zp(352), Zp(345), 0.012, n=3)
+    tache(bm, cote_vers_params(creux, s), 0.0025, k=3)
+    orienter(bm, dehors)
+    enfants.append(objet(f"creux_poignee_{cote}", bm, mats=("noir",), recalc=False))
+    bm = bmesh.new()
+    Y, z = Yp(478), Zp(348.5)
+    boite(bm, sur(Y, a_cote(Y, z, s), 0.007), Vector((0.012, 0.085, 0.012)))
+    enfants.append(objet(f"levier_porte_{cote}", bm, mats=("chrome",)))
+    # Chant (épaisseur), garnissage intérieur et cadre de vitre, vus porte ouverte.
+    bm = bmesh.new()
+    exterieur = [bm.verts.new(sur(Y, a, 0.0015)) for Y, a in params]
+    dedans = [bm.verts.new(sur(Y, a, -EP_PORTE)) for Y, a in params]
+    chant = grille(bm, [exterieur, dedans], fermer_u=True)
+    vp = cote_vers_params(VITRE_PORTE, s)
+    vext = [bm.verts.new(sur(Y, a, 0.0)) for Y, a in vp]
+    vint = [bm.verts.new(sur(Y, a, -EP_PORTE)) for Y, a in vp]
+    chant += grille(bm, [vint, vext], fermer_u=True)
+    garni = anneau_porte(bm, s, -EP_PORTE)
+    bm.normal_update()
+    cy = sum(p[0] for p in params) / len(params)
+    ca = sum(p[1] for p in params) / len(params)
+    centre_porte = sur(cy, ca, -EP_PORTE / 2)
+    nrm_porte = N(cy, ca)
+    inv = []
+    for k, f in enumerate(chant):
+        m = f.calc_center_median() - centre_porte
+        m -= nrm_porte * m.dot(nrm_porte)
+        # Chant extérieur : vers le dehors du contour ; cadre de vitre : vers le trou.
+        if (f.normal.dot(m) < 0) == (k < len(params)):
+            inv.append(f)
+    for f in garni:
+        if f.normal.dot(nrm_porte) > 0:
+            inv.append(f)
+    bmesh.ops.reverse_faces(bm, faces=inv)
+    enfants.append(objet(f"interieur_porte_{cote}", bm, mats=("garnissage",), angle=40.0, recalc=False))
+    attacher(enfants, racine)
+    return [racine] + enfants
+
+
+def encadrement(s, cote):
+    """Encadrement de l'ouverture (vu porte ouverte) : retour de tôle vers
+    l'intérieur et joint caoutchouc noir."""
+    params = cote_vers_params(PORTE, s)
+    bm = bmesh.new()
+    r0 = [bm.verts.new(sur(Y, a, 0.0)) for Y, a in params]
+    r1 = [bm.verts.new(sur(Y, a, -0.05)) for Y, a in params]
+    grille(bm, [r0, r1], fermer_u=True)
+    cy = sum(p[0] for p in params) / len(params)
+    ca = sum(p[1] for p in params) / len(params)
+    c = sur(cy, ca, -0.025)
+    nrm = N(cy, ca)
+
+    def vers_centre(q):
+        m = c - q
+        return m - nrm * m.dot(nrm)
+
+    orienter(bm, vers_centre)
+    objs = [objet(f"interieur_encadrement_{cote}", bm, mats=("peinture",), angle=50.0, recalc=False)]
+    bm = bmesh.new()
+    ruban(bm, cote_vers_params(retrecir(PORTE, 0.006), s), 0.012, -0.02)
+    orienter(bm, dehors)
+    objs.append(objet(f"interieur_joint_porte_{cote}", bm, mats=("joint_vitre",), recalc=False))
+    return objs
+
+
+def sortie_refroidissement():
+    """Sortie d'air de refroidissement : fente au bas de l'arrière du capot
+    (le C172S n'a pas de volets de capot)."""
+    bm = bmesh.new()
+    rect = rect_arrondi(Y_CLOISON + 0.015, Y_CLOISON + 0.115, -0.30, 0.30, 0.03, n=4)
+    tache(bm, dessus_vers_params(rect, haut=False), 0.0018, k=4)
+    orienter(bm, dehors)
+    objs = [objet("sortie_refroidissement", bm, mats=("sombre",), recalc=False)]
+    # Lèvre (bord arrière du capot inférieur) devant la fente.
+    bm = bmesh.new()
+    xs = [-0.31 + 0.62 * k / 30 for k in range(31)]
+    ruban(bm, [(Y_CLOISON + 0.115, a_dessus(Y_CLOISON + 0.115, x, False)) for x in xs], 0.012, 0.004, ferme=False)
+    orienter(bm, dehors)
+    objs.append(objet("levre_refroidissement", bm, mats=("peinture",), recalc=False))
+    return objs
+
+
 def construire():
     objs = [peau()]
     objs += nez()
     objs += vitrages()
     objs += joints()
     objs += dessous_capot()
+    objs += sortie_refroidissement()
+    for s, cote in ((1, "d"), (-1, "g")):
+        objs += porte(s, cote)
+        objs += encadrement(s, cote)
     return objs

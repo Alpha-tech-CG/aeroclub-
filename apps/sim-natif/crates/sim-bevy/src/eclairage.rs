@@ -314,6 +314,9 @@ mod tests {
         assert_eq!(nuit(12.0), 0.0);
         assert_eq!(nuit(22.0), 1.0);
         assert_eq!(nuit(3.0), 1.0);
-        assert!(nuit(18.2) > 0.2 && nuit(18.2) < 0.8);
+        // Les lampes s'allument au crépuscule, selon le vrai coucher du jour.
+        let coucher = (0..400).map(|k| 16.0 + k as f32 * 0.01).find(|&h| crate::atmosphere::soleil_vrai(h).y < 0.0).unwrap();
+        let n = nuit(coucher + 0.2);
+        assert!(n > 0.2 && n < 0.8, "coucher {coucher} : {n}");
     }
 }

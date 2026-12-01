@@ -8,12 +8,16 @@
 //! cellules de 250 m : dans une cellule proche, les maisons-boîtes du chunk
 //! (objet « maisons_i_j ») sont masquées et les modèles posés à leur place.
 //!
-//! Modèles : `assets/dev-only/maisons/maisons.glb` (`tools/blender/preparer_maisons.py`),
-//! maillages « maison_k » (toit en pente) et « immeuble_k » (toit plat), grand
-//! côté X = 1, proportions conservées, + une version légère « …_loin ».
-//! Pour chaque emprise, on prend le modèle dont la forme (largeur / longueur)
-//! s'en rapproche le plus, mis à l'échelle SANS déformation (même facteur en
-//! largeur et en longueur). Détaillé de près, léger au-delà de `DIST_DETAIL`.
+//! Modèles :
+//! - `assets/maisons/congo.glb` (kit original, `tools/blender/maisons_congo.py`,
+//!   distribué avec le jeu) : maisons et immeubles en VRAIES dimensions ; pour
+//!   chaque emprise on prend le modèle le plus proche en longueur, largeur et
+//!   hauteur (`maisons.bin`, hauteurs Open Buildings 2.5D), puis on l'étire
+//!   légèrement pour coller à l'emprise (hauteur bornée à ±20 % : portes et
+//!   fenêtres gardent leur taille) ;
+//! - sinon `assets/dev-only/maisons/maisons.glb` (modèles Tripo, développement
+//!   seulement, `tools/blender/preparer_maisons.py`), grand côté X = 1, mis à
+//!   l'échelle sans déformation. Les arbres « arbre_k » viennent toujours de là.
 //! Les instances partagent maillage et matériau : Bevy les regroupe.
 
 use std::collections::{HashMap, HashSet};
@@ -28,6 +32,8 @@ use crate::camera::ChaseCam;
 use crate::world::terrain_mesh_height;
 
 const FICHIER_MODELES: &str = "dev-only/maisons/maisons.glb";
+/// Kit de maisons originales (vraies dimensions, un seul matériau d'atlas).
+const FICHIER_KIT: &str = "maisons/congo.glb";
 /// Rayon (m) autour de la caméra où les maisons sont modélisées.
 const RAYON: f32 = 650.0;
 /// Au-dessus de cette hauteur sol (m), on garde les boîtes des chunks.
@@ -95,6 +101,8 @@ pub(crate) struct TypeMaison {
     pub(crate) teintes: Vec<Handle<StandardMaterial>>,
     /// Boîtes englobantes des trois niveaux (sinon recalculées pour CHAQUE maison).
     pub(crate) boites: [bevy::render::primitives::Aabb; 3],
+    /// Modèle du kit en vraies dimensions (sinon : modèle Tripo normalisé).
+    pub(crate) kit: bool,
 }
 
 /// Teinte de toiture.
@@ -181,26 +189,47 @@ fn teinte_de(n: u32, ty: &TypeMaison) -> Option<&Handle<StandardMaterial>> {
     ty.teintes.get(i)
 }
 
-/// Indice du type dont la forme approche le mieux l'emprise ; la graine
-/// départage les deux meilleurs (variété dans une rue de maisons pareilles).
-pub(crate) fn choisir(dims: &[Vec3], m: &Maison) -> usize {
-    let rf = (m.large / m.long).max(0.05);
-    let mut ordre: Vec<usize> = (0..dims.len()).collect();
-    ordre.sort_by(|&a, &b| {
-        let e = |i: usize| ((dims[i].z / dims[i].x).max(0.05) / rf).ln().abs();
-        e(a).total_cmp(&e(b))
-    });
-    ordre[(m.graine as usize % 2).min(ordre.len() - 1)]
+/// Écart (log) entre un modèle et une emprise : vraies dimensions (kit) ou
+/// seulement la forme largeur / longueur (modèles normalisés).
+fn ecart(d: Vec3, m: &Maison, kit: bool) -> f32 {
+    if kit {
+        let l = |a: f32, b: f32| (a.max(0.1) / b.max(0.1)).ln().abs();
+        l(d.x, m.long) + l(d.z, m.large) + 1.5 * l(d.y, m.hauteur)
+    } else {
+        ((d.z / d.x).max(0.05) / (m.large / m.long).max(0.05)).ln().abs()
+    }
 }
 
-/// Transform d'une instance : UNE seule échelle dans les trois directions (la
-/// forme du modèle Tripo n'est jamais déformée), choisie pour conserver la
-/// surface de l'emprise.
-pub(crate) fn transform(m: &Maison, dims: Vec3) -> Transform {
+/// Indice du type qui approche le mieux l'emprise ; la graine départage les
+/// meilleurs (variété dans une rue de maisons pareilles), sans en prendre un
+/// nettement moins bon.
+pub(crate) fn choisir(dims: &[Vec3], m: &Maison, kit: bool) -> usize {
+    let mut ordre: Vec<(usize, f32)> = (0..dims.len()).map(|i| (i, ecart(dims[i], m, kit))).collect();
+    ordre.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let tolerance = if kit { 0.18 } else { f32::MAX };
+    let proches = ordre.iter().take_while(|(_, e)| *e <= ordre[0].1 + tolerance).count();
+    let n = proches.clamp(1, if kit { 3 } else { 2 });
+    ordre[m.graine as usize % n].0
+}
+
+/// Transform d'une instance.
+/// - Kit (vraies dimensions) : étiré exactement sur l'emprise au sol, hauteur
+///   bornée (portes et fenêtres gardent une taille plausible) ; une maison sur
+///   deux tournée d'un demi-tour (façade d'un côté ou de l'autre).
+/// - Modèle normalisé : UNE seule échelle dans les trois directions (la forme
+///   du modèle Tripo n'est jamais déformée), qui conserve la surface.
+pub(crate) fn transform(m: &Maison, dims: Vec3, kit: bool) -> Transform {
+    let t = Transform::from_xyz(m.est, m.base, -m.nord);
+    if kit {
+        let (b0, b1) = if m.immeuble { (0.8, 1.25) } else { (0.85, 1.2) };
+        let sy = (m.hauteur / dims.y.max(0.1)).clamp(b0, b1);
+        let demi_tour = if m.graine & 1 == 1 { std::f32::consts::PI } else { 0.0 };
+        return t
+            .with_rotation(Quat::from_rotation_y(m.angle + demi_tour))
+            .with_scale(Vec3::new(m.long / dims.x.max(0.1), sy, m.large / dims.z.max(0.1)));
+    }
     let s = ((m.long * m.large) / (dims.x * dims.z).max(1e-3)).sqrt().min(m.long * 1.2 / dims.x);
-    Transform::from_xyz(m.est, m.base, -m.nord)
-        .with_rotation(Quat::from_rotation_y(m.angle))
-        .with_scale(Vec3::splat(s))
+    t.with_rotation(Quat::from_rotation_y(m.angle)).with_scale(Vec3::splat(s))
 }
 
 /// Trois entités (détaillée, moyenne, légère) avec leurs plages de visibilité.
@@ -286,10 +315,11 @@ impl MaisonsVille {
         let m = self.maisons.get(n as usize)?;
         let liste = &self.types.as_ref()?[m.immeuble as usize];
         let dims: Vec<Vec3> = liste.iter().map(|t| t.dims).collect();
-        let d = liste[choisir(&dims, m)].dims;
-        let s = transform(m, d).scale.x;
+        let kit = liste.first().is_some_and(|t| t.kit);
+        let d = liste[choisir(&dims, m, kit)].dims;
+        let s = transform(m, d, kit).scale;
         let (sa, ca) = m.angle.sin_cos();
-        Some(Empreinte { c: Vec2::new(m.est, m.nord), u: Vec2::new(ca, sa), w: Vec2::new(-sa, ca), l: d.x * s / 2.0, w_: d.z * s / 2.0 })
+        Some(Empreinte { c: Vec2::new(m.est, m.nord), u: Vec2::new(ca, sa), w: Vec2::new(-sa, ca), l: d.x * s.x / 2.0, w_: d.z * s.z / 2.0 })
     }
 }
 
@@ -299,6 +329,8 @@ pub(crate) struct MaisonsVille {
     maisons: std::sync::Arc<Vec<Maison>>,
     grille: std::sync::Arc<HashMap<(i32, i32), Vec<u32>>>,
     gltf: Option<Handle<Gltf>>,
+    /// Kit de maisons originales (`FICHIER_KIT`), prioritaire pour maisons et immeubles.
+    kit: Option<Handle<Gltf>>,
     /// Types « maison » et « immeuble ».
     types: Option<[Vec<TypeMaison>; 2]>,
     /// Arbres modélisés (« arbre_k » : manguier, palmier…), hauteur 1.
@@ -337,13 +369,15 @@ pub(crate) fn charger_maisons(mut commands: Commands, assets: Res<AssetServer>) 
     let racine = crate::fleet::asset_root();
     let releve = releve_de_la_region();
     let gltf = racine.join(FICHIER_MODELES).is_file().then(|| assets.load(FICHIER_MODELES));
-    if gltf.is_none() || releve.est_vide() {
-        info!("maisons modélisées : absentes ({} relevées, modèles {})", releve.maisons.len(), gltf.is_some());
+    let kit = racine.join(FICHIER_KIT).is_file().then(|| assets.load(FICHIER_KIT));
+    if (gltf.is_none() && kit.is_none()) || releve.est_vide() {
+        info!("maisons modélisées : absentes ({} relevées, kit {}, modèles IA {})", releve.maisons.len(), kit.is_some(), gltf.is_some());
     }
-    commands.insert_resource(MaisonsVille { gltf, ..releve });
+    commands.insert_resource(MaisonsVille { gltf, kit, ..releve });
 }
 
-/// Récupère les types de maisons dans le GLB une fois chargé.
+/// Récupère les types de maisons une fois les GLB chargés : maisons et
+/// immeubles du kit s'il existe (sinon des modèles IA), arbres des modèles IA.
 fn types_charges(
     v: &MaisonsVille,
     gltfs: &Assets<Gltf>,
@@ -352,7 +386,47 @@ fn types_charges(
     materials: &mut Assets<StandardMaterial>,
     images: &mut Assets<Image>,
 ) -> Option<([Vec<TypeMaison>; 2], Vec<TypeMaison>)> {
-    let g = gltfs.get(v.gltf.as_ref()?)?;
+    let ia = match &v.gltf {
+        Some(h) => Some(types_du_glb(gltfs.get(h)?, false, gltf_meshes, meshes, materials, images)?),
+        None => None,
+    };
+    let kit = match &v.kit {
+        Some(h) => Some(types_du_glb(gltfs.get(h)?, true, gltf_meshes, meshes, materials, images)?),
+        None => None,
+    };
+    let mut t = match (kit, ia) {
+        (Some([km, ki, _]), Some([_, _, ia])) => [km, ki, ia],
+        (Some(k), None) => k,
+        (None, Some(t)) => t,
+        (None, None) => return None,
+    };
+    if t[0].is_empty() {
+        return None;
+    }
+    if t[1].is_empty() {
+        t[1] = t[0].clone();
+    }
+    info!(
+        "maisons modélisées : {} types de maison ({} avec toits en tôle, kit {}), {} d'immeuble, {} d'arbre",
+        t[0].len(),
+        t[0].iter().filter(|t| !t.teintes.is_empty()).count(),
+        t[0].first().is_some_and(|t| t.kit),
+        t[1].len(),
+        t[2].len()
+    );
+    let [m, i, a] = t;
+    Some(([m, i], a))
+}
+
+/// Types « maison_k », « immeuble_k », « arbre_k » d'un GLB chargé.
+fn types_du_glb(
+    g: &Gltf,
+    kit: bool,
+    gltf_meshes: &Assets<GltfMesh>,
+    meshes: &Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    images: &mut Assets<Image>,
+) -> Option<[Vec<TypeMaison>; 3]> {
     let piece = |nom: &str| -> Option<(Handle<Mesh>, Handle<StandardMaterial>)> {
         let m = gltf_meshes.get(g.named_meshes.get(nom)?)?;
         let p = m.primitives.first()?;
@@ -376,27 +450,70 @@ fn types_charges(
         let moyen = piece(&format!("{nom}_moyen")).unwrap_or_else(|| loin.clone());
         let Some(aabb) = meshes.get(&pres.0).and_then(|m| m.compute_aabb()) else { return None };
         let dims = Vec3::from(aabb.half_extents) * 2.0;
-        // Maisons : variantes de toit en tôle (les trois niveaux partagent le matériau).
-        let teintes = if k == 0 { teintes(&pres.1, materials, images) } else { Vec::new() };
+        // Maisons IA : variantes de toit en tôle (les trois niveaux partagent le
+        // matériau). Le kit a déjà ses tôles dans l'atlas.
+        let teintes = if k == 0 && !kit { teintes(&pres.1, materials, images) } else { Vec::new() };
         let boite = |h: &Handle<Mesh>| meshes.get(h).and_then(|m| m.compute_aabb()).unwrap_or_default();
         let boites = [boite(&pres.0), boite(&moyen.0), boite(&loin.0)];
-        t[k].push(TypeMaison { pres, moyen, loin, dims, teintes, boites });
+        t[k].push(TypeMaison { pres, moyen, loin, dims, teintes, boites, kit });
     }
-    if t[0].is_empty() {
-        return None;
+    if kit {
+        // Le kit partage un seul atlas : on lui donne ses mipmaps une fois
+        // (sinon tôles et fenêtres scintillent et moirent au loin).
+        let mut faits = HashSet::new();
+        for ty in t.iter().flatten() {
+            for (_, mat) in [&ty.pres, &ty.moyen, &ty.loin] {
+                let Some(tex) = materials.get(mat).and_then(|m| m.base_color_texture.clone()) else { continue };
+                if !faits.insert(tex.id()) {
+                    continue;
+                }
+                // Image pas encore chargée : on réessaie à l'image suivante.
+                let img = images.get(&tex)?;
+                if let Some(avec) = atlas_avec_mipmaps(img) {
+                    info!("atlas des maisons : {} niveaux de mipmaps", avec.texture_descriptor.mip_level_count);
+                    images.insert(&tex, avec);
+                }
+            }
+        }
     }
-    if t[1].is_empty() {
-        t[1] = t[0].clone();
+    Some(t)
+}
+
+/// Niveaux de mipmaps gardés pour l'atlas du kit : 2048 → 32 px (une case de
+/// 256 px garde 4 px au plus petit niveau, les cases voisines ne se mélangent pas).
+const MIPS_ATLAS: u32 = 7;
+
+/// Copie de l'atlas avec sa chaîne de mipmaps (moyenne 2 × 2) et un filtrage
+/// trilinéaire anisotrope ; `None` si l'image n'est pas en RGBA8.
+fn atlas_avec_mipmaps(img: &Image) -> Option<Image> {
+    use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
+    use bevy::render::render_resource::TextureFormat;
+    let img = if img.texture_descriptor.format == TextureFormat::Rgba8UnormSrgb { img.clone() } else { img.convert(TextureFormat::Rgba8UnormSrgb)? };
+    if img.texture_descriptor.mip_level_count > 1 {
+        return None; // déjà fait
     }
-    info!(
-        "maisons modélisées : {} types de maison ({} avec toits en tôle), {} d'immeuble, {} d'arbre",
-        t[0].len(),
-        t[0].iter().filter(|t| !t.teintes.is_empty()).count(),
-        t[1].len(),
-        t[2].len()
-    );
-    let [m, i, a] = t;
-    Some(([m, i], a))
+    let (w, h) = (img.width(), img.height());
+    let (data, niveaux) = crate::decor::mip_chain(&img.data, w, h);
+    let niveaux = niveaux.min(MIPS_ATLAS);
+    let mut taille = 0usize;
+    let (mut lw, mut lh) = (w as usize, h as usize);
+    for _ in 0..niveaux {
+        taille += lw * lh * 4;
+        (lw, lh) = ((lw / 2).max(1), (lh / 2).max(1));
+    }
+    let mut out = img;
+    out.data = data[..taille].to_vec();
+    out.texture_descriptor.mip_level_count = niveaux;
+    out.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::ClampToEdge,
+        address_mode_v: ImageAddressMode::ClampToEdge,
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        mipmap_filter: ImageFilterMode::Linear,
+        anisotropy_clamp: 8,
+        ..default()
+    });
+    Some(out)
 }
 
 /// Cellule d'un objet « maisons_i_j » des chunks.
@@ -424,7 +541,7 @@ pub(crate) fn maj_maisons(
     cam: Query<&GlobalTransform, With<ChaseCam>>,
     mut memo: Local<Option<([Vec<TypeMaison>; 2], Vec<TypeMaison>)>>,
 ) {
-    if v.maisons.is_empty() || v.gltf.is_none() {
+    if v.maisons.is_empty() || (v.gltf.is_none() && v.kit.is_none()) {
         return;
     }
     if v.types.is_none() {
@@ -501,8 +618,9 @@ pub(crate) fn maj_maisons(
         let m = v.maisons[n as usize];
         let liste = &types[m.immeuble as usize];
         let dims: Vec<Vec3> = liste.iter().map(|t| t.dims).collect();
-        let ty = &liste[choisir(&dims, &m)];
-        let tr = transform(&m, ty.dims);
+        let kit = liste.first().is_some_and(|t| t.kit);
+        let ty = &liste[choisir(&dims, &m, kit)];
+        let tr = transform(&m, ty.dims, kit);
         // Immeubles : hauts et vus de loin, la version légère les froisse ; on
         // garde la moyenne jusqu'au bout du rayon.
         let paliers = if m.immeuble { [PALIERS_MAISONS[0], 1.0e5] } else { PALIERS_MAISONS };
@@ -553,7 +671,7 @@ mod tests {
         // Grand côté vers le nord-est (45°) : l'axe X du modèle doit pointer
         // vers (est, nord) = (1, 1)/√2, soit (x, z) = (0,707 ; −0,707) dans Bevy.
         let m = Maison { est: 0.0, nord: 0.0, long: 10.0, large: 6.0, angle: std::f32::consts::FRAC_PI_4, base: 0.0, hauteur: 5.0, immeuble: false, graine: 0 };
-        let t = transform(&m, Vec3::new(1.0, 0.5, 0.6));
+        let t = transform(&m, Vec3::new(1.0, 0.5, 0.6), false);
         let x = t.rotation * Vec3::X;
         assert!((x - Vec3::new(0.7071, 0.0, -0.7071)).length() < 1e-3, "{x:?}");
         // Pas de déformation : même échelle dans les trois directions.
@@ -565,9 +683,50 @@ mod tests {
     fn modele_choisi_selon_la_forme() {
         let dims = [Vec3::new(1.0, 0.5, 0.9), Vec3::new(1.0, 0.4, 0.35), Vec3::new(1.0, 0.6, 0.6)];
         let mut m = Maison { est: 0.0, nord: 0.0, long: 20.0, large: 7.0, angle: 0.0, base: 0.0, hauteur: 4.0, immeuble: false, graine: 0 };
-        assert_eq!(choisir(&dims, &m), 1); // emprise allongée → modèle allongé
+        assert_eq!(choisir(&dims, &m, false), 1); // emprise allongée → modèle allongé
         m.large = 18.0;
-        assert_eq!(choisir(&dims, &m), 0); // emprise carrée → modèle carré
+        assert_eq!(choisir(&dims, &m, false), 0); // emprise carrée → modèle carré
+    }
+
+    #[test]
+    fn kit_choisi_selon_taille_et_hauteur() {
+        // Vraies dimensions (x = long, y = haut, z = large).
+        let dims = [Vec3::new(8.0, 4.0, 6.0), Vec3::new(8.0, 7.5, 6.0), Vec3::new(20.0, 4.5, 10.0)];
+        let mut m = Maison { est: 0.0, nord: 0.0, long: 8.5, large: 6.2, angle: 0.0, base: 0.0, hauteur: 4.2, immeuble: false, graine: 0 };
+        assert_eq!(choisir(&dims, &m, true), 0); // petite maison de plain-pied
+        m.hauteur = 7.0;
+        assert_eq!(choisir(&dims, &m, true), 1); // même emprise, à étage (2.5D)
+        m.long = 19.0;
+        m.large = 11.0;
+        m.hauteur = 4.0;
+        assert_eq!(choisir(&dims, &m, true), 2); // grande emprise : pas une petite maison géante
+    }
+
+    #[test]
+    fn atlas_recoit_ses_mipmaps() {
+        use bevy::render::render_asset::RenderAssetUsages;
+        use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+        let img = Image::new(
+            Extent3d { width: 256, height: 256, depth_or_array_layers: 1 },
+            TextureDimension::D2,
+            vec![200u8; 256 * 256 * 4],
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::default(),
+        );
+        let m = atlas_avec_mipmaps(&img).expect("RGBA8");
+        // 256 → 4 px : 7 niveaux, pas plus.
+        assert_eq!(m.texture_descriptor.mip_level_count, MIPS_ATLAS);
+        let attendu: usize = (0..MIPS_ATLAS).map(|k| (256usize >> k).pow(2) * 4).sum();
+        assert_eq!(m.data.len(), attendu);
+        assert!(atlas_avec_mipmaps(&m).is_none(), "pas deux fois");
+    }
+
+    #[test]
+    fn kit_etire_sur_l_emprise_hauteur_bornee() {
+        let m = Maison { est: 0.0, nord: 0.0, long: 10.0, large: 7.0, angle: 0.0, base: 0.0, hauteur: 9.0, immeuble: false, graine: 0 };
+        let t = transform(&m, Vec3::new(8.0, 4.0, 6.0), true);
+        assert!((t.scale.x - 1.25).abs() < 1e-4 && (t.scale.z - 7.0 / 6.0).abs() < 1e-4, "{:?}", t.scale);
+        assert!((t.scale.y - 1.2).abs() < 1e-4, "hauteur bornée : {:?}", t.scale);
     }
 
     #[test]

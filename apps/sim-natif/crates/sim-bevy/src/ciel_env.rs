@@ -165,9 +165,7 @@ pub(crate) fn ambiance(
     cockpit: Query<&Visibility, With<crate::cockpit::CockpitRoot>>,
     mut cams: Query<&mut EnvironmentMapLight, With<crate::camera::ChaseCam>>,
 ) {
-    let h = clock.hours;
-    let day = ((h - 6.0) / 12.0).clamp(0.0, 1.0);
-    let elev = if (6.0..=18.0).contains(&h) { (day * std::f32::consts::PI).sin() } else { 0.0 };
+    let (_, elev) = crate::world::soleil(clock.hours);
     let interieur = cockpit.iter().any(|v| *v != Visibility::Hidden);
     let (part, compense) = if interieur { (PART_CIEL_COCKPIT, 380.0) } else { (1.0, 0.0) };
     ambient.brightness = 40.0 + (40.0 + compense) * elev;

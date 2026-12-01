@@ -178,7 +178,7 @@ fn setup_aeroclub(
     let (l, p, hh) = (LONGUEUR, PROFONDEUR, HAUTEUR);
     let avant = -p / 2.0;
     let boite = |x: f32, y: f32, z: f32, sx: f32, sy: f32, sz: f32| Transform::from_xyz(x, y, z).with_scale(Vec3::new(sx, sy, sz));
-    commands.spawn((repere(), Visibility::default(), Name::new("Aéroclub APV"))).with_children(|b| {
+    commands.spawn((repere(), Visibility::default(), Name::new("Aéroclub APV"), crate::collision::Solide::new("le bâtiment de l'aéroclub"))).with_children(|b| {
         let mut piece = |m: &Handle<Mesh>, ma: &Handle<StandardMaterial>, t: Transform| {
             b.spawn((Mesh3d(m.clone()), MeshMaterial3d(ma.clone()), t));
         };

@@ -288,6 +288,10 @@ fn adaptation_oeil(
 
 /// Luminance visée de l'horizon (radiance relative) : au-delà, l'exposition baisse.
 const EXPO_CIBLE: f32 = 0.6;
+/// Éclat du disque solaire en HDR (avant transmission de l'air et exposition) :
+/// des centaines de fois le ciel voisin, sans dépasser les flottants 16 bits ;
+/// le flou lumineux (bloom) fait l'éblouissement.
+const DISQUE_SOLEIL: f32 = 80.0;
 
 /// Couleurs du ciel selon l'heure du jeu : le dôme (shader) reçoit le soleil
 /// et le voile ; la brume, le fond et l'ambiance reçoivent les couleurs du
@@ -304,6 +308,7 @@ fn update_sky(
     mut fogs: Query<&mut DistanceFog>,
     mut dernier: Local<Option<(i32, i32, i32)>>,
     mut expo: Local<Option<f32>>,
+    mut hors_soleil: Local<f32>,
     env: Option<Res<crate::ciel_env::CielEnv>>,
     mut images: ResMut<Assets<Image>>,
     cams: Query<&GlobalTransform, With<ChaseCam>>,
@@ -313,19 +318,21 @@ fn update_sky(
     let nuit = atmo::nuit(soleil);
     let alt = cams.get_single().map(|c| c.translation().y).unwrap_or(crate::world::field_elev()).max(1.0);
     let voile = gfx.voile.clamp(0.0, 1.0);
-    let teinte = atmo::teinte_horizon(soleil, alt);
+    let lum3 = |v: Vec3| v.dot(Vec3::new(0.2126, 0.7152, 0.0722));
 
     // Brume et ambiance : seulement quand le soleil, le voile ou l'altitude
     // (tranches de 250 m) ont changé.
     let cle = ((soleil.y * 400.0) as i32, (voile * 50.0) as i32, (alt / 250.0) as i32);
     let recalcul = *dernier != Some(cle);
-    let resume = recalcul.then(|| atmo::resume(soleil, alt));
-    if let Some((_, h, _)) = resume {
-        // Exposition : comme l'œil, on se règle sur la lumière du ciel. Au
-        // coucher, l'horizon côté soleil est des dizaines de fois plus
-        // lumineux : sans réglage, tout l'écran sature en beige.
-        let lum = h.dot(Vec3::new(0.2126, 0.7152, 0.0722));
-        *expo = Some((EXPO_CIBLE / lum.max(1e-4)).clamp(0.25, 1.0));
+    let resume = recalcul.then(|| (atmo::resume(soleil, alt), atmo::horizon(soleil, alt)));
+    if let Some((_, brume)) = &resume {
+        // Exposition : comme l'œil, on se règle sur la lumière du ciel LOIN du
+        // soleil (le halo du soleil couchant, des dizaines de fois plus
+        // lumineux, ne doit pas noircir tout le reste du ciel). L'œil ne
+        // compense qu'en partie (racine carrée) : le couchant reste plus sombre
+        // que midi, et au crépuscule le ciel reste bleu au lieu de tomber d'un
+        // coup dans le noir.
+        *expo = Some((EXPO_CIBLE / lum3(brume.base).max(1e-6)).sqrt().clamp(0.25, 30.0));
     }
     let k = expo.unwrap_or(1.0);
 
@@ -333,18 +340,19 @@ fn update_sky(
     let b = sky.brume;
     let blanc = sky.blanc.clamp(0.0, 1.0);
     let base = b.base.lerp(crate::meteo::LAITEUX, blanc);
+    let lat = crate::region::r().lat0 as f32;
     for m in &domes {
         if let Some(mat) = ciel_mats.get_mut(&m.0) {
             mat.u = atmo::CielUniforme {
-                soleil: soleil.extend(0.0),
+                soleil: soleil.extend(atmo::temps_sideral(clock.hours)),
                 params: Vec4::new(voile, nuit, time.elapsed_secs(), atmo::ECLAT * k),
-                teinte: teinte.extend(1.0),
+                divers: Vec4::new(*hors_soleil, lat.to_radians(), DISQUE_SOLEIL, 0.0),
                 brume_base: base.extend(b.exposant),
                 brume_lobe: (b.lobe * (1.0 - blanc)).extend(0.0),
             };
         }
     }
-    let Some((z, h, cote)) = resume else { return };
+    let Some(((z, h, cote), mut brume)) = resume else { return };
     *dernier = Some(cle);
     let (z, h, cote) = (z * k, h * k, cote * k);
     let lin = |v: Vec3| Color::LinearRgba(LinearRgba::new(v.x, v.y, v.z, 1.0));
@@ -352,21 +360,24 @@ fn update_sky(
     let plancher_z = Vec3::new(0.006, 0.009, 0.022);
     let plancher_h = Vec3::new(0.012, 0.014, 0.022);
     let (z, h) = (z.max(plancher_z), h.max(plancher_h));
-    let mut brume = atmo::horizon(soleil, alt);
     brume.base = (brume.base * k).max(plancher_h);
     brume.lobe *= k;
+    // Luminance de l'horizon loin du soleil (pour le ciel couvert du shader).
+    *hors_soleil = lum3(brume.base);
     *sky = SkyColors { zenith: lin(z), horizon: lin(h), ground_haze: lin(h * 0.85), brume, blanc: sky.blanc };
-    // Ciel couvert : le bleu tourne au gris, plus sombre au zénith qu'à l'horizon.
+    // Ciel couvert : le bleu tourne au gris ; sous les nuages le zénith est
+    // plus clair que l'horizon (loi de la CIE), le tout plus sombre si la
+    // couche est épaisse. Même formule que `ciel.wgsl`.
     if voile > 0.0 {
-        let gris = |v: Vec3, f: f32| {
-            let l = v.dot(Vec3::new(0.2126, 0.7152, 0.0722)) * f;
+        let gris = |y: f32| {
+            let l = atmo::gris_couvert(*hors_soleil, y, voile);
             Color::LinearRgba(LinearRgba::new(l * 0.95, l * 0.97, l, 1.0))
         };
-        sky.zenith = lerp(sky.zenith, gris(z, 0.75), voile);
-        sky.horizon = lerp(sky.horizon, gris(h, 1.0), voile);
-        sky.ground_haze = lerp(sky.ground_haze, gris(h * 0.85, 1.0), voile);
-        let g = |v: Vec3| Vec3::splat(v.dot(Vec3::new(0.2126, 0.7152, 0.0722)));
-        sky.brume.base = sky.brume.base.lerp(g(sky.brume.base) * Vec3::new(0.95, 0.97, 1.0), voile);
+        sky.zenith = lerp(sky.zenith, gris(1.0), voile);
+        sky.horizon = lerp(sky.horizon, gris(0.0), voile);
+        sky.ground_haze = lerp(sky.ground_haze, gris(0.0), voile);
+        let g = atmo::gris_couvert(*hors_soleil, 0.0, voile);
+        sky.brume.base = sky.brume.base.lerp(Vec3::new(0.95, 0.97, 1.0) * g, voile);
         sky.brume.lobe *= 1.0 - voile;
     }
 

@@ -37,7 +37,7 @@ SORTIE = os.path.normpath(os.path.join(ICI, "..", "..", "..", "assets", "aircraf
 
 def arguments():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
-    rendu, export = None, True
+    rendu, export, habitacle_aussi = None, True, False
     i = 0
     while i < len(argv):
         if argv[i] == "--rendu":
@@ -45,8 +45,10 @@ def arguments():
             i += 1
         elif argv[i] == "--pas-d-export":
             export = False
+        elif argv[i] == "--avec-habitacle":
+            habitacle_aussi = True
         i += 1
-    return rendu, export
+    return rendu, export, habitacle_aussi
 
 
 def jeu(p):
@@ -55,7 +57,7 @@ def jeu(p):
 
 
 def ecrire_modele_toml(feux_ailes, balise, queue):
-    texte = f"""# Apparence du C172 : modèle « HD » de l'Académie, généré par
+    texte = f"""# Apparence du Diam's PI 01 : modèle « HD » de l'Académie, généré par
 # tools/blender/c172/assembler.py (une pièce par module), aux cotes du C172
 # relevées sur un plan 3 vues à l'échelle et recoupées avec les cotes
 # publiques du C172S. Livrée tout blanc, immatriculée {details.IMMATRICULATION}.
@@ -65,7 +67,7 @@ echelle = 1.0
 rotation_deg = [0.0, 0.0, 0.0]    # déjà nez vers −Z
 decalage_m = [0.0, 0.0, 0.0]      # origine au centre de gravité, roues à 1,5 m dessous
 distribuable = true
-credit = "Cessna 172 : modèle de l'Académie (tools/blender/c172/)"
+credit = "Diam's PI 01 : modèle maison (tools/blender/c172/)"
 
 [feux]                            # positions dans le repère avion du jeu (m)
 gauche = {jeu(feux_ailes['g'])}
@@ -81,6 +83,8 @@ direction = "direction"
 helice = "helice"
 helice_lente = "helice_lente"
 helice_rapide = "helice_rapide"
+# Pièces animées sous leur nom fixe (aircraft_view.rs) : volet_g, volet_d,
+# tab_trim (enfant de profondeur_d), roulette_avant, porte_g, porte_d.
 """
     with open(os.path.join(SORTIE, "modele.toml"), "w", encoding="utf-8") as f:
         f.write(texte)
@@ -213,7 +217,7 @@ def rendus(dossier, groupes):
 
 
 def main():
-    rendu, export = arguments()
+    rendu, export, habitacle_aussi = arguments()
     bpy.ops.wm.read_factory_settings(use_empty=True)
     commun.reinitialiser()
     groupes = {}
@@ -237,9 +241,10 @@ def main():
         bpy.ops.export_scene.gltf(filepath=chemin, export_format="GLB", use_selection=True, export_yup=True, export_apply=True)
         ecrire_modele_toml(feux_ailes, balise, queue)
         print(f"[c172] → {chemin} ({os.path.getsize(chemin) // 1024} Ko) et modele.toml")
-    # Habitacle (vu de l'intérieur) : exporté à part, même repère.
-    hab = habitacle.construire()
-    if export:
+    # Habitacle (vu de l'intérieur) : exporté à part, même repère, seulement
+    # sur demande (`--avec-habitacle`) : le fichier est suivi par la cabine.
+    hab = habitacle.construire() if habitacle_aussi else []
+    if export and habitacle_aussi:
         bpy.ops.object.select_all(action="DESELECT")
         for o in hab:
             o.select_set(True)
